@@ -59,6 +59,51 @@ releases expired textures; existing cache size and byte limits still apply.
 Frames are counted once per Flutter frame, regardless of canvas count. At
 60 FPS, 600 frames is about 10 seconds; expiration pauses while no frames run.
 
+### Using `dart:math` in a sketch
+
+Import `dart:math` with a prefix:
+
+```dart
+import 'dart:math' as math;
+```
+
+Without the prefix, a bare name in that file refers to `dart:math`'s version
+rather than the one your sketch inherits from `Flut5`. That matters for `sin`,
+`cos`, `tan`, `asin`, `acos`, `atan` and `atan2`: flut5's versions follow
+`angleMode`, while `dart:math`'s always use radians. With `angleMode =
+.degrees`, a bare `sin(90)` in such a file returns `0.89` instead of `1.0`,
+with no error or warning.
+
+With the prefix, `sin(x)` is flut5's and `math.sin(x)` is `dart:math`'s:
+
+```dart
+import 'dart:math' as math;
+
+class MySketch extends Flut5Sketch {
+  @override
+  void setup() => angleMode = .degrees;
+
+  @override
+  void draw() {
+    final y = sin(90); // 1.0: flut5's sin follows angleMode
+    final r = math.sqrt(2) * math.pi;
+    final rng = math.Random();
+    final p = math.Point(3, 4);
+  }
+}
+```
+
+To use some `dart:math` names without the prefix, list them with `show` and
+leave the trigonometry names out:
+
+```dart
+import 'dart:math' show Point, Random, pi; // used bare
+import 'dart:math' as math; // everything else, as math.
+```
+
+`exp` is in both libraries as well, but returns the same value either way.
+Inside a sketch, `flut5.sin(x)` always calls flut5's version.
+
 ## Additional information
 
 TODO: Tell users more about the package: where to find more information, how to

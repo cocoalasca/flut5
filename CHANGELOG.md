@@ -1,5 +1,12 @@
 ## 0.0.1
 
+* New `platform`, readable from any `Flut5` subclass, says where the sketch
+  runs and how it was built: `platform.target` (a `Flut5Target`: `web`,
+  `android`, `iOS`, `macOS`, `windows`, `linux`, `fuchsia`), `isWeb`,
+  `isMobile`, `isDesktop`, `isWasm`, `buildMode` (a `Flut5BuildMode`:
+  `debug`, `profile`, `release`) and `isDebug`. Every browser's target is
+  `web`, and `isMobile` / `isDesktop` still tell a phone's browser from a
+  laptop's. Outside a sketch, use `Flut5Platform.current`.
 * `text()` now comes out as Flutter draws text. Each glyph is rasterized for
   its quarter-pixel position and placed on whole device pixels, ligatures
   stay together, text under `scale()` stays sharp, and accents and thick

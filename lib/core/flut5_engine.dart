@@ -27,6 +27,7 @@ import '../widgets/flut5_widgets.dart';
 import 'flut5_blur.dart';
 import 'flut5_engine_colors.dart';
 import 'flut5_pixelate.dart';
+import 'flut5_platform.dart';
 import 'flut5_clip.dart';
 import 'flut5_color.dart';
 import 'flut5_shadow.dart';
@@ -282,6 +283,11 @@ final class Flut5Engine()
   /// Creates and owns this sketch's widgets (buttons, sliders, containers…),
   /// drawn above the canvas. See [Flut5Widgets].
   final Flut5Widgets flut5Widgets = Flut5Widgets();
+
+  /// Where the sketch runs and how it was built: `platform.target`,
+  /// `platform.isMobile`, `platform.isWasm`, `platform.buildMode`… See
+  /// [Flut5Platform].
+  Flut5Platform get platform => Flut5Platform.current;
 
   /// The physics world: creates particles (and future body types) and steps
   /// them every frame. See [Flut5PhysicsEngine].

@@ -10,6 +10,12 @@ enum AngleMode() {
 }
 
 /// A mixin that provides trigonometric utilities for the Flut5 Engine.
+///
+/// [sin], [cos], [tan], [asin], [acos], [atan] and [atan2] follow
+/// [angleMode], while `dart:math`'s functions of the same names always use
+/// radians. In a file that imports `dart:math` without a prefix, a bare
+/// `sin(x)` inside a sketch calls `dart:math`'s version, so import it as
+/// `import 'dart:math' as math;`.
 mixin Flut5Trigonometry {
   AngleMode _currentAngleMode = .radians;
 
@@ -21,6 +27,10 @@ mixin Flut5Trigonometry {
   /// Functions such as [rotate] and [sin] expect angles measured in
   /// [AngleMode.radians] by default. Setting this to [AngleMode.degrees]
   /// switches to degrees.
+  ///
+  /// It has no effect on a bare `sin(x)` in a file that imports `dart:math`
+  /// without a prefix: there the name refers to `dart:math`'s radians-only
+  /// function. Import it as `import 'dart:math' as math;`.
   set angleMode(AngleMode mode) {
     if (_currentAngleMode == mode) return;
 

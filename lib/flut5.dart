@@ -7,6 +7,7 @@ import 'core/flut5_container.dart';
 import 'core/flut5_cursor.dart';
 import 'core/flut5_engine.dart';
 import 'core/flut5_event.dart';
+import 'core/flut5_platform.dart';
 import 'core/flut5_touch.dart';
 import 'core/flut5_wheel.dart';
 import 'core/sketch_environment.dart';
@@ -33,6 +34,7 @@ export 'core/quadtree/flut5_quadtree_point.dart';
 export 'core/flut5_cursor.dart';
 export 'core/flut5_engine.dart';
 export 'core/flut5_event.dart';
+export 'core/flut5_platform.dart';
 export 'core/flut5_touch.dart';
 export 'core/flut5_wheel.dart';
 export 'core/sketch_environment.dart' show SketchEnvironment;
@@ -374,6 +376,7 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
   // ── Subsystems ───────────────────────────────────────────────────────────
   Flut5Event get events => flut5.events;
   Flut5Widgets get flut5Widgets => flut5.flut5Widgets;
+  Flut5Platform get platform => flut5.platform;
   Flut5PhysicsEngine get physicsEngine => flut5.physicsEngine;
   Flut5RenderQueue get renderQueue => flut5.renderQueue;
 
