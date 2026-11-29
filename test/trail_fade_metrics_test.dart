@@ -66,13 +66,13 @@ void main() {
     });
   });
 
-  group('smoothedFrameRate', () {
+  group('avgFrameRate', () {
     test('null until a frame has been timed', () {
       final e = Flut5Engine();
-      expect(e.smoothedFrameRate, isNull);
+      expect(e.avgFrameRate, isNull);
       // The first nextFrame has no predecessor, so deltaTime is still 0.
       tick(e, 16);
-      expect(e.smoothedFrameRate, isNull);
+      expect(e.avgFrameRate, isNull);
     });
 
     test('converges on the true rate', () {
@@ -81,8 +81,8 @@ void main() {
       for (var i = 0; i < 400; i++) {
         tick(e, (i * 50) ~/ 3);
       }
-      expect(e.smoothedFrameRate, isNotNull);
-      expect(e.smoothedFrameRate!, closeTo(60, 1.5));
+      expect(e.avgFrameRate, isNotNull);
+      expect(e.avgFrameRate!, closeTo(60, 1.5));
     });
 
     test('tracks a slower rate', () {
@@ -91,7 +91,7 @@ void main() {
       for (var i = 0; i < 400; i++) {
         tick(e, i * 50);
       }
-      expect(e.smoothedFrameRate!, closeTo(20, 0.5));
+      expect(e.avgFrameRate!, closeTo(20, 0.5));
     });
 
     test('stays near the true rate when frame times alternate', () {
@@ -109,10 +109,10 @@ void main() {
         now += i.isEven ? 25 : 8;
         tick(e, now);
       }
-      expect(e.smoothedFrameRate!, closeTo(60.6, 2.5));
-      expect(e.smoothedFrameTimeMs!, closeTo(16.5, 0.6));
+      expect(e.avgFrameRate!, closeTo(60.6, 2.5));
+      expect(e.avgFrameTime!, closeTo(16.5, 0.6));
       // The point of the change: nowhere near what averaging rates gave.
-      expect(e.smoothedFrameRate!, lessThan(70));
+      expect(e.avgFrameRate!, lessThan(70));
     });
 
     test('a 60 fps sketch does not report above its cap', () {
@@ -124,8 +124,8 @@ void main() {
         now += i % 3 == 2 ? 16 : 17;
         tick(e, now);
       }
-      expect(e.smoothedFrameRate!, lessThanOrEqualTo(61.0));
-      expect(e.smoothedFrameRate!, closeTo(60, 1.0));
+      expect(e.avgFrameRate!, lessThanOrEqualTo(61.0));
+      expect(e.avgFrameRate!, closeTo(60, 1.0));
     });
   });
 

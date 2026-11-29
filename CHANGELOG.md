@@ -7,6 +7,10 @@
   `debug`, `profile`, `release`) and `isDebug`. Every browser's target is
   `web`, and `isMobile` / `isDesktop` still tell a phone's browser from a
   laptop's. Outside a sketch, use `Flut5Platform.current`.
+* **Breaking:** `smoothedFrameRate` and `smoothedFrameTimeMs` are renamed
+  `avgFrameRate` and `avgFrameTime`: the average frames per second and
+  milliseconds per frame over recent frames, `null` until a frame has been
+  timed. Read them to lighten a sketch on a device that can't keep up.
 * `text()` now comes out as Flutter draws text. Each glyph is rasterized for
   its quarter-pixel position and placed on whole device pixels, ligatures
   stay together, text under `scale()` stays sharp, and accents and thick

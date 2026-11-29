@@ -257,6 +257,8 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
   int get frameCount => flut5.frameCount;
   double get deltaTime => flut5.deltaTime;
   double frameRate([double? fps]) => flut5.frameRate(fps);
+  double? get avgFrameRate => flut5.avgFrameRate;
+  double? get avgFrameTime => flut5.avgFrameTime;
   double? get frameRateCap => flut5.frameRateCap;
   set frameRateCap(double? v) => flut5.frameRateCap = v;
   bool get isLooping => flut5.isLooping;
@@ -368,8 +370,6 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
   double? get frameSnapshotLastCaptureMs => flut5.frameSnapshotLastCaptureMs;
   double? get frameSnapshotCostEmaMs => flut5.frameSnapshotCostEmaMs;
   double? get frameSnapshotRasterLoad => flut5.frameSnapshotRasterLoad;
-  double? get smoothedFrameRate => flut5.smoothedFrameRate;
-  double? get smoothedFrameTimeMs => flut5.smoothedFrameTimeMs;
   (int, int)? get frameSnapshotLastPhysicalSize =>
       flut5.frameSnapshotLastPhysicalSize;
 

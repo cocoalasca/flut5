@@ -568,6 +568,29 @@ final class Flut5Engine()
     return _env.frameRate();
   }
 
+  /// The average frame rate over recent frames, in frames per second, or
+  /// `null` until a frame has been timed.
+  ///
+  /// Steady enough to read while the sketch runs, unlike [frameRate], which
+  /// reports a single frame's rate and jumps around. Each new frame counts
+  /// for 10% of the average, so it follows a change within about 20 frames.
+  /// It averages frame times and inverts the result, so frames alternating
+  /// slow and fast can't push it above the true rate.
+  ///
+  /// It can't rise above [frameRateCap] (60 by default), so a fast device
+  /// and one with nothing to spare both read about 60: it shows when a device
+  /// is struggling, not how much room it has left.
+  double? get avgFrameRate {
+    final ms = _frameTimeEmaMs;
+    if (ms == null || ms <= 0) return null;
+    return 1000.0 / ms;
+  }
+
+  /// The average time between frames over recent frames, in milliseconds, or
+  /// `null` until a frame has been timed. [avgFrameRate] is `1000 /
+  /// avgFrameTime`.
+  double? get avgFrameTime => _frameTimeEmaMs;
+
   // ── Draw loop control (Processing / p5 noLoop / loop / redraw) ───────────
 
   bool _isLooping = true;
@@ -1717,7 +1740,7 @@ final class Flut5Engine()
   /// Ages [framesSinceSnapshotApplied] — saturating rather than overflowing,
   /// since a sketch left running with a static trail would otherwise count
   /// forever and every consumer treats "very large" the same as "fully
-  /// faded" — and folds this frame's rate into [smoothedFrameRate].
+  /// faded" — and folds this frame's time into [avgFrameTime].
   void noteFramePainted() {
     if (_framesSinceSnapshotApplied < 1 << 20) _framesSinceSnapshotApplied++;
     final dt = _env.deltaTime;
@@ -1735,22 +1758,8 @@ final class Flut5Engine()
     _frameTimeEmaMs = previous == null ? dt : previous * 0.9 + dt * 0.1;
   }
 
+  /// Backs [avgFrameTime] and [avgFrameRate]; `null` until a frame is timed.
   double? _frameTimeEmaMs;
-
-  /// EMA-smoothed frame time in milliseconds, or `null` before the first
-  /// timed frame. The quantity [smoothedFrameRate] is derived from.
-  double? get smoothedFrameTimeMs => _frameTimeEmaMs;
-
-  /// EMA-smoothed measured frame rate, or `null` before the first timed
-  /// frame. Unlike `frameRate()` — which reports the instantaneous rate from
-  /// a single [deltaTime] — this is steady enough to read while a sketch runs,
-  /// and cannot exceed the true average rate the way a smoothed instantaneous
-  /// rate can.
-  double? get smoothedFrameRate {
-    final ms = _frameTimeEmaMs;
-    if (ms == null || ms <= 0) return null;
-    return 1000.0 / ms;
-  }
 
   /// EMA-smoothed snapshot capture cost in milliseconds, or `null` before the
   /// first capture completes. The companion to

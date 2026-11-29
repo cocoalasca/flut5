@@ -1028,7 +1028,7 @@ class Flut5Painter({
     final budgetMs = target > 0 ? 1000.0 / target : 0.0;
     final costEma = engine.frameSnapshotCostEmaMs;
     final load = engine.frameSnapshotRasterLoad;
-    final fps = engine.smoothedFrameRate;
+    final fps = engine.avgFrameRate;
 
     // The resolution dial as it currently stands — the calibrated factor, not
     // the configured floor — shown only when it's actually cutting, since at
