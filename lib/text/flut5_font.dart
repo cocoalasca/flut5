@@ -454,25 +454,82 @@ class Flut5Font.internal({
   }) {
     final double scale = fontSize / unitsPerEm;
     final commands = <PathCommand>[];
+    for (final (:glyphIndex, :originX) in _glyphOrigins(
+      text,
+      x,
+      scale,
+      letterSpacing,
+    )) {
+      commands.addAll(_positionedGlyphCommands(glyphIndex, scale, originX, y));
+    }
+    return commands;
+  }
+
+  /// Returns [textToPaths] split into one command list per Unicode code
+  /// point, in source order.
+  ///
+  /// Entry `i` belongs to the `i`-th code point, so characters without an
+  /// outline (spaces, glyphs the font lacks an outline for) keep an empty
+  /// entry rather than shifting later characters down. Concatenating the
+  /// entries gives exactly what [textToPaths] returns for the same input.
+  ///
+  /// Characters follow code points, not shaped grapheme clusters, and line
+  /// breaks are not interpreted, matching [textToPaths].
+  List<List<PathCommand>> textToCharPaths(
+    String text,
+    double x,
+    double y,
+    double fontSize, {
+    double letterSpacing = 0,
+  }) {
+    final double scale = fontSize / unitsPerEm;
+    return [
+      for (final (:glyphIndex, :originX) in _glyphOrigins(
+        text,
+        x,
+        scale,
+        letterSpacing,
+      ))
+        _positionedGlyphCommands(glyphIndex, scale, originX, y),
+    ];
+  }
+
+  /// Pen position of every code point in [text], in source order.
+  ///
+  /// [letterSpacing] goes *between* glyphs — `N` glyphs get `N - 1`
+  /// insertions, matching `textWidth` and the raster renderer. Every
+  /// path/point/contour query lays out through here, so the whole-string and
+  /// per-character variants can never disagree on where a glyph sits.
+  List<({int glyphIndex, double originX})> _glyphOrigins(
+    String text,
+    double x,
+    double scale,
+    double letterSpacing,
+  ) {
+    final origins = <({int glyphIndex, double originX})>[];
     double cursorX = x;
     bool isFirstGlyph = true;
-
     for (final codePoint in text.runes) {
       if (!isFirstGlyph) cursorX += letterSpacing;
       isFirstGlyph = false;
-
       final glyphIndex = glyphIndexForChar(codePoint);
-      final glyph = getGlyph(glyphIndex);
-
-      for (final cmd in glyph.commands) {
-        commands.add(_scaleAndPosition(cmd, scale, cursorX, y));
-      }
-
+      origins.add((glyphIndex: glyphIndex, originX: cursorX));
       cursorX += advanceWidth(glyphIndex) * scale;
     }
-
-    return commands;
+    return origins;
   }
+
+  /// [glyphIndex]'s outline commands in screen space, with its origin at
+  /// ([originX], [baselineY]).
+  List<PathCommand> _positionedGlyphCommands(
+    int glyphIndex,
+    double scale,
+    double originX,
+    double baselineY,
+  ) => [
+    for (final cmd in getGlyph(glyphIndex).commands)
+      _scaleAndPosition(cmd, scale, originX, baselineY),
+  ];
 
   static PathCommand _scaleAndPosition(
     PathCommand cmd,
@@ -535,33 +592,87 @@ class Flut5Font.internal({
     final double scale = fontSize / unitsPerEm;
     final double effectiveSampleFactor = sampleFactor * scale;
     final result = <List<Flut5Vector>>[];
-    double cursorX = x;
-    bool isFirstGlyph = true;
-
-    for (final codePoint in text.runes) {
-      if (!isFirstGlyph) cursorX += letterSpacing;
-      isFirstGlyph = false;
-
-      final glyphIndex = glyphIndexForChar(codePoint);
-      final cached = _getGlyphContours(
-        glyphIndex,
-        effectiveSampleFactor,
-        simplifyThreshold,
+    for (final (:glyphIndex, :originX) in _glyphOrigins(
+      text,
+      x,
+      scale,
+      letterSpacing,
+    )) {
+      result.addAll(
+        _positionedGlyphContours(
+          glyphIndex,
+          scale,
+          originX,
+          y,
+          effectiveSampleFactor,
+          simplifyThreshold,
+        ),
       );
-
-      for (final contour in cached) {
-        final positioned = List<Flut5Vector>.generate(contour.length, (i) {
-          final p = contour[i];
-          return Flut5Vector(p.x * scale + cursorX, -p.y * scale + y);
-        }, growable: false);
-        result.add(positioned);
-      }
-
-      cursorX += advanceWidth(glyphIndex) * scale;
     }
-
     return result;
   }
+
+  /// Returns [textToContours] split per Unicode code point, in source order:
+  /// `result[char][contour][point]`.
+  ///
+  /// Each character keeps all of its contours together, including holes
+  /// ("O" has two) and disconnected parts (the dot on "i"). Entry `i`
+  /// belongs to the `i`-th code point, so characters without an outline
+  /// (spaces) keep an empty entry. Concatenating the entries gives exactly
+  /// what [textToContours] returns for the same input.
+  ///
+  /// Characters follow code points, not shaped grapheme clusters, and line
+  /// breaks are not interpreted, matching [textToContours].
+  List<List<List<Flut5Vector>>> textToCharContours(
+    String text,
+    double x,
+    double y,
+    double fontSize, {
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
+    double letterSpacing = 0,
+  }) {
+    final double scale = fontSize / unitsPerEm;
+    final double effectiveSampleFactor = sampleFactor * scale;
+    return [
+      for (final (:glyphIndex, :originX) in _glyphOrigins(
+        text,
+        x,
+        scale,
+        letterSpacing,
+      ))
+        _positionedGlyphContours(
+          glyphIndex,
+          scale,
+          originX,
+          y,
+          effectiveSampleFactor,
+          simplifyThreshold,
+        ),
+    ];
+  }
+
+  /// [glyphIndex]'s sampled contours in screen space, with its origin at
+  /// ([originX], [baselineY]). Points are freshly allocated out of the
+  /// font-unit cache, so callers may mutate them.
+  List<List<Flut5Vector>> _positionedGlyphContours(
+    int glyphIndex,
+    double scale,
+    double originX,
+    double baselineY,
+    double effectiveSampleFactor,
+    double simplifyThreshold,
+  ) => [
+    for (final contour in _getGlyphContours(
+      glyphIndex,
+      effectiveSampleFactor,
+      simplifyThreshold,
+    ))
+      List<Flut5Vector>.generate(contour.length, (i) {
+        final p = contour[i];
+        return Flut5Vector(p.x * scale + originX, -p.y * scale + baselineY);
+      }, growable: false),
+  ];
 
   /// Returns sampled points along the outlines of [text] as a flat list.
   List<Flut5Vector> textToPoints(
@@ -588,6 +699,33 @@ class Flut5Font.internal({
     }
     return out;
   }
+
+  /// Returns [textToPoints] split per Unicode code point, in source order:
+  /// one flat point list per character, covering all of its contours.
+  ///
+  /// Entry `i` belongs to the `i`-th code point, so characters without an
+  /// outline (spaces) keep an empty entry. Concatenating the entries gives
+  /// exactly what [textToPoints] returns for the same input.
+  List<List<Flut5Vector>> textToCharPoints(
+    String text,
+    double x,
+    double y,
+    double fontSize, {
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
+    double letterSpacing = 0,
+  }) => [
+    for (final charContours in textToCharContours(
+      text,
+      x,
+      y,
+      fontSize,
+      sampleFactor: sampleFactor,
+      simplifyThreshold: simplifyThreshold,
+      letterSpacing: letterSpacing,
+    ))
+      [for (final contour in charContours) ...contour],
+  ];
 
   // ── Text to grid ─────────────────────────────────────────────────────
 

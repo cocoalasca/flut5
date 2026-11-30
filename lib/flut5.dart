@@ -971,18 +971,36 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
     double y, {
     Map<String, dynamic>? args,
   }) => flut5.textToPaths(content, x, y, args: args);
+  List<List<PathCommand>> textToCharPaths(
+    String content,
+    double x,
+    double y, {
+    Map<String, dynamic>? args,
+  }) => flut5.textToCharPaths(content, x, y, args: args);
   List<Flut5Vector> textToPoints(
     String content,
     double x,
     double y, {
     Map<String, dynamic>? args,
   }) => flut5.textToPoints(content, x, y, args: args);
+  List<List<Flut5Vector>> textToCharPoints(
+    String content,
+    double x,
+    double y, {
+    Map<String, dynamic>? args,
+  }) => flut5.textToCharPoints(content, x, y, args: args);
   List<List<Flut5Vector>> textToContours(
     String content,
     double x,
     double y, {
     Map<String, dynamic>? args,
   }) => flut5.textToContours(content, x, y, args: args);
+  List<List<List<Flut5Vector>>> textToCharContours(
+    String content,
+    double x,
+    double y, {
+    Map<String, dynamic>? args,
+  }) => flut5.textToCharContours(content, x, y, args: args);
   Flut5TextGrid textToGrid(
     String content,
     double x,

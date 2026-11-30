@@ -66,7 +66,8 @@ abstract final class Flut5TextArg() {
   /// Baseline distance in pixels, overriding the current `textLeading`.
   static const String lineHeight = 'lineHeight';
 
-  /// Keys understood by [Flut5Text.textToPaths].
+  /// Keys understood by [Flut5Text.textToPaths] and
+  /// [Flut5Text.textToCharPaths].
   static const Set<String> pathKeys = {font, fontSize, letterSpacing};
 
   /// Keys understood by the sampled-outline queries.
@@ -240,8 +241,9 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
 
   TextAlign _textAlign = TextAlign.left;
   double? _textLeadingPx;
-  double? get _textLeading =>
-      _textLeadingPx == null || _fontSize <= 0 ? null : _textLeadingPx! / _fontSize;
+  double? get _textLeading => _textLeadingPx == null || _fontSize <= 0
+      ? null
+      : _textLeadingPx! / _fontSize;
   double? _letterSpacing;
   TextCacheMode _textCacheMode = .dynamic;
 
@@ -938,16 +940,48 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   }) {
     const method = 'textToPaths';
     _checkArgKeys(args, method, Flut5TextArg.pathKeys);
-    final f = _argFont(args, method) ?? _loadedFont;
-    if (f == null) {
-      Flut5Console.printLater(
-        'textToPaths() requires a Flut5Font. '
-        'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
-        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
-      );
-      return const [];
-    }
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
     return f.textToPaths(
+      content,
+      x,
+      y,
+      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
+      letterSpacing:
+          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
+          _letterSpacing ??
+          0.0,
+    );
+  }
+
+  /// Returns [textToPaths] split into one command list per Unicode code
+  /// point of [content], in source order.
+  ///
+  /// `result[i]` belongs to the `i`-th code point, so a space keeps an empty
+  /// entry instead of shifting later characters down. Concatenating the
+  /// entries gives exactly what [textToPaths] returns for the same call.
+  /// Takes the same [args] as [textToPaths] — see [Flut5TextArg].
+  ///
+  /// Characters follow code points, not shaped grapheme clusters, and line
+  /// breaks are not interpreted, as with [textToPaths].
+  ///
+  /// ```dart
+  /// final chars = textToCharPaths('Hi', 50, 100);
+  /// for (final commands in chars) {
+  ///   // One outline per letter: fill, animate or offset each on its own.
+  /// }
+  /// ```
+  List<List<PathCommand>> textToCharPaths(
+    String content,
+    double x,
+    double y, {
+    Map<String, dynamic>? args,
+  }) {
+    const method = 'textToCharPaths';
+    _checkArgKeys(args, method, Flut5TextArg.pathKeys);
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
+    return f.textToCharPaths(
       content,
       x,
       y,
@@ -995,16 +1029,53 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   }) {
     const method = 'textToPoints';
     _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
-    final f = _argFont(args, method) ?? _loadedFont;
-    if (f == null) {
-      Flut5Console.printLater(
-        'textToPoints() requires a Flut5Font. '
-        'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
-        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
-      );
-      return const [];
-    }
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
     return f.textToPoints(
+      content,
+      x,
+      y,
+      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
+      sampleFactor: _argDouble(args, Flut5TextArg.sampleFactor, method) ?? 0.5,
+      simplifyThreshold:
+          _argDouble(args, Flut5TextArg.simplifyThreshold, method) ?? 0,
+      letterSpacing:
+          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
+          _letterSpacing ??
+          0.0,
+    );
+  }
+
+  /// Returns [textToPoints] split per Unicode code point of [content], in
+  /// source order: one flat point list per character, covering all of its
+  /// contours.
+  ///
+  /// `result[i]` belongs to the `i`-th code point, so a space keeps an empty
+  /// entry. Concatenating the entries gives exactly what [textToPoints]
+  /// returns for the same call. Takes the same [args] as [textToPoints] —
+  /// see [Flut5TextArg]. Points are freshly allocated per call, so they are
+  /// safe to mutate (e.g. as steering targets).
+  ///
+  /// ```dart
+  /// final chars = textToCharPoints('Hello', 50, 100);
+  /// for (var i = 0; i < chars.length; i++) {
+  ///   fill(i.isEven ? Colors.red : Colors.blue);
+  ///   for (final p in chars[i]) {
+  ///     circle(p.x, p.y, 4);
+  ///   }
+  /// }
+  /// ```
+  List<List<Flut5Vector>> textToCharPoints(
+    String content,
+    double x,
+    double y, {
+    Map<String, dynamic>? args,
+  }) {
+    const method = 'textToCharPoints';
+    _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
+    return f.textToCharPoints(
       content,
       x,
       y,
@@ -1046,16 +1117,56 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   }) {
     const method = 'textToContours';
     _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
-    final f = _argFont(args, method) ?? _loadedFont;
-    if (f == null) {
-      Flut5Console.printLater(
-        'textToContours() requires a Flut5Font. '
-        'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
-        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
-      );
-      return const [];
-    }
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
     return f.textToContours(
+      content,
+      x,
+      y,
+      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
+      sampleFactor: _argDouble(args, Flut5TextArg.sampleFactor, method) ?? 0.5,
+      simplifyThreshold:
+          _argDouble(args, Flut5TextArg.simplifyThreshold, method) ?? 0,
+      letterSpacing:
+          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
+          _letterSpacing ??
+          0.0,
+    );
+  }
+
+  /// Returns [textToContours] split per Unicode code point of [content], in
+  /// source order: `result[char][contour][point]`.
+  ///
+  /// Each character keeps all of its contours together, including holes
+  /// ("O" has two) and disconnected parts (the dot on "i"). `result[i]`
+  /// belongs to the `i`-th code point, so a space keeps an empty entry.
+  /// Concatenating the entries gives exactly what [textToContours] returns
+  /// for the same call. Takes the same [args] as [textToPoints] — see
+  /// [Flut5TextArg].
+  ///
+  /// ```dart
+  /// final chars = textToCharContours('Hello', 50, 100);
+  /// for (final charContours in chars) {
+  ///   for (final contour in charContours) {
+  ///     beginShape();
+  ///     for (final p in contour) {
+  ///       vertex(p.x, p.y);
+  ///     }
+  ///     endShape(close: true);
+  ///   }
+  /// }
+  /// ```
+  List<List<List<Flut5Vector>>> textToCharContours(
+    String content,
+    double x,
+    double y, {
+    Map<String, dynamic>? args,
+  }) {
+    const method = 'textToCharContours';
+    _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
+    return f.textToCharContours(
       content,
       x,
       y,
@@ -1117,15 +1228,8 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   }) {
     const method = 'textToGrid';
     _checkArgKeys(args, method, Flut5TextArg.gridKeys);
-    final f = _argFont(args, method) ?? _loadedFont;
-    if (f == null) {
-      Flut5Console.printLater(
-        'textToGrid() requires a Flut5Font. '
-        'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
-        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
-      );
-      return Flut5TextGrid.empty;
-    }
+    final f = _outlineFont(args, method);
+    if (f == null) return Flut5TextGrid.empty;
     final grid = f.textToGrid(
       content,
       x,
@@ -1185,15 +1289,8 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   }) {
     const method = 'textToCharGrids';
     _checkArgKeys(args, method, Flut5TextArg.gridKeys);
-    final f = _argFont(args, method) ?? _loadedFont;
-    if (f == null) {
-      Flut5Console.printLater(
-        'textToCharGrids() requires a Flut5Font. '
-        'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
-        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
-      );
-      return const [];
-    }
+    final f = _outlineFont(args, method);
+    if (f == null) return const [];
     return f.textToCharGrids(
       content,
       x,
@@ -1206,6 +1303,20 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
           0,
       lineHeight: _gridLineHeight(content, args, method),
     );
+  }
+
+  /// The outline font [method] should use: the `font` arg when given, else
+  /// the loaded one. Logs how to provide one when neither exists.
+  Flut5Font? _outlineFont(Map<String, dynamic>? args, String method) {
+    final font = _argFont(args, method) ?? _loadedFont;
+    if (font == null) {
+      Flut5Console.printLater(
+        '$method() requires a Flut5Font. '
+        'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
+        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
+      );
+    }
+    return font;
   }
 
   double? _gridLineHeight(
