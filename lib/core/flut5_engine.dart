@@ -1536,6 +1536,51 @@ final class Flut5Engine()
     return frameSnapshotInterval;
   }
 
+  /// Default number of semi-transparent trail frames accumulated as full-DPR
+  /// `ui.Picture`s on CanvasKit (`kIsWeb && !kIsWasm`) before baking into the
+  /// trail snapshot via `Picture.toImage()`.
+  ///
+  /// CanvasKit's `Picture.toImage()` performs a synchronous GPU-to-CPU
+  /// `readPixels` round-trip (~9–12 ms per call). Batching 8 frames amortizes
+  /// that readback 8× while keeping the newest trail frames at full device
+  /// pixel ratio with 8× fewer downscaled resampling generations.
+  static const int _defaultCanvasKitTrailBatchFrames = 8;
+
+  int? _frameSnapshotBatchFrames;
+
+  /// Number of consecutive semi-transparent trail frames kept as full-DPR
+  /// `ui.Picture`s before baking into the carried-over trail snapshot.
+  ///
+  /// `null` (the default) selects the platform default: `8` on CanvasKit JS
+  /// web (amortizing its synchronous `readPixels` cost) and `1` on Impeller,
+  /// skwasm, and native Skia. Set to `1` to bake every frame, or `> 1` to
+  /// explicitly batch frames on any backend.
+  int? get frameSnapshotBatchFrames => _frameSnapshotBatchFrames;
+  set frameSnapshotBatchFrames(int? value) {
+    if (value != null && value < 1) {
+      throw ArgumentError.value(value, 'value', 'must be >= 1');
+    }
+    _frameSnapshotBatchFrames = value;
+  }
+
+  /// Method form of [frameSnapshotBatchFrames].
+  void setFrameSnapshotBatchFrames(int? frames) {
+    frameSnapshotBatchFrames = frames;
+  }
+
+  /// Get-or-set accessor for [frameSnapshotBatchFrames] (p5-style).
+  int? snapshotBatchFrames([int? frames]) {
+    if (frames != null) frameSnapshotBatchFrames = frames;
+    return frameSnapshotBatchFrames;
+  }
+
+  /// Resolved trail-picture batch depth: the explicit
+  /// [frameSnapshotBatchFrames] when set, otherwise `8` on CanvasKit JS web
+  /// and `1` elsewhere.
+  int get effectiveFrameSnapshotBatchFrames =>
+      _frameSnapshotBatchFrames ??
+      (_isJsWeb ? _defaultCanvasKitTrailBatchFrames : 1);
+
   /// Enables the adaptive throttle. The engine measures snapshot capture
   /// cost and, when recent captures exceed [frameSnapshotBudgetMs],
   /// responds with two levers in order:
@@ -1653,6 +1698,7 @@ final class Flut5Engine()
   Size? _frameSnapshotLogicalSize;
 
   bool _frameSnapshotInFlight = false;
+  bool _hasPendingTrailBatch = false;
   int _frameSnapshotEpoch = 0;
 
   int _frameSnapshotDroppedCount = 0;
@@ -2062,15 +2108,28 @@ final class Flut5Engine()
     if (_useLayeredTrails) _trailRepaint.fire();
   }
 
+  /// Internal: records whether [Flut5Painter] holds unbaked trail-ring
+  /// pictures so [clearFrameSnapshot] bumps the epoch even before the first
+  /// batch bakes into [_frameSnapshot]. Painter only.
+  void noteTrailBatchPending(bool pending) {
+    _hasPendingTrailBatch = pending;
+  }
+
   /// Discards the current trail snapshot, restarting accumulation from a
   /// blank canvas on the next non-opaque-bg frame. Useful for clearing
   /// trails between scenes without calling [background].
   void clearFrameSnapshot() {
-    // No stored snapshot and no capture in flight: nothing to clear, no
-    // epoch to invalidate, no layer to repaint. This is the every-frame path
-    // for opaque-background sketches (the painter clears unconditionally on
-    // the opaque fast path), so it must stay a true no-op.
-    if (_frameSnapshot == null && !_frameSnapshotInFlight) return;
+    // No stored snapshot, no capture in flight, and no buffered trail-ring
+    // pictures: nothing to clear, no epoch to invalidate, no layer to repaint.
+    // This is the every-frame path for opaque-background sketches (the painter
+    // clears unconditionally on the opaque fast path), so it must stay a true
+    // no-op.
+    if (_frameSnapshot == null &&
+        !_frameSnapshotInFlight &&
+        !_hasPendingTrailBatch) {
+      return;
+    }
+    _hasPendingTrailBatch = false;
     _frameSnapshot?.dispose();
     _frameSnapshot = null;
     _frameSnapshotLogicalSize = null;

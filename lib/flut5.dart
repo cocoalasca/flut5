@@ -344,6 +344,13 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
   int get frameSnapshotInterval => flut5.frameSnapshotInterval;
   set frameSnapshotInterval(int v) => flut5.frameSnapshotInterval = v;
   int snapshotInterval([int? interval]) => flut5.snapshotInterval(interval);
+  int? get frameSnapshotBatchFrames => flut5.frameSnapshotBatchFrames;
+  set frameSnapshotBatchFrames(int? v) => flut5.frameSnapshotBatchFrames = v;
+  void setFrameSnapshotBatchFrames(int? frames) =>
+      flut5.setFrameSnapshotBatchFrames(frames);
+  int? snapshotBatchFrames([int? frames]) => flut5.snapshotBatchFrames(frames);
+  int get effectiveFrameSnapshotBatchFrames =>
+      flut5.effectiveFrameSnapshotBatchFrames;
   bool get showFrameSnapshotDebug => flut5.showFrameSnapshotDebug;
   set showFrameSnapshotDebug(bool v) => flut5.showFrameSnapshotDebug = v;
   void showSnapshotPerformanceInfo([bool enabled = true]) =>

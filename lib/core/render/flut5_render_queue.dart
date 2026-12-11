@@ -99,6 +99,14 @@ export 'items/flut5_transform_render_item.dart';
 class Flut5RenderQueue() {
   final List<Flut5RenderItem> _items = [];
 
+  /// Estimated replay work units queued in this frame (one per primitive/sprite
+  /// drawn, or two for shadowed text entries). Used by `Flut5Painter` to size
+  /// the automatic CanvasKit trail picture batch depth deterministically.
+  int _trailReplayCost = 0;
+
+  /// Estimated replay work units queued in this frame.
+  int get trailReplayCost => _trailReplayCost;
+
   // ── Pending points (auto-batched via drawRawPoints/PointMode.points) ──
   Float32List _pointBuffer = Float32List(0);
   int _pointCount = 0;
@@ -1648,6 +1656,7 @@ class Flut5RenderQueue() {
   ///
   /// Z-order is preserved: any pending line or shape batch flushes first.
   void appendPoint(double x, double y, Paint paint) {
+    _trailReplayCost++;
     if (_clipRecordingPath == null &&
         _blurLayer == null &&
         _foldIsIdentity &&
@@ -1778,6 +1787,7 @@ class Flut5RenderQueue() {
   /// An active drop shadow rides along on the batch (drawn once beneath the
   /// whole run) instead of forcing one item per segment.
   void appendLine(double x1, double y1, double x2, double y2, Paint paint) {
+    _trailReplayCost++;
     if (_clipRecordingPath == null &&
         _blurLayer == null &&
         !_hasDash &&
@@ -1969,6 +1979,7 @@ class Flut5RenderQueue() {
   /// safely merged (shader, filter, non-srcOver blend, or translucent and
   /// too close to a shape in the batch).
   void appendRect(Rect rect, RRect? rrect, Paint? fill, Paint? stroke) {
+    _trailReplayCost++;
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (fill == null && stroke == null) return;
@@ -2084,6 +2095,7 @@ class Flut5RenderQueue() {
     Paint? fill,
     Paint? stroke,
   ) {
+    _trailReplayCost++;
     _prepareGeometry(
       fill,
       stroke,
@@ -2168,6 +2180,7 @@ class Flut5RenderQueue() {
 
   /// Append an ellipse (oval) to the pending shape path.
   void appendEllipse(Rect rect, Paint? fill, Paint? stroke) {
+    _trailReplayCost++;
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (stroke == null) rect = _clockwise(rect);
@@ -2228,6 +2241,7 @@ class Flut5RenderQueue() {
     Paint? fill,
     Paint? stroke,
   ) {
+    _trailReplayCost++;
     _prepareGeometry(fill, stroke);
     // A backwards sweep (or a mirrored oval) traces the arc counter-clockwise.
     final oriented = sweepAngle >= 0 && rect.width >= 0 && rect.height >= 0;
@@ -2325,6 +2339,7 @@ class Flut5RenderQueue() {
     Paint? stroke, {
     bool oriented = false,
   }) {
+    _trailReplayCost++;
     final alone = _drawnAlone(fill, stroke);
     _prepareGeometry(fill, stroke, alone: alone);
     if (_foldHasLinear) {
@@ -2431,6 +2446,7 @@ class Flut5RenderQueue() {
     FilterQuality filterQuality = FilterQuality.medium,
     bool transparentBorder = false,
   }) {
+    _trailReplayCost++;
     if (_clipRecordingPath != null) {
       Flut5Console.printLater(
         'clip(): image() ignored inside clip callback — a bitmap has no '
@@ -2825,6 +2841,7 @@ class Flut5RenderQueue() {
   /// whole run) instead of forcing a standalone item.
   void appendPoints(Float32List coords, Paint paint) {
     if (coords.isEmpty) return;
+    _trailReplayCost += coords.length >> 1;
     if (_clipRecordingPath != null) {
       Flut5Console.printLater(
         'clip(): point() ignored inside clip callback — points have no area '
@@ -3038,6 +3055,7 @@ class Flut5RenderQueue() {
   /// [turn] is the polygon's winding as [_polyTurn] reports it, for callers
   /// that already know; left out, it is measured when a fill needs it.
   void _appendPoly(int n, Paint? fill, Paint? stroke, {int? turn}) {
+    _trailReplayCost++;
     final alone = _drawnAlone(fill, stroke);
     _prepareGeometry(fill, stroke, alone: alone);
     stroke = _foldStroke(stroke);
@@ -3262,6 +3280,7 @@ class Flut5RenderQueue() {
     String fontVariationKey = '',
   }) {
     if (text.isEmpty) return;
+    _trailReplayCost += _activeShadow != null ? 2 : 1;
 
     final singlePassStroke = strokePaint != null && fillPaint == null;
     final dualPass = fillPaint != null && strokePaint != null;
@@ -3393,6 +3412,7 @@ class Flut5RenderQueue() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) {
+    _trailReplayCost += _activeShadow != null ? 2 : 1;
     final hasCanvasShader =
         fillPaint?.shader != null || strokePaint?.shader != null;
     if (!_foldHasLinear && !hasCanvasShader) {
@@ -4079,6 +4099,11 @@ class Flut5RenderQueue() {
       );
       return;
     }
+    if (item is! TransformRenderItem &&
+        item is! BackgroundRenderItem &&
+        item is! ClipRenderItem) {
+      _trailReplayCost++;
+    }
     _materializeTransforms();
     _addItem(item);
   }
@@ -4395,6 +4420,7 @@ class Flut5RenderQueue() {
   /// kept alive, and the batches' paths are kept for the next frame to reuse.
   void clear() {
     _items.clear();
+    _trailReplayCost = 0;
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
