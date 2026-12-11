@@ -195,7 +195,10 @@ class Flut5RenderQueue() {
     required Rect firstDst,
     required _FoldTransform? firstFold,
     required Color? firstTint,
-    required Rect bounds,
+    required double minX,
+    required double minY,
+    required double maxX,
+    required double maxY,
     required bool hasRotation,
   }) {
     if (_imageBatchPool.isNotEmpty) {
@@ -207,7 +210,10 @@ class Flut5RenderQueue() {
         firstDst: firstDst,
         firstFold: firstFold,
         firstTint: firstTint,
-        bounds: bounds,
+        minX: minX,
+        minY: minY,
+        maxX: maxX,
+        maxY: maxY,
         hasRotation: hasRotation,
       );
     }
@@ -219,7 +225,10 @@ class Flut5RenderQueue() {
       firstDst: firstDst,
       firstFold: firstFold,
       firstTint: firstTint,
-      bounds: bounds,
+      minX: minX,
+      minY: minY,
+      maxX: maxX,
+      maxY: maxY,
       hasRotation: hasRotation,
     );
   }
@@ -526,9 +535,12 @@ class Flut5RenderQueue() {
   static const int _mostOpenImageBatches = 32;
   static const int _restingImageChangeCount = 512;
 
-  /// Running union of the destination rects in the open run, so the flushed
-  /// item carries bounds without re-reading the float32 buffers.
-  Rect? _atlasBounds;
+  /// Running scalar bounds of the destination rects in the open run, so the
+  /// flushed item builds one [Rect] on flush instead of allocating per sprite.
+  double _atlasMinX = 0.0;
+  double _atlasMinY = 0.0;
+  double _atlasMaxX = 0.0;
+  double _atlasMaxY = 0.0;
 
   /// Bitmaps this frame's items will paint, held through
   /// [Flut5ImageHandles] so an `updatePixels()`, `resize()` or `dispose()`
@@ -541,11 +553,18 @@ class Flut5RenderQueue() {
     Flut5ImageHandles.hold(image);
   }
 
-  /// First sprite's rects in full double precision. A run that never grows
+  /// First sprite's rects in full double precision, kept as scalars so
+  /// multi-sprite runs never allocate `Rect` objects. A run that never grows
   /// past one flushes as a plain [ImageRenderItem] instead, which is both
   /// cheaper and bit-exact — see [_flushImages].
-  Rect? _atlasFirstSrc;
-  Rect? _atlasFirstDst;
+  double _firstSrcL = 0.0;
+  double _firstSrcT = 0.0;
+  double _firstSrcR = 0.0;
+  double _firstSrcB = 0.0;
+  double _firstDstL = 0.0;
+  double _firstDstT = 0.0;
+  double _firstDstR = 0.0;
+  double _firstDstB = 0.0;
   _FoldTransform? _atlasFirstFold;
 
   /// Relative tolerance for calling a blit's x and y scales equal.
@@ -2375,6 +2394,43 @@ class Flut5RenderQueue() {
     FilterQuality filterQuality = FilterQuality.medium,
     bool transparentBorder = false,
   }) {
+    appendImageCoords(
+      image,
+      src.left,
+      src.top,
+      src.right,
+      src.bottom,
+      dst.left,
+      dst.top,
+      dst.width,
+      dst.height,
+      blendMode,
+      tint: tint,
+      filterQuality: filterQuality,
+      transparentBorder: transparentBorder,
+    );
+  }
+
+  /// Zero-allocation scalar variant of [appendImage] used by `Flut5ImageMixin`.
+  ///
+  /// Avoids intermediate [Rect] and [Offset] allocations on the hot atlas
+  /// batching path by tracking destination bounds and first-sprite coordinates
+  /// as plain doubles until flush.
+  void appendImageCoords(
+    ui.Image image,
+    double srcL,
+    double srcT,
+    double srcR,
+    double srcB,
+    double dstX,
+    double dstY,
+    double dstW,
+    double dstH,
+    BlendMode blendMode, {
+    Color? tint,
+    FilterQuality filterQuality = FilterQuality.medium,
+    bool transparentBorder = false,
+  }) {
     if (_clipRecordingPath != null) {
       Flut5Console.printLater(
         'clip(): image() ignored inside clip callback — a bitmap has no '
@@ -2383,14 +2439,18 @@ class Flut5RenderQueue() {
       );
       return;
     }
-    if (!_canAtlas(src, dst)) {
+    final srcW = srcR - srcL;
+    final srcH = srcB - srcT;
+    if (!_canAtlasCoords(srcW, srcH, dstW, dstH)) {
       if (_foldHasLinear) _materializeTransforms();
-      final placed = _hasFoldOffset ? dst.shift(Offset(_foldDx, _foldDy)) : dst;
+      final placed = _hasFoldOffset
+          ? Rect.fromLTWH(dstX + _foldDx, dstY + _foldDy, dstW, dstH)
+          : Rect.fromLTWH(dstX, dstY, dstW, dstH);
       _holdImage(image);
       _addItem(
         ImageRenderItem(
           image: image,
-          src: src,
+          src: Rect.fromLTRB(srcL, srcT, srcR, srcB),
           dst: placed,
           blendMode: blendMode,
           shadow: _activeShadow,
@@ -2401,25 +2461,50 @@ class Flut5RenderQueue() {
       return;
     }
 
-    final placed = _foldHasLinear
-        ? _foldBounds(dst)
-        : (_hasFoldOffset ? dst.shift(Offset(_foldDx, _foldDy)) : dst);
-    final ratio = dst.width / src.width;
+    final dstR = dstX + dstW;
+    final dstB = dstY + dstH;
+    final double pL, pT, pR, pB;
+    if (_foldHasLinear) {
+      final x0 = _foldX(dstX, dstY), y0 = _foldY(dstX, dstY);
+      final x1 = _foldX(dstR, dstY), y1 = _foldY(dstR, dstY);
+      final x2 = _foldX(dstR, dstB), y2 = _foldY(dstR, dstB);
+      final x3 = _foldX(dstX, dstB), y3 = _foldY(dstX, dstB);
+      pL = math.min(math.min(x0, x1), math.min(x2, x3));
+      pT = math.min(math.min(y0, y1), math.min(y2, y3));
+      pR = math.max(math.max(x0, x1), math.max(x2, x3));
+      pB = math.max(math.max(y0, y1), math.max(y2, y3));
+    } else if (_hasFoldOffset) {
+      pL = dstX + _foldDx;
+      pT = dstY + _foldDy;
+      pR = dstR + _foldDx;
+      pB = dstB + _foldDy;
+    } else {
+      pL = dstX;
+      pT = dstY;
+      pR = dstR;
+      pB = dstB;
+    }
+    final ratio = dstW / srcW;
     final scos = _foldA * ratio;
     final ssin = _foldB * ratio;
-    final tx = _foldX(dst.left, dst.top);
-    final ty = _foldY(dst.left, dst.top);
+    final tx = _foldX(dstX, dstY);
+    final ty = _foldY(dstX, dstY);
     final hasRot = _foldB != 0 && !transparentBorder;
 
     if (_pendingAtlasImage != null &&
         (!identical(_pendingAtlasImage, image) ||
             _pendingAtlasBlend != blendMode ||
             _pendingAtlasFilterQuality != filterQuality)) {
-      if (_tryJoinOrParkImageBatch(
+      if (_tryJoinOrParkImageBatchCoords(
         image,
-        src,
-        dst,
-        placed,
+        srcL,
+        srcT,
+        srcR,
+        srcB,
+        pL,
+        pT,
+        pR,
+        pB,
         blendMode,
         tint,
         filterQuality,
@@ -2449,10 +2534,10 @@ class Flut5RenderQueue() {
     if (hasRot) _atlasHasRotation = true;
     _atlasTransforms[i + 2] = tx;
     _atlasTransforms[i + 3] = ty;
-    _atlasRects[i] = src.left;
-    _atlasRects[i + 1] = src.top;
-    _atlasRects[i + 2] = src.right;
-    _atlasRects[i + 3] = src.bottom;
+    _atlasRects[i] = srcL;
+    _atlasRects[i + 1] = srcT;
+    _atlasRects[i + 2] = srcR;
+    _atlasRects[i + 3] = srcB;
     if (tint != null || _atlasHasTint) {
       _ensureAtlasColorCapacity(_atlasCount + 1);
       if (!_atlasHasTint) {
@@ -2462,34 +2547,50 @@ class Flut5RenderQueue() {
       _atlasColors[_atlasCount] = tint?.toARGB32() ?? 0xFFFFFFFF;
     }
     if (_openImageBatches.isNotEmpty) {
-      _keepNewestAtlasBox(placed);
+      _keepNewestAtlasBoxCoords(pL, pT, pR, pB);
     }
     if (_atlasCount == 0) {
-      _atlasFirstSrc = src;
-      _atlasFirstDst = _foldHasLinear ? dst : placed;
-      _atlasFirstFold = _foldHasLinear ? _snapshotFold() : null;
+      _firstSrcL = srcL;
+      _firstSrcT = srcT;
+      _firstSrcR = srcR;
+      _firstSrcB = srcB;
+      if (_foldHasLinear) {
+        _firstDstL = dstX;
+        _firstDstT = dstY;
+        _firstDstR = dstR;
+        _firstDstB = dstB;
+        _atlasFirstFold = _snapshotFold();
+      } else {
+        _firstDstL = pL;
+        _firstDstT = pT;
+        _firstDstR = pR;
+        _firstDstB = pB;
+        _atlasFirstFold = null;
+      }
       _atlasFirstTint = tint;
-      _atlasBounds = placed;
+      _atlasMinX = pL;
+      _atlasMinY = pT;
+      _atlasMaxX = pR;
+      _atlasMaxY = pB;
     } else {
-      _atlasBounds = _atlasBounds!.expandToInclude(placed);
+      if (pL < _atlasMinX) _atlasMinX = pL;
+      if (pT < _atlasMinY) _atlasMinY = pT;
+      if (pR > _atlasMaxX) _atlasMaxX = pR;
+      if (pB > _atlasMaxY) _atlasMaxY = pB;
     }
     _atlasCount++;
   }
 
-  void _keepNewestAtlasBox(Rect placed) {
+  void _keepNewestAtlasBoxCoords(double pL, double pT, double pR, double pB) {
     final offset = _newestAtlasBoxCount * 4;
     if (offset == _newestAtlasBoxes.length) {
       _newestAtlasBoxes = Float64List(offset * 2)
         ..setRange(0, offset, _newestAtlasBoxes);
     }
-    _newestAtlasBoxes[offset] =
-        math.min(placed.left, placed.right) - _apartClearance;
-    _newestAtlasBoxes[offset + 1] =
-        math.min(placed.top, placed.bottom) - _apartClearance;
-    _newestAtlasBoxes[offset + 2] =
-        math.max(placed.left, placed.right) + _apartClearance;
-    _newestAtlasBoxes[offset + 3] =
-        math.max(placed.top, placed.bottom) + _apartClearance;
+    _newestAtlasBoxes[offset] = math.min(pL, pR) - _apartClearance;
+    _newestAtlasBoxes[offset + 1] = math.min(pT, pB) - _apartClearance;
+    _newestAtlasBoxes[offset + 2] = math.max(pL, pR) + _apartClearance;
+    _newestAtlasBoxes[offset + 3] = math.max(pT, pB) + _apartClearance;
     _newestAtlasBoxCount++;
   }
 
@@ -2507,11 +2608,16 @@ class Flut5RenderQueue() {
     _newestAtlasBoxCount = 0;
   }
 
-  bool _tryJoinOrParkImageBatch(
+  bool _tryJoinOrParkImageBatchCoords(
     ui.Image image,
-    Rect src,
-    Rect dst,
-    Rect placed,
+    double srcL,
+    double srcT,
+    double srcR,
+    double srcB,
+    double pL,
+    double pT,
+    double pR,
+    double pB,
     BlendMode blendMode,
     Color? tint,
     FilterQuality filterQuality,
@@ -2535,10 +2641,10 @@ class Flut5RenderQueue() {
     final newest = _openImageBatches.length;
     if (newest > 0) _fileNewestAtlasBoxes(newest);
 
-    final left = math.min(placed.left, placed.right) - _apartClearance;
-    final top = math.min(placed.top, placed.bottom) - _apartClearance;
-    final right = math.max(placed.left, placed.right) + _apartClearance;
-    final bottom = math.max(placed.top, placed.bottom) + _apartClearance;
+    final left = math.min(pL, pR) - _apartClearance;
+    final top = math.min(pT, pB) - _apartClearance;
+    final right = math.max(pL, pR) + _apartClearance;
+    final bottom = math.max(pT, pB) + _apartClearance;
 
     final older = _openImageBatchOfImage[image];
     if (older != null &&
@@ -2550,13 +2656,19 @@ class Flut5RenderQueue() {
           bottom,
           laterThan: older,
         )) {
-      _openImageBatches[older].addSprite(
+      _openImageBatches[older].addSpriteCoords(
         scos,
         ssin,
         tx,
         ty,
-        src,
-        placed,
+        srcL,
+        srcT,
+        srcR,
+        srcB,
+        pL,
+        pT,
+        pR,
+        pB,
         hasRot,
         tint,
       );
@@ -2583,11 +2695,14 @@ class Flut5RenderQueue() {
       image: prevImage,
       blendMode: _pendingAtlasBlend,
       filterQuality: _pendingAtlasFilterQuality,
-      firstSrc: _atlasFirstSrc!,
-      firstDst: _atlasFirstDst!,
+      firstSrc: Rect.fromLTRB(_firstSrcL, _firstSrcT, _firstSrcR, _firstSrcB),
+      firstDst: Rect.fromLTRB(_firstDstL, _firstDstT, _firstDstR, _firstDstB),
       firstFold: _atlasFirstFold,
       firstTint: _atlasFirstTint,
-      bounds: _atlasBounds!,
+      minX: _atlasMinX,
+      minY: _atlasMinY,
+      maxX: _atlasMaxX,
+      maxY: _atlasMaxY,
       hasRotation: _atlasHasRotation,
     );
     parked.addSlices(
@@ -2603,28 +2718,20 @@ class Flut5RenderQueue() {
     _atlasHasTint = false;
     _atlasFirstTint = null;
     _pendingAtlasImage = null;
-    _atlasBounds = null;
-    _atlasFirstSrc = null;
-    _atlasFirstDst = null;
     _atlasFirstFold = null;
     return false;
   }
 
-  /// Whether a blit of [src] into [dst] can join an atlas run — the two
-  /// conditions an `RSTransform` can represent.
-  ///
-  /// A shadow disqualifies the blit outright (the silhouette needs its own
-  /// pass), as does a blur (each blit blurs alone), and the scale must be
-  /// uniform: `RSTransform` holds one scale factor, so a stretch that scales
-  /// x and y differently has no representation. Degenerate rects fall out
-  /// rather than dividing by zero.
-  bool _canAtlas(Rect src, Rect dst) {
+  /// Whether a blit of [srcW]×[srcH] into [dstW]×[dstH] can join an atlas run.
+  bool _canAtlasCoords(double srcW, double srcH, double dstW, double dstH) {
     if (_activeShadow != null || _blurLayer != null) return false;
-    if (src.width <= 0 || src.height <= 0) return false;
-    if (!dst.width.isFinite || !dst.height.isFinite) return false;
-    final scaleX = dst.width / src.width;
-    final scaleY = dst.height / src.height;
-    final larger = scaleX.abs() > scaleY.abs() ? scaleX.abs() : scaleY.abs();
+    if (srcW <= 0 || srcH <= 0) return false;
+    if (!dstW.isFinite || !dstH.isFinite) return false;
+    final scaleX = dstW / srcW;
+    final scaleY = dstH / srcH;
+    final absX = scaleX.abs();
+    final absY = scaleY.abs();
+    final larger = absX > absY ? absX : absY;
     return (scaleX - scaleY).abs() <= _atlasScaleTolerance * larger;
   }
 
@@ -2662,7 +2769,7 @@ class Flut5RenderQueue() {
                   ? _allocIntArenaCopy(batch.colors, batch.count)
                   : null,
               filterQuality: batch.filterQuality,
-              bounds: batch.bounds!,
+              bounds: batch.boundsRect,
             ),
           );
         }
@@ -2676,8 +2783,8 @@ class Flut5RenderQueue() {
     if (_atlasCount == 1) {
       final item = ImageRenderItem(
         image: image,
-        src: _atlasFirstSrc!,
-        dst: _atlasFirstDst!,
+        src: Rect.fromLTRB(_firstSrcL, _firstSrcT, _firstSrcR, _firstSrcB),
+        dst: Rect.fromLTRB(_firstDstL, _firstDstT, _firstDstR, _firstDstB),
         blendMode: _pendingAtlasBlend,
         tint: _atlasFirstTint,
         filterQuality: _pendingAtlasFilterQuality,
@@ -2697,7 +2804,7 @@ class Flut5RenderQueue() {
               ? _allocIntArenaCopy(_atlasColors, _atlasCount)
               : null,
           filterQuality: _pendingAtlasFilterQuality,
-          bounds: _atlasBounds!,
+          bounds: Rect.fromLTRB(_atlasMinX, _atlasMinY, _atlasMaxX, _atlasMaxY),
         ),
       );
     }
@@ -2706,9 +2813,6 @@ class Flut5RenderQueue() {
     _atlasHasTint = false;
     _atlasFirstTint = null;
     _pendingAtlasImage = null;
-    _atlasBounds = null;
-    _atlasFirstSrc = null;
-    _atlasFirstDst = null;
     _atlasFirstFold = null;
   }
 
@@ -4346,9 +4450,6 @@ class Flut5RenderQueue() {
     _atlasHasTint = false;
     _atlasFirstTint = null;
     _pendingAtlasImage = null;
-    _atlasBounds = null;
-    _atlasFirstSrc = null;
-    _atlasFirstDst = null;
     _atlasFirstFold = null;
     _releaseImageBatches(_openImageBatches);
     _openImageBatchOfImage.clear();
@@ -5139,13 +5240,18 @@ class _OpenImageBatch() {
   Rect? firstDst;
   _FoldTransform? firstFold;
   Color? firstTint;
-  Rect? bounds;
+  double minX = 0.0;
+  double minY = 0.0;
+  double maxX = 0.0;
+  double maxY = 0.0;
   bool hasRotation = false;
   Float32List transforms = Float32List(16);
   Float32List rects = Float32List(16);
   Int32List colors = Int32List(0);
   bool hasTint = false;
   int count = 0;
+
+  Rect get boundsRect => Rect.fromLTRB(minX, minY, maxX, maxY);
 
   void reset({
     required ui.Image image,
@@ -5155,7 +5261,10 @@ class _OpenImageBatch() {
     required Rect firstDst,
     required _FoldTransform? firstFold,
     required Color? firstTint,
-    required Rect bounds,
+    required double minX,
+    required double minY,
+    required double maxX,
+    required double maxY,
     required bool hasRotation,
   }) {
     this.image = image;
@@ -5165,7 +5274,10 @@ class _OpenImageBatch() {
     this.firstDst = firstDst;
     this.firstFold = firstFold;
     this.firstTint = firstTint;
-    this.bounds = bounds;
+    this.minX = minX;
+    this.minY = minY;
+    this.maxX = maxX;
+    this.maxY = maxY;
     this.hasRotation = hasRotation;
     hasTint = false;
     count = 0;
@@ -5177,7 +5289,6 @@ class _OpenImageBatch() {
     firstDst = null;
     firstFold = null;
     firstTint = null;
-    bounds = null;
     hasRotation = false;
     hasTint = false;
     count = 0;
@@ -5233,13 +5344,19 @@ class _OpenImageBatch() {
     count += sprites;
   }
 
-  void addSprite(
+  void addSpriteCoords(
     double scos,
     double ssin,
     double tx,
     double ty,
-    Rect src,
-    Rect placed,
+    double srcL,
+    double srcT,
+    double srcR,
+    double srcB,
+    double pL,
+    double pT,
+    double pR,
+    double pB,
     bool rotated,
     Color? tint,
   ) {
@@ -5249,10 +5366,10 @@ class _OpenImageBatch() {
     transforms[i + 1] = ssin;
     transforms[i + 2] = tx;
     transforms[i + 3] = ty;
-    rects[i] = src.left;
-    rects[i + 1] = src.top;
-    rects[i + 2] = src.right;
-    rects[i + 3] = src.bottom;
+    rects[i] = srcL;
+    rects[i + 1] = srcT;
+    rects[i + 2] = srcR;
+    rects[i + 3] = srcB;
     if (tint != null || hasTint) {
       _ensureColors(count + 1);
       if (!hasTint) {
@@ -5262,7 +5379,10 @@ class _OpenImageBatch() {
       colors[count] = tint?.toARGB32() ?? 0xFFFFFFFF;
     }
     if (rotated) hasRotation = true;
-    bounds = bounds!.expandToInclude(placed);
+    if (pL < minX) minX = pL;
+    if (pT < minY) minY = pT;
+    if (pR > maxX) maxX = pR;
+    if (pB > maxY) maxY = pB;
     count++;
   }
 }

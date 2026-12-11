@@ -47,7 +47,9 @@ class ImageRenderItem({
 
   static ColorFilter? _tintFilterFor(Color? color) {
     if (color == null) return null;
-    if (_cachedTintColor == color) return _cachedTintFilter;
+    if (identical(_cachedTintColor, color) || _cachedTintColor == color) {
+      return _cachedTintFilter;
+    }
     _cachedTintColor = color;
     return _cachedTintFilter = ColorFilter.mode(color, BlendMode.modulate);
   }

@@ -29,7 +29,7 @@ mixin Flut5ImageMixin on Flut5Fill {
   /// `rgb()`/`rgba()` string, or a 1–4 element numeric list.
   void tint(Object input, [num? a, num? b, num? c]) {
     if (input is Color && a == null && b == null && c == null) {
-      _imageTint = input;
+      if (!identical(input, _imageTint)) _imageTint = input;
       return;
     }
     final res = flut5ResolveColorArgs('tint', input, a, b, c);
@@ -171,29 +171,37 @@ mixin Flut5ImageMixin on Flut5Fill {
     final imageHeight = img.height.toDouble();
     if (imageWidth <= 0 || imageHeight <= 0) return;
 
-    Rect source;
+    double srcL;
+    double srcT;
+    double srcR;
+    double srcB;
+    final bool isFullSource;
     if (sx == null && sy == null && sWidth == null && sHeight == null) {
-      source = img.fullSourceRect;
+      srcL = 0.0;
+      srcT = 0.0;
+      srcR = imageWidth;
+      srcB = imageHeight;
+      isFullSource = true;
     } else {
-      final double sourceX = sx ?? 0;
-      final double sourceY = sy ?? 0;
-      source = Rect.fromLTWH(
-        sourceX,
-        sourceY,
-        sWidth ?? (imageWidth - sourceX),
-        sHeight ?? (imageHeight - sourceY),
-      );
-      if (source.width <= 0 || source.height <= 0) return;
+      srcL = sx ?? 0.0;
+      srcT = sy ?? 0.0;
+      final sw = sWidth ?? (imageWidth - srcL);
+      final sh = sHeight ?? (imageHeight - srcT);
+      if (sw <= 0 || sh <= 0) return;
+      srcR = srcL + sw;
+      srcB = srcT + sh;
 
-      if (source.left < 0 ||
-          source.top < 0 ||
-          source.right > imageWidth ||
-          source.bottom > imageHeight) {
-        final clamped = source.intersect(img.fullSourceRect);
-        if (clamped.width <= 0 || clamped.height <= 0) {
+      if (srcL < 0 || srcT < 0 || srcR > imageWidth || srcB > imageHeight) {
+        final clampedL = srcL < 0.0 ? 0.0 : srcL;
+        final clampedT = srcT < 0.0 ? 0.0 : srcT;
+        final clampedR = srcR > imageWidth ? imageWidth : srcR;
+        final clampedB = srcB > imageHeight ? imageHeight : srcB;
+        final clampedW = clampedR - clampedL;
+        final clampedH = clampedB - clampedT;
+        if (clampedW <= 0 || clampedH <= 0) {
           Flut5Console.printLater(
             'image() skipped: the source rectangle '
-            '(${source.left}, ${source.top}, ${source.width}, ${source.height}) '
+            '($srcL, $srcT, $sw, $sh) '
             'lies entirely outside the ${img.width}×${img.height} image '
             '"${img.source}".',
           );
@@ -201,30 +209,40 @@ mixin Flut5ImageMixin on Flut5Fill {
         }
         Flut5Console.printLater(
           'image(): the source rectangle '
-          '(${source.left}, ${source.top}, ${source.width}, ${source.height}) '
+          '($srcL, $srcT, $sw, $sh) '
           'runs past the ${img.width}×${img.height} image "${img.source}" and '
           'was clamped to '
-          '(${clamped.left}, ${clamped.top}, ${clamped.width}, ${clamped.height}). '
+          '($clampedL, $clampedT, $clampedW, $clampedH). '
           'The drawn size is unchanged, so the result is stretched — pass a '
           'source rectangle inside the image to avoid it.',
         );
-        source = clamped;
+        srcL = clampedL;
+        srcT = clampedT;
+        srcR = clampedR;
+        srcB = clampedB;
       }
+      isFullSource =
+          srcL == 0.0 && srcT == 0.0 && srcR == imageWidth && srcB == imageHeight;
     }
 
-    final drawWidth = width ?? source.width;
-    final drawHeight = height ?? source.height;
+    final drawWidth = width ?? (srcR - srcL);
+    final drawHeight = height ?? (srcB - srcT);
     if (drawWidth <= 0 || drawHeight <= 0) return;
 
-    renderQueue.appendImage(
+    renderQueue.appendImageCoords(
       img.uiImage,
-      source,
-      Rect.fromLTWH(x, y, drawWidth, drawHeight),
+      srcL,
+      srcT,
+      srcR,
+      srcB,
+      x,
+      y,
+      drawWidth,
+      drawHeight,
       currentBlendMode,
       tint: _imageTint,
       filterQuality: _imageFilterQuality,
-      transparentBorder:
-          img.hasTransparentBorder && source == img.fullSourceRect,
+      transparentBorder: img.hasTransparentBorder && isFullSource,
     );
   }
 }
