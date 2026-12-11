@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 
@@ -16,35 +17,82 @@ mixin Flut5VectorMixin {
 /// ```dart
 /// v.add(other).mult(2).limit(5);
 /// ```
-final class Flut5Vector(double x, double y, [double z = 0.0]) extends Vector3 {
+// ignore: use_super_parameters
+final class Flut5Vector._(final Float64List _s) extends Vector3 {
+  this : super.fromFloat64List(_s);
+
   /// Creates a vector at ([x], [y], [z]).
-  this : super.zero() {
-    setValues(x, y, z);
+  factory Flut5Vector(double x, double y, [double z = 0.0]) {
+    final s = Float64List(3);
+    s[0] = x;
+    s[1] = y;
+    s[2] = z;
+    return Flut5Vector._(s);
   }
 
   /// Creates a zero vector.
-  Flut5Vector.zero() : this(0, 0);
+  factory Flut5Vector.zero() => Flut5Vector._(Float64List(3));
+
+  // Two-slot exact trig cache for [rotate2D] (e.g. steering ±45° sensors).
+  static double _rotAngle0 = double.nan;
+  static double _rotCos0 = 1.0;
+  static double _rotSin0 = 0.0;
+  static double _rotAngle1 = double.nan;
+  static double _rotCos1 = 1.0;
+  static double _rotSin1 = 0.0;
 
   // ── Magnitude ───────────────────────────────────────────────────────────
 
   /// Returns the magnitude (length).
-  double mag() => length;
+  @pragma('vm:prefer-inline')
+  double mag() {
+    final s = _s;
+    final sz = s[2], sy = s[1], sx = s[0];
+    return math.sqrt((sz * sz + sy * sy) + sx * sx);
+  }
 
   /// Returns the squared magnitude. Faster than [mag] for comparisons.
-  double magSq() => length2;
+  @pragma('vm:prefer-inline')
+  double magSq() {
+    final s = _s;
+    final sz = s[2], sy = s[1], sx = s[0];
+    return (sz * sz + sy * sy) + sx * sx;
+  }
 
   /// Sets the magnitude to [len] in-place.
+  @pragma('vm:prefer-inline')
   Flut5Vector setMag(double len) {
-    if (length == 0.0) return this;
-    length = len;
+    final s = _s;
+    final sx = s[0], sy = s[1], sz = s[2];
+    final l2 = (sz * sz + sy * sy) + sx * sx;
+    if (l2 == 0.0) return this;
+    if (len == 0.0) {
+      s[0] = 0.0;
+      s[1] = 0.0;
+      s[2] = 0.0;
+      return this;
+    }
+    final factor = len / math.sqrt(l2);
+    s[0] = sx * factor;
+    s[1] = sy * factor;
+    s[2] = sz * factor;
     return this;
   }
 
   /// Clamps the magnitude to [max] in-place.
+  @pragma('vm:prefer-inline')
   Flut5Vector limit(double max) {
-    if (length2 > max * max) {
-      normalize();
-      scale(max);
+    final s = _s;
+    final sx = s[0], sy = s[1], sz = s[2];
+    final l2 = (sz * sz + sy * sy) + sx * sx;
+    if (l2 > max * max) {
+      final l = math.sqrt(l2);
+      if (l != 0.0) {
+        final inv = 1.0 / l;
+        s[0] = (sx * inv) * max;
+        s[1] = (sy * inv) * max;
+        s[2] = (sz * inv) * max;
+      }
     }
     return this;
   }
@@ -66,15 +114,24 @@ final class Flut5Vector(double x, double y, [double z = 0.0]) extends Vector3 {
   }
 
   /// Multiplies by [scalar] in-place.
+  @pragma('vm:prefer-inline')
   Flut5Vector mult(double scalar) {
-    scale(scalar);
+    final s = _s;
+    s[0] *= scalar;
+    s[1] *= scalar;
+    s[2] *= scalar;
     return this;
   }
 
   /// Divides by [scalar] in-place. No-op if [scalar] is zero.
+  @pragma('vm:prefer-inline')
   Flut5Vector div(double scalar) {
     if (scalar == 0) return this;
-    scale(1.0 / scalar);
+    final inv = 1.0 / scalar;
+    final s = _s;
+    s[0] *= inv;
+    s[1] *= inv;
+    s[2] *= inv;
     return this;
   }
 
@@ -96,16 +153,34 @@ final class Flut5Vector(double x, double y, [double z = 0.0]) extends Vector3 {
   double dist(Vector3 other) => distanceTo(other);
 
   /// Returns the 2D heading angle in radians.
-  double heading() => math.atan2(y, x);
+  double heading() => math.atan2(_s[1], _s[0]);
 
   /// Rotates this 2D vector by [angle] radians in-place.
+  @pragma('vm:prefer-inline')
   Flut5Vector rotate2D(double angle) {
-    final cosA = math.cos(angle);
-    final sinA = math.sin(angle);
-    final nx = x * cosA - y * sinA;
-    final ny = x * sinA + y * cosA;
-    x = nx;
-    y = ny;
+    final double cosA;
+    final double sinA;
+    if (angle == _rotAngle0) {
+      cosA = _rotCos0;
+      sinA = _rotSin0;
+    } else if (angle == _rotAngle1) {
+      cosA = _rotCos1;
+      sinA = _rotSin1;
+    } else {
+      cosA = math.cos(angle);
+      sinA = math.sin(angle);
+      _rotAngle1 = _rotAngle0;
+      _rotCos1 = _rotCos0;
+      _rotSin1 = _rotSin0;
+      _rotAngle0 = angle;
+      _rotCos0 = cosA;
+      _rotSin0 = sinA;
+    }
+    final s = _s;
+    final vx = s[0];
+    final vy = s[1];
+    s[0] = vx * cosA - vy * sinA;
+    s[1] = vx * sinA + vy * cosA;
     return this;
   }
 
@@ -118,16 +193,23 @@ final class Flut5Vector(double x, double y, [double z = 0.0]) extends Vector3 {
   }
 
   /// Normalises to unit length in-place. No-op if zero-length.
+  @pragma('vm:prefer-inline')
   Flut5Vector normalizeVec() {
-    if (length == 0.0) return this;
-    normalize();
+    final s = _s;
+    final sx = s[0], sy = s[1], sz = s[2];
+    final l2 = (sz * sz + sy * sy) + sx * sx;
+    if (l2 == 0.0) return this;
+    final inv = 1.0 / math.sqrt(l2);
+    s[0] = sx * inv;
+    s[1] = sy * inv;
+    s[2] = sz * inv;
     return this;
   }
 
   // ── Copying & Factory ─────────────────────────────────────────────────
 
   /// Returns an exact copy of this vector.
-  Flut5Vector copy() => Flut5Vector(x, y, z);
+  Flut5Vector copy() => Flut5Vector(_s[0], _s[1], _s[2]);
 
   /// One generator for [random2D] and [random3D]: making a new one per
   /// call costs more than the vector does.
@@ -174,5 +256,5 @@ final class Flut5Vector(double x, double y, [double z = 0.0]) extends Vector3 {
   }
 
   @override
-  String toString() => 'Flut5Vector($x, $y, $z)';
+  String toString() => 'Flut5Vector(${_s[0]}, ${_s[1]}, ${_s[2]})';
 }

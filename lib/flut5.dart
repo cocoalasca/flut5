@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as dart_ui;
 
 import 'package:flutter/widgets.dart';
@@ -120,7 +121,7 @@ export 'text/flut5_text_grid.dart';
 ///   Enemy(Flut5Engine engine) : super(flut5: engine);
 /// }
 /// ```
-abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
+abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
     with Flut5EventMixin {
   /// Whether Flut5 runs in *instance mode* (mirrors p5.js instance mode,
   /// see https://p5js.org/reference/p5/p5/).
@@ -139,21 +140,20 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
   static bool instanceMode = false;
 
   /// The core rendering and state engine.
-  late final Flut5Engine flut5;
+  final Flut5Engine flut5;
 
   /// Whether this instance created its own engine (and is responsible for disposing it).
-  late final bool _ownsEngine;
+  final bool _ownsEngine;
 
-  Flut5({Flut5Engine? flut5, bool listenEvents = false})
-    : this._(flut5, listenEvents, false);
+  this : flut5 = resolved.$1, _ownsEngine = resolved.$2 {
+    if (listenEvents) this.listenEvents(flut5);
+  }
 
-  this {
+  static (Flut5Engine, bool) _resolveEngine(Flut5Engine? engine, bool root) {
     if (root) {
-      _ownsEngine = true;
-      flut5 = Flut5Engine();
-      Flut5Engine.current = flut5;
-      if (listenEvents) this.listenEvents(flut5);
-      return;
+      final created = Flut5Engine();
+      Flut5Engine.current = created;
+      return (created, true);
     }
     final resolved = engine ?? (instanceMode ? null : Flut5Engine.current);
     if (resolved == null && instanceMode) {
@@ -169,10 +169,11 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
         'engine automatically.',
       );
     }
-    _ownsEngine = resolved == null;
-    flut5 = resolved ?? Flut5Engine();
-    if (listenEvents) this.listenEvents(flut5);
+    return (resolved ?? Flut5Engine(), resolved == null);
   }
+
+  Flut5({Flut5Engine? flut5, bool listenEvents = false})
+    : this._(_resolveEngine(flut5, false), listenEvents);
 
   /// Creates a *root* instance that always owns a fresh [Flut5Engine] and
   /// registers it as [Flut5Engine.current].
@@ -182,7 +183,8 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
   /// global mode. [Flut5Canvas] then keeps [Flut5Engine.current] pointing at
   /// whichever sketch is running `setup()`/`draw()`.
   @protected
-  Flut5.root({bool listenEvents = false}) : this._(null, listenEvents, true);
+  Flut5.root({bool listenEvents = false})
+    : this._(_resolveEngine(null, true), listenEvents);
 
   bool _disposed = false;
 
@@ -586,8 +588,8 @@ abstract class Flut5._(Flut5Engine? engine, bool listenEvents, bool root)
   double cos(double angle) => flut5.cos(angle);
   double sin(double angle) => flut5.sin(angle);
   double tan(double angle) => flut5.tan(angle);
-  double degrees(double radians) => flut5.degrees(radians);
-  double radians(double degrees) => flut5.radians(degrees);
+  double degrees(double radians) => radians * (180.0 / math.pi);
+  double radians(double degrees) => degrees * (math.pi / 180.0);
   double toRadians(double angle) => flut5.toRadians(angle);
 
   // ── Noise ────────────────────────────────────────────────────────────────

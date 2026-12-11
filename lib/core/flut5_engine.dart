@@ -133,17 +133,19 @@ final class Flut5Engine()
   set canvas(Canvas value) => _canvas = value;
 
   final Flut5EnvironmentState _env = Flut5EnvironmentState();
+  double _width = 0.0;
+  double _height = 0.0;
 
   /// The active dimensions of the drawing area.
   Size get size => _env.size;
 
   /// Width of the drawing area.
   @override
-  double get width => _env.width;
+  double get width => _width;
 
   /// Height of the drawing area.
   @override
-  double get height => _env.height;
+  double get height => _height;
 
   @override
   Size get canvasSize => _env.size;
@@ -166,11 +168,20 @@ final class Flut5Engine()
   @override
   SketchEnvironment get environment => _env.snapshot;
   @override
-  set environment(SketchEnvironment value) => _env.loadFrom(value);
+  set environment(SketchEnvironment value) {
+    _env.loadFrom(value);
+    _width = _env.width;
+    _height = _env.height;
+  }
 
   /// Internal: updates canvas dimensions in place without allocating a new
   /// [SketchEnvironment]. Returns `true` when [newSize] differed from [size].
-  bool updateEnvironmentSize(Size newSize) => _env.setSize(newSize);
+  bool updateEnvironmentSize(Size newSize) {
+    final changed = _env.setSize(newSize);
+    _width = newSize.width;
+    _height = newSize.height;
+    return changed;
+  }
 
   /// Internal: updates the props map in place without allocating a new
   /// [SketchEnvironment]. Returns `true` when [newProps] differed by value.

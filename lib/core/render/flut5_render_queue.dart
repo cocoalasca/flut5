@@ -1625,6 +1625,16 @@ class Flut5RenderQueue() {
   ///
   /// Z-order is preserved: any pending line or shape batch flushes first.
   void appendPoint(double x, double y, Paint paint) {
+    if (_clipRecordingPath == null &&
+        _blurLayer == null &&
+        _foldIsIdentity &&
+        identical(_pendingPointPaint, paint) &&
+        identical(_pendingPointShadow, _activeShadow)) {
+      _ensurePointCapacity(_pointCount + 2);
+      _pointBuffer[_pointCount++] = x;
+      _pointBuffer[_pointCount++] = y;
+      return;
+    }
     if (_clipRecordingPath != null) {
       Flut5Console.printLater(
         'clip(): point() ignored inside clip callback — points have no area '
@@ -1745,6 +1755,19 @@ class Flut5RenderQueue() {
   /// An active drop shadow rides along on the batch (drawn once beneath the
   /// whole run) instead of forcing one item per segment.
   void appendLine(double x1, double y1, double x2, double y2, Paint paint) {
+    if (_clipRecordingPath == null &&
+        _blurLayer == null &&
+        !_hasDash &&
+        _foldIsIdentity &&
+        identical(_pendingLinePaint, paint) &&
+        identical(_pendingLineShadow, _activeShadow)) {
+      _ensureLineCapacity(_lineCount + 4);
+      _lineBuffer[_lineCount++] = x1;
+      _lineBuffer[_lineCount++] = y1;
+      _lineBuffer[_lineCount++] = x2;
+      _lineBuffer[_lineCount++] = y2;
+      return;
+    }
     if (_clipRecordingPath != null) {
       Flut5Console.printLater(
         'clip(): line() ignored inside clip callback — strokes have no area '

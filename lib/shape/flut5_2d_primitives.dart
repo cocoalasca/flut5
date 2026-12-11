@@ -25,19 +25,20 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
 
   // All snapshot caches now live on Flut5Fill/Flut5Stroke (shared with the
   // vertex API) so consecutive same-state draws batch by paint identity.
-  Paint _pointPaintSnapshot() => snapshotPointPaint()!;
   Paint? _linePaintForBounds(Rect bounds) =>
       snapshotStrokePaintForShape(bounds);
 
   bool get _needsAutoFillBounds =>
-      fillColor != flut5Transparent &&
       fillGradient != null &&
-      fillGradientRect == null;
+      fillGradientRect == null &&
+      !identical(fillColor, flut5Transparent) &&
+      fillColor != flut5Transparent;
 
   bool get _needsAutoStrokeBounds =>
-      strokeColor != flut5Transparent &&
       strokeGradient != null &&
-      strokeGradientRect == null;
+      strokeGradientRect == null &&
+      !identical(strokeColor, flut5Transparent) &&
+      strokeColor != flut5Transparent;
 
   // Shape-bounds-aware variants: when a gradient with no explicit rect is
   // active the shader is built against the shape's own bounding box instead
@@ -118,15 +119,20 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   /// z-order is preserved. [beginBatch] / [endBatch] route through their own
   /// buffer and emit the same way.
   void point(double x, double y) {
-    if (strokeColor == flut5Transparent) return;
     final points = batchPoints;
     if (points != null) {
+      if (identical(strokeColor, flut5Transparent) ||
+          strokeColor == flut5Transparent) {
+        return;
+      }
       points
         ..add(x)
         ..add(y);
       return;
     }
-    renderQueue.appendPoint(x, y, _pointPaintSnapshot());
+    final paint = snapshotPointPaint();
+    if (paint == null) return;
+    renderQueue.appendPoint(x, y, paint);
   }
 
   /// Draws a line from ([x1], [y1]) to ([x2], [y2]).
@@ -140,17 +146,21 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       markBatchDirty();
       return;
     }
-    if (strokeColor == flut5Transparent) return;
-    final Paint paint;
+    final Paint? paint;
     if (strokeGradient != null && strokeGradientRect == null) {
+      if (identical(strokeColor, flut5Transparent) ||
+          strokeColor == flut5Transparent) {
+        return;
+      }
       final minX = x1 < x2 ? x1 : x2;
       final maxX = x1 > x2 ? x1 : x2;
       final minY = y1 < y2 ? y1 : y2;
       final maxY = y1 > y2 ? y1 : y2;
-      paint = _linePaintForBounds(Rect.fromLTRB(minX, minY, maxX, maxY))!;
+      paint = _linePaintForBounds(Rect.fromLTRB(minX, minY, maxX, maxY));
     } else {
-      paint = snapshotStrokePaint()!;
+      paint = snapshotStrokePaint();
     }
+    if (paint == null) return;
     renderQueue.appendLine(x1, y1, x2, y2, paint);
   }
 
