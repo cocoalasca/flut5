@@ -1,0 +1,19 @@
+name: flut5_bench
+description: Deterministic rendering benchmark and reference-capture harness for flut5.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.1"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flut5:
+    path: ../..
+  material_ui: ^1.11.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

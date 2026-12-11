@@ -1,0 +1,1015 @@
+#!/usr/bin/env node
+// Automated Flut5 benchmark, reference-capture, pixel-diff, and CDP profiler runner.
+// Zero external dependencies — uses Node.js 24 built-in http, WebSocket, fetch, child_process.
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { decodePng, diffPngBuffers } from './pixel_diff.mjs';
+
+class WasmOomError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'WasmOomError';
+  }
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+const EXAMPLE_DIR = path.join(REPO_ROOT, 'example');
+const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+const ALL_SCENARIOS = [
+  'demo7_chars_10000',
+  'demo7_chars_1000',
+  'demo11_slime_40000',
+  'mixed_elements_3000',
+  'custom_shapes_2000',
+  'images_sprites_2000',
+  'text_stress_600',
+  'transparent_bg_2000',
+  'demo8_trail_arcs',
+  'scroll_container_2000',
+];
+
+const PROFILE_SCENARIOS = [
+  'demo7_chars_10000',
+  'demo7_chars_1000',
+  'demo11_slime_40000',
+  'mixed_elements_3000',
+  'images_sprites_2000',
+  'text_stress_600',
+  'transparent_bg_2000',
+  'scroll_container_2000',
+  'demo8_trail_arcs',
+];
+
+function parseArgs(argv) {
+  const opts = {
+    mode: 'web_profile_canvaskit',
+    action: 'bench',
+    out: path.join(__dirname, 'baseline.json'),
+    scenarios: null,
+    skipBuild: false,
+    refFrames: 20,
+    warmup: null,
+    measured: null,
+    minMeasured: null,
+  };
+  for (const arg of argv) {
+    if (arg.startsWith('--mode=')) opts.mode = arg.slice('--mode='.length);
+    else if (arg.startsWith('--action=')) opts.action = arg.slice('--action='.length);
+    else if (arg.startsWith('--out=')) opts.out = path.resolve(REPO_ROOT, arg.slice('--out='.length));
+    else if (arg.startsWith('--scenarios=')) {
+      opts.scenarios = arg.slice('--scenarios='.length).split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (arg === '--skip-build') opts.skipBuild = true;
+    else if (arg.startsWith('--ref-frames=')) opts.refFrames = Number(arg.slice('--ref-frames='.length));
+    else if (arg.startsWith('--warmup=')) opts.warmup = Number(arg.slice('--warmup='.length));
+    else if (arg.startsWith('--measured=')) opts.measured = Number(arg.slice('--measured='.length));
+    else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
+  }
+  return opts;
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function getGitInfo() {
+  const sha = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  const dirty = spawnSync('git', ['status', '--short', 'lib/'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  const flutter = spawnSync('flutter', ['--version'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  return {
+    git_sha: (sha.stdout || '').trim(),
+    lib_dirty: (dirty.stdout || '').trim().length > 0,
+    flutter_version: (flutter.stdout || '').split('\n').slice(0, 4).join(' | ').trim(),
+    host_os: `${os.platform()} ${os.release()} (${os.arch()})`,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.frag': 'text/plain; charset=utf-8',
+};
+
+function startStaticServer(rootDir, port, { crossOriginIsolated = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      let rel = decodeURIComponent(urlPath);
+      if (rel === '/' || rel === '') rel = '/index.html';
+      const filePath = path.join(rootDir, rel);
+      if (!filePath.startsWith(rootDir)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      fs.readFile(filePath, (err, data) => {
+        if (err) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        const headers = {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        };
+        if (crossOriginIsolated) {
+          headers['Cross-Origin-Opener-Policy'] = 'same-origin';
+          headers['Cross-Origin-Embedder-Policy'] = 'require-corp';
+        }
+        res.writeHead(200, headers);
+        res.end(data);
+      });
+    });
+    server.on('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
+}
+
+function startFlutterWebDebugServer(port) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      'flutter',
+      [
+        'run',
+        '-d',
+        'web-server',
+        '--web-hostname=127.0.0.1',
+        `--web-port=${port}`,
+        '-t',
+        'lib/bench_main.dart',
+      ],
+      { cwd: EXAMPLE_DIR, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    let settled = false;
+    let combined = '';
+    const onData = (chunk) => {
+      const text = chunk.toString();
+      combined += text;
+      if (!settled && text.includes('is being served at')) {
+        settled = true;
+        resolve(proc);
+      }
+    };
+    proc.stdout.on('data', onData);
+    proc.stderr.on('data', onData);
+    proc.on('exit', (code) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`flutter web-server exited early (${code}):\n${combined}`));
+      }
+    });
+    setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        proc.kill('SIGTERM');
+        reject(new Error(`Timed out waiting for flutter web-server:\n${combined}`));
+      }
+    }, 180_000);
+  });
+}
+
+function buildFlutterWeb({ wasm }) {
+  const args = ['build', 'web', '--profile', '-t', 'lib/bench_main.dart'];
+  if (wasm) args.push('--wasm');
+  console.log(`[build] flutter ${args.join(' ')}`);
+  const res = spawnSync('flutter', args, {
+    cwd: EXAMPLE_DIR,
+    stdio: 'inherit',
+  });
+  if (res.status !== 0) {
+    throw new Error(`flutter ${args.join(' ')} failed with exit code ${res.status}`);
+  }
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Map();
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', (e) => reject(new Error(`CDP WS error: ${e.message || e}`)), { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
+      if (msg.id !== undefined) {
+        const entry = this.pending.get(msg.id);
+        if (entry) {
+          this.pending.delete(msg.id);
+          if (msg.error) entry.reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
+          else entry.resolve(msg.result);
+        }
+      } else if (msg.method) {
+        const fns = this.listeners.get(msg.method);
+        if (fns) {
+          for (const fn of [...fns]) fn(msg.params);
+        }
+      }
+    });
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  on(event, fn) {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event).add(fn);
+  }
+
+  off(event, fn) {
+    this.listeners.get(event)?.delete(fn);
+  }
+
+  close() {
+    try {
+      this.ws?.close();
+    } catch (_) {}
+  }
+}
+
+async function launchChrome(cdpPort) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flut5-bench-chrome-'));
+  const args = [
+    `--user-data-dir=${userDataDir}`,
+    `--remote-debugging-port=${cdpPort}`,
+    '--window-size=1280,800',
+    '--force-device-scale-factor=2',
+    '--disable-frame-rate-limit',
+    '--disable-gpu-vsync',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--autoplay-policy=no-user-gesture-required',
+    'about:blank',
+  ];
+  const proc = spawn(CHROME_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let target = null;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+      const list = await res.json();
+      target = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+      if (target) break;
+    } catch (_) {}
+    await sleep(250);
+  }
+  if (!target) {
+    proc.kill('SIGKILL');
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+    throw new Error('Failed to connect to Chrome DevTools Protocol');
+  }
+  return { proc, userDataDir, wsUrl: target.webSocketDebuggerUrl };
+}
+
+function metricsArrayToMap(metrics) {
+  const out = {};
+  for (const m of metrics || []) out[m.name] = m.value;
+  return out;
+}
+
+function summarizeCpuProfile(profile, topN = 25) {
+  if (!profile || !profile.nodes || !profile.samples) return null;
+  const nodeMap = new Map();
+  const parentMap = new Map();
+  for (const node of profile.nodes) {
+    nodeMap.set(node.id, node);
+    if (node.children) {
+      for (const childId of node.children) parentMap.set(childId, node.id);
+    }
+  }
+  const selfUs = new Map();
+  const totalUs = new Map();
+  let totalProfileUs = 0;
+  const samples = profile.samples;
+  const deltas = profile.timeDeltas || [];
+  for (let i = 0; i < samples.length; i++) {
+    const dt = deltas[i] || 0;
+    if (dt <= 0) continue;
+    totalProfileUs += dt;
+    const leafId = samples[i];
+    selfUs.set(leafId, (selfUs.get(leafId) || 0) + dt);
+    const seen = new Set();
+    let cur = leafId;
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur);
+      totalUs.set(cur, (totalUs.get(cur) || 0) + dt);
+      cur = parentMap.get(cur);
+    }
+  }
+
+  function classify(fnName, url) {
+    const u = url || '';
+    const f = fnName || '';
+    if (f === '(idle)' || f === '(program)') return 'browser_idle_or_program';
+    if (f === '(garbage collector)') return 'gc';
+    if (u.includes('canvaskit') || u.includes('skwasm') || u.endsWith('.wasm') || f.startsWith('wasm-function')) {
+      return 'wasm_canvaskit_skwasm';
+    }
+    if (u.includes('packages/flut5/') || f.includes('Flut5') || f.includes('flut5')) return 'flut5';
+    if (u.includes('packages/flut5_bench/') || u.includes('bench_main')) return 'bench_harness';
+    if (u.includes('packages/flutter/') || u.includes('dart-sdk') || u.includes('dart_sdk')) return 'flutter_or_dart_sdk';
+    return 'app_or_compiled_dart';
+  }
+
+  const byKey = new Map();
+  const categorySelfUs = {};
+  for (const [id, sUs] of selfUs.entries()) {
+    const node = nodeMap.get(id);
+    const cf = node?.callFrame || {};
+    const fn = cf.functionName || '(anonymous)';
+    const url = cf.url || '';
+    const line = cf.lineNumber ?? -1;
+    const cat = classify(fn, url);
+    categorySelfUs[cat] = (categorySelfUs[cat] || 0) + sUs;
+    const key = `${fn} @ ${url ? path.basename(url) : 'native'}:${line}`;
+    const existing = byKey.get(key) || { function: fn, url: url ? path.basename(url) : '', line, category: cat, self_ms: 0, total_ms: 0 };
+    existing.self_ms += sUs / 1000;
+    byKey.set(key, existing);
+  }
+  for (const [id, tUs] of totalUs.entries()) {
+    const node = nodeMap.get(id);
+    const cf = node?.callFrame || {};
+    const fn = cf.functionName || '(anonymous)';
+    const url = cf.url || '';
+    const line = cf.lineNumber ?? -1;
+    const key = `${fn} @ ${url ? path.basename(url) : 'native'}:${line}`;
+    const existing = byKey.get(key);
+    if (existing) existing.total_ms = Math.max(existing.total_ms, tUs / 1000);
+  }
+
+  const totalMs = totalProfileUs / 1000;
+  const activeUs = totalProfileUs - (categorySelfUs.browser_idle_or_program || 0);
+  const topSelf = [...byKey.values()]
+    .filter((x) => x.function !== '(idle)' && x.function !== '(program)')
+    .sort((a, b) => b.self_ms - a.self_ms)
+    .slice(0, topN)
+    .map((x) => ({
+      function: x.function,
+      url: x.url,
+      line: x.line,
+      category: x.category,
+      self_ms: Number(x.self_ms.toFixed(2)),
+      self_pct_active: activeUs > 0 ? Number(((x.self_ms * 1000 / activeUs) * 100).toFixed(2)) : 0,
+      total_ms: Number(x.total_ms.toFixed(2)),
+    }));
+
+  const categories = {};
+  for (const [k, v] of Object.entries(categorySelfUs)) {
+    categories[k] = {
+      self_ms: Number((v / 1000).toFixed(2)),
+      pct_total: totalProfileUs > 0 ? Number(((v / totalProfileUs) * 100).toFixed(2)) : 0,
+      pct_active: k !== 'browser_idle_or_program' && activeUs > 0 ? Number(((v / activeUs) * 100).toFixed(2)) : 0,
+    };
+  }
+  return {
+    total_profile_ms: Number(totalMs.toFixed(2)),
+    active_cpu_ms: Number((activeUs / 1000).toFixed(2)),
+    categories,
+    top_self: topSelf,
+  };
+}
+
+async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, backendTag, isDebug, isWasm }) {
+  const params = new URLSearchParams();
+  params.set('mode', action === 'reference' || action === 'diff' ? 'reference' : 'bench');
+  params.set('scenario', scenarioId);
+  if (opts.warmup != null) params.set('warmup', String(opts.warmup));
+  if (opts.measured != null) params.set('measured', String(opts.measured));
+  if (opts.minMeasured != null) params.set('minMeasured', String(opts.minMeasured));
+  if (action === 'reference' || action === 'diff') {
+    params.set('refFrames', String(opts.refFrames));
+    if (isWasm) params.set('capture', 'cdp');
+  }
+  const url = `${baseUrl}/?${params.toString()}`;
+
+  let startMetrics = null;
+  let endMetrics = null;
+  let tracingActive = false;
+  let profilerActive = false;
+  let cpuProfile = null;
+  const gcEvents = [];
+  let benchResult = null;
+  const refChunks = new Map();
+  const completedRefs = new Map();
+  const consoleErrors = [];
+
+  const onTraceData = (p) => {
+    for (const ev of p.value || []) {
+      if (ev.cat && ev.cat.includes('v8.gc') && (ev.ph === 'X' || ev.ph === 'E')) {
+        gcEvents.push(ev);
+      }
+    }
+  };
+  let traceCompleteResolve = null;
+  const onTraceComplete = () => {
+    traceCompleteResolve?.();
+  };
+
+  let doneResolve;
+  let doneReject;
+  const donePromise = new Promise((res, rej) => {
+    doneResolve = res;
+    doneReject = rej;
+  });
+
+  const onConsole = async (p) => {
+    const text = (p.args || [])
+      .map((a) => (a.value !== undefined ? String(a.value) : a.description || ''))
+      .join(' ');
+    if (p.type === 'error') consoleErrors.push(text);
+    if (text.startsWith('BENCH_ERROR:')) {
+      consoleErrors.push(text);
+      return;
+    }
+    if (text.startsWith('BENCH_MEASURE_START:')) {
+      try {
+        const m = await cdp.send('Performance.getMetrics');
+        startMetrics = metricsArrayToMap(m.metrics);
+        await cdp.send('Tracing.start', {
+          categories: 'v8.gc',
+          transferMode: 'ReportEvents',
+        });
+        tracingActive = true;
+        if (action === 'profile') {
+          await cdp.send('Profiler.start');
+          profilerActive = true;
+        }
+      } catch (e) {
+        consoleErrors.push(`CDP start hook failed: ${e.message}`);
+      }
+      return;
+    }
+    if (text.startsWith('BENCH_MEASURE_END:')) {
+      try {
+        const m = await cdp.send('Performance.getMetrics');
+        endMetrics = metricsArrayToMap(m.metrics);
+        if (profilerActive) {
+          profilerActive = false;
+          const profRes = await cdp.send('Profiler.stop');
+          cpuProfile = profRes.profile;
+        }
+        if (tracingActive) {
+          tracingActive = false;
+          const waitTrace = new Promise((r) => {
+            traceCompleteResolve = r;
+          });
+          await cdp.send('Tracing.end');
+          await Promise.race([waitTrace, sleep(3000)]);
+        }
+      } catch (e) {
+        consoleErrors.push(`CDP end hook failed: ${e.message}`);
+      }
+      return;
+    }
+    if (text.startsWith('BENCH_JSON:')) {
+      benchResult = JSON.parse(text.slice('BENCH_JSON:'.length));
+      return;
+    }
+    if (text.startsWith('BENCH_REF_START:')) {
+      const [, name, pw, ph, byteLen] = text.split(':');
+      refChunks.set(name, { pw: Number(pw), ph: Number(ph), byteLen: Number(byteLen), chunks: [] });
+      return;
+    }
+    if (text.startsWith('BENCH_REF_CHUNK:')) {
+      const rest = text.slice('BENCH_REF_CHUNK:'.length);
+      const colon = rest.indexOf(':');
+      const name = rest.slice(0, colon);
+      const chunk = rest.slice(colon + 1);
+      refChunks.get(name)?.chunks.push(chunk);
+      return;
+    }
+    if (text.startsWith('BENCH_REF_END:')) {
+      const name = text.slice('BENCH_REF_END:'.length);
+      const entry = refChunks.get(name);
+      if (entry) {
+        const buf = Buffer.from(entry.chunks.join(''), 'base64');
+        completedRefs.set(name, { pw: entry.pw, ph: entry.ph, buf });
+        refChunks.delete(name);
+      }
+      return;
+    }
+    if (text.startsWith('BENCH_CDP_SCREENSHOT:')) {
+      const [, name, xStr, yStr, wStr, hStr] = text.split(':');
+      const x = Number(xStr);
+      const y = Number(yStr);
+      const w = Number(wStr);
+      const h = Number(hStr);
+      try {
+        if (scenarioId === 'transparent_bg_2000') {
+          await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
+            color: { r: 0, g: 0, b: 0, a: 0 },
+          });
+        } else {
+          await cdp.send('Emulation.setDefaultBackgroundColorOverride');
+        }
+        let shot = await cdp.send('Page.captureScreenshot', {
+          format: 'png',
+          fromSurface: true,
+          clip: { x, y, width: w, height: h, scale: 1 },
+        });
+        let buf = Buffer.from(shot.data, 'base64');
+        let meta = decodePng(buf);
+        if (meta.width === Math.round(w) && meta.height === Math.round(h)) {
+          shot = await cdp.send('Page.captureScreenshot', {
+            format: 'png',
+            fromSurface: true,
+            clip: { x, y, width: w, height: h, scale: 2 },
+          });
+          buf = Buffer.from(shot.data, 'base64');
+          meta = decodePng(buf);
+        }
+        completedRefs.set(name, { pw: meta.width, ph: meta.height, buf });
+      } catch (e) {
+        consoleErrors.push(`CDP screenshot failed for ${name}: ${e.message}`);
+      }
+      return;
+    }
+    if (text.trim() === 'BENCH_ALL_DONE') {
+      doneResolve();
+    }
+  };
+
+  let oomTriggered = false;
+  const onException = (p) => {
+    const desc = p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || 'uncaught exception';
+    if (!oomTriggered && (desc.includes('memory access out of bounds') || desc.includes('Out of memory'))) {
+      oomTriggered = true;
+      consoleErrors.push(`PAGE_EXCEPTION: ${desc}`);
+      doneReject(new WasmOomError(desc.split('\n')[0]));
+      return;
+    }
+    if (consoleErrors.length < 20) consoleErrors.push(`PAGE_EXCEPTION: ${desc}`);
+  };
+
+  cdp.on('Runtime.consoleAPICalled', onConsole);
+  cdp.on('Runtime.exceptionThrown', onException);
+  cdp.on('Tracing.dataCollected', onTraceData);
+  cdp.on('Tracing.tracingComplete', onTraceComplete);
+
+  const timeoutMs = isDebug ? 300_000 : (action === 'reference' || action === 'diff' ? 180_000 : 120_000);
+  const timer = setTimeout(() => {
+    doneReject(new Error(`Timeout (${timeoutMs}ms) running ${scenarioId} (${action}); errors: ${consoleErrors.join('; ')}`));
+  }, timeoutMs);
+
+  try {
+    await cdp.send('Page.navigate', { url });
+    await donePromise;
+    // Let any in-flight async stop hooks finish.
+    await sleep(150);
+
+    // Probe browser WebGL / crossOriginIsolated status.
+    let browserEnv = null;
+    try {
+      const evalRes = await cdp.send('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `(() => {
+          const c = document.createElement('canvas');
+          const gl = c.getContext('webgl2') || c.getContext('webgl');
+          let renderer = 'none';
+          if (gl) {
+            const ext = gl.getExtension('WEBGL_debug_renderer_info');
+            renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+          }
+          return {
+            userAgent: navigator.userAgent,
+            dpr: window.devicePixelRatio,
+            innerWidth: window.innerWidth,
+            innerHeight: window.innerHeight,
+            crossOriginIsolated: Boolean(self.crossOriginIsolated),
+            webglRenderer: String(renderer),
+          };
+        })()`,
+      });
+      browserEnv = evalRes.result?.value || null;
+    } catch (_) {}
+
+    if (action === 'reference' || action === 'diff') {
+      const refDir = path.join(__dirname, 'references', backendTag);
+      fs.mkdirSync(refDir, { recursive: true });
+      const outputs = {};
+      for (const [name, { pw, ph, buf }] of completedRefs.entries()) {
+        const refPath = path.join(refDir, `${name}.png`);
+        if (action === 'reference') {
+          fs.writeFileSync(refPath, buf);
+          outputs[name] = { width: pw, height: ph, bytes: buf.length, path: path.relative(REPO_ROOT, refPath) };
+        } else {
+          if (!fs.existsSync(refPath)) {
+            throw new Error(`Missing baseline reference image: ${refPath}`);
+          }
+          outputs[name] = diffPngBuffers(buf, fs.readFileSync(refPath));
+        }
+      }
+      return { scenario: scenarioId, browserEnv, outputs, consoleErrors };
+    }
+
+    // Aggregate GC + heap metrics.
+    let gcMajor = 0;
+    let gcMinor = 0;
+    let gcTotalUs = 0;
+    for (const ev of gcEvents) {
+      const dur = ev.dur || 0;
+      gcTotalUs += dur;
+      const name = String(ev.name || '');
+      if (name.includes('Scavenge') || name.includes('Minor')) gcMinor++;
+      else gcMajor++;
+    }
+    const measuredFrames = benchResult?.frames?.measured || 0;
+    const heapStart = startMetrics?.JSHeapUsedSize ?? null;
+    const heapEnd = endMetrics?.JSHeapUsedSize ?? null;
+    const heapTotalEnd = endMetrics?.JSHeapTotalSize ?? null;
+    const heapDelta = (heapStart != null && heapEnd != null) ? heapEnd - heapStart : null;
+    const memory = {
+      js_heap_used_start_bytes: heapStart,
+      js_heap_used_end_bytes: heapEnd,
+      js_heap_total_end_bytes: heapTotalEnd,
+      js_heap_delta_bytes: heapDelta,
+      js_heap_delta_per_frame_bytes: (heapDelta != null && measuredFrames > 0) ? Math.round(heapDelta / measuredFrames) : null,
+      gc_count: gcEvents.length,
+      gc_major_count: gcMajor,
+      gc_minor_count: gcMinor,
+      gc_total_ms: Number((gcTotalUs / 1000).toFixed(3)),
+      script_duration_s: (startMetrics?.ScriptDuration != null && endMetrics?.ScriptDuration != null)
+        ? Number((endMetrics.ScriptDuration - startMetrics.ScriptDuration).toFixed(4))
+        : null,
+      task_duration_s: (startMetrics?.TaskDuration != null && endMetrics?.TaskDuration != null)
+        ? Number((endMetrics.TaskDuration - startMetrics.TaskDuration).toFixed(4))
+        : null,
+    };
+
+    if (benchResult) {
+      benchResult.memory_gc = memory;
+      benchResult.browser = browserEnv;
+      if (consoleErrors.length > 0) benchResult.console_errors = consoleErrors;
+    }
+
+    const profileSummary = cpuProfile ? summarizeCpuProfile(cpuProfile) : null;
+    return { benchResult, profileSummary, cpuProfile, browserEnv, consoleErrors };
+  } finally {
+    clearTimeout(timer);
+    cdp.off('Runtime.consoleAPICalled', onConsole);
+    cdp.off('Runtime.exceptionThrown', onException);
+    cdp.off('Tracing.dataCollected', onTraceData);
+    cdp.off('Tracing.tracingComplete', onTraceComplete);
+    if (profilerActive) {
+      try { await cdp.send('Profiler.stop'); } catch (_) {}
+    }
+    if (tracingActive) {
+      try { await cdp.send('Tracing.end'); } catch (_) {}
+    }
+  }
+}
+
+async function runWebMode(mode, opts) {
+  const isDebug = mode === 'web_debug';
+  const isWasm = mode === 'web_profile_skwasm';
+  const backendTag = isWasm ? 'web_skwasm' : 'web_canvaskit';
+  const scenarios = opts.scenarios || (opts.action === 'profile' ? PROFILE_SCENARIOS : ALL_SCENARIOS);
+
+  const webPort = await getFreePort();
+  const cdpPort = await getFreePort();
+  let debugProc = null;
+  let staticServer = null;
+  let chrome = null;
+  let cdp = null;
+
+  try {
+    if (isDebug) {
+      console.log(`[${mode}] starting flutter web-server on 127.0.0.1:${webPort}...`);
+      debugProc = await startFlutterWebDebugServer(webPort);
+    } else {
+      if (!opts.skipBuild) {
+        buildFlutterWeb({ wasm: isWasm });
+      }
+      const webDir = path.join(EXAMPLE_DIR, 'build', 'web');
+      staticServer = await startStaticServer(webDir, webPort, { crossOriginIsolated: isWasm });
+      console.log(`[${mode}] serving ${webDir} on 127.0.0.1:${webPort} (COOP/COEP=${isWasm})`);
+    }
+
+    chrome = await launchChrome(cdpPort);
+    cdp = new CdpClient(chrome.wsUrl);
+    await cdp.connect();
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Performance.enable');
+    if (opts.action === 'profile') {
+      await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    }
+
+    const baseUrl = `http://127.0.0.1:${webPort}`;
+    const results = {};
+    const profileSummaries = {};
+    let browserInfo = null;
+
+    for (const scenarioId of scenarios) {
+      console.log(`[${mode}:${opts.action}] running ${scenarioId}...`);
+      let res;
+      let oomNote = null;
+      try {
+        res = await runScenarioInChrome(cdp, {
+          baseUrl,
+          scenarioId,
+          action: opts.action,
+          opts,
+          backendTag,
+          isDebug,
+          isWasm,
+        });
+      } catch (err) {
+        if (err instanceof WasmOomError && (opts.action === 'bench' || opts.action === 'profile')) {
+          console.warn(`  [OOM] ${mode} ${scenarioId} crashed on full run: ${err.message}`);
+          console.warn(`  [OOM] retrying ${scenarioId} with short window (warmup=5, measured=15, minMeasured=5)...`);
+          oomNote = err.message;
+          await cdp.send('Page.navigate', { url: 'about:blank' });
+          await sleep(300);
+          try {
+            res = await runScenarioInChrome(cdp, {
+              baseUrl,
+              scenarioId,
+              action: opts.action,
+              opts: { ...opts, warmup: 5, measured: 15, minMeasured: 5 },
+              backendTag,
+              isDebug,
+              isWasm,
+            });
+          } catch (shortErr) {
+            console.warn(`  [OOM] short window also crashed: ${shortErr.message}`);
+            results[scenarioId] = {
+              scenario: scenarioId,
+              status: 'oom_crash',
+              baseline_oom_on_full_run: true,
+              oom_error: oomNote,
+              short_window_error: shortErr.message,
+            };
+            await cdp.send('Page.navigate', { url: 'about:blank' });
+            await sleep(300);
+            continue;
+          }
+        } else {
+          throw err;
+        }
+      }
+      if (res.browserEnv && !browserInfo) {
+        browserInfo = res.browserEnv;
+        console.log(`[${mode}] browser: ${browserInfo.webglRenderer} | DPR=${browserInfo.dpr} | COI=${browserInfo.crossOriginIsolated}`);
+      }
+      if (opts.action === 'reference' || opts.action === 'diff') {
+        results[scenarioId] = res.outputs;
+        for (const [k, v] of Object.entries(res.outputs)) {
+          if (opts.action === 'reference') {
+            console.log(`  captured ${k}: ${v.width}x${v.height} (${v.bytes} bytes)`);
+          } else {
+            console.log(`  diff ${k}: differing_pixels=${v.differing_pixels} max_diff=${v.max_channel_diff}/255 mae=${v.mean_abs_error}`);
+          }
+        }
+      } else {
+        if (oomNote && res.benchResult) {
+          res.benchResult.baseline_oom_on_full_run = true;
+          res.benchResult.oom_error = oomNote;
+        }
+        results[scenarioId] = res.benchResult;
+        const r = res.benchResult;
+        if (r) {
+          console.log(
+            `  fps=${r.fps.avg_fps} (theo=${r.fps.theoretical_fps}) ` +
+            `build=${r.timings_ms.build.avg}/${r.timings_ms.build.p95}ms ` +
+            `raster=${r.timings_ms.raster.avg}/${r.timings_ms.raster.p95}ms ` +
+            `draw=${r.timings_ms.draw.avg}ms ` +
+            `draws=${r.draw_calls.total_draw_calls} items=${r.draw_calls.queue_items} ` +
+            `gc=${r.memory_gc.gc_count}(${r.memory_gc.gc_total_ms}ms)` +
+            (oomNote ? ' [SHORT_WINDOW_AFTER_OOM]' : ''),
+          );
+          // Validate expected build mode flags.
+          if (isDebug && !r.env.kDebugMode) {
+            throw new Error(`Expected kDebugMode=true for web_debug, got false`);
+          }
+          if (!isDebug && r.env.kDebugMode) {
+            throw new Error(`Expected kDebugMode=false for ${mode}, got true`);
+          }
+          if (isWasm && !r.env.kIsWasm) {
+            throw new Error(`Expected kIsWasm=true for web_profile_skwasm, got false`);
+          }
+        }
+        if (opts.action === 'profile' && res.profileSummary) {
+          profileSummaries[scenarioId] = {
+            fps: r?.fps,
+            timings_ms: r?.timings_ms,
+            draw_calls: r?.draw_calls,
+            memory_gc: r?.memory_gc,
+            ...(oomNote ? { baseline_oom_on_full_run: true, oom_error: oomNote } : {}),
+            cpu_profile: res.profileSummary,
+          };
+          const top3 = res.profileSummary.top_self.slice(0, 3)
+            .map((t) => `${t.function}(${t.self_pct_active}%)`)
+            .join(', ');
+          console.log(`  top hotspots: ${top3}`);
+        }
+      }
+      // Reset tab to about:blank between scenarios to force GC / clean isolate.
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await sleep(200);
+    }
+
+    return { browser: browserInfo, results, profileSummaries };
+  } finally {
+    cdp?.close();
+    if (chrome) {
+      try { chrome.proc.kill('SIGTERM'); } catch (_) {}
+      await sleep(300);
+      try { chrome.proc.kill('SIGKILL'); } catch (_) {}
+      fs.rmSync(chrome.userDataDir, { recursive: true, force: true });
+    }
+    if (staticServer) {
+      await new Promise((r) => staticServer.close(r));
+    }
+    if (debugProc) {
+      try { debugProc.stdin.write('q'); } catch (_) {}
+      await sleep(400);
+      try { debugProc.kill('SIGTERM'); } catch (_) {}
+      await sleep(400);
+      try { debugProc.kill('SIGKILL'); } catch (_) {}
+    }
+  }
+}
+
+async function runMacosProfile(opts) {
+  const scenarios = opts.scenarios || ALL_SCENARIOS;
+  const args = [
+    'build',
+    'macos',
+    '--profile',
+    '-t',
+    'lib/bench_main.dart',
+    '--dart-define=BENCH_MODE=bench',
+    '--dart-define=BENCH_AUTO_EXIT=true',
+    `--dart-define=BENCH_SCENARIOS=${scenarios.join(',')}`,
+  ];
+  if (opts.warmup != null) args.push(`--dart-define=BENCH_WARMUP=${opts.warmup}`);
+  if (opts.measured != null) args.push(`--dart-define=BENCH_MEASURED=${opts.measured}`);
+  console.log(`[macos_profile] flutter ${args.join(' ')}`);
+  const buildRes = spawnSync('flutter', args, { cwd: EXAMPLE_DIR, stdio: 'inherit' });
+  if (buildRes.status !== 0) {
+    throw new Error(`flutter build macos --profile failed (${buildRes.status})`);
+  }
+  const appBin = path.join(
+    EXAMPLE_DIR,
+    'build/macos/Build/Products/Profile/example.app/Contents/MacOS/example',
+  );
+  console.log(`[macos_profile] running ${appBin}...`);
+  const runRes = spawnSync(appBin, [], {
+    cwd: EXAMPLE_DIR,
+    encoding: 'utf8',
+    timeout: 300_000,
+  });
+  if (runRes.status !== 0) {
+    throw new Error(`macos_profile binary failed (${runRes.status}):\n${runRes.stderr}\n${runRes.stdout}`);
+  }
+  const results = {};
+  for (const line of (runRes.stdout || '').split('\n')) {
+    const idx = line.indexOf('BENCH_JSON:');
+    if (idx >= 0) {
+      const obj = JSON.parse(line.slice(idx + 'BENCH_JSON:'.length));
+      results[obj.scenario] = obj;
+      console.log(
+        `  [macos_profile] ${obj.scenario}: fps=${obj.fps.avg_fps} ` +
+        `build=${obj.timings_ms.build.avg}/${obj.timings_ms.build.p95}ms ` +
+        `raster=${obj.timings_ms.raster.avg}/${obj.timings_ms.raster.p95}ms ` +
+        `draws=${obj.draw_calls.total_draw_calls}`,
+      );
+    }
+  }
+  return { results };
+}
+
+function mergeJsonOut(outPath, patchFn) {
+  let data = {};
+  if (fs.existsSync(outPath)) {
+    try {
+      data = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    } catch (_) {
+      data = {};
+    }
+  }
+  patchFn(data);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, `${JSON.stringify(data, null, 2)}\n`);
+  console.log(`[saved] ${path.relative(REPO_ROOT, outPath)}`);
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const modes = opts.mode === 'all'
+    ? (opts.action === 'reference' || opts.action === 'diff'
+      ? ['web_profile_canvaskit', 'web_profile_skwasm']
+      : ['web_debug', 'web_profile_canvaskit', 'web_profile_skwasm'])
+    : [opts.mode];
+
+  const meta = getGitInfo();
+
+  for (const mode of modes) {
+    if (mode === 'macos_profile') {
+      const mac = await runMacosProfile(opts);
+      mergeJsonOut(opts.out, (doc) => {
+        doc.meta = meta;
+        doc.modes = doc.modes || {};
+        doc.modes.macos_profile = { scenarios: mac.results };
+      });
+      continue;
+    }
+
+    const out = await runWebMode(mode, opts);
+
+    if (opts.action === 'bench') {
+      mergeJsonOut(opts.out, (doc) => {
+        doc.meta = meta;
+        doc.modes = doc.modes || {};
+        const prev = doc.modes[mode]?.scenarios || {};
+        doc.modes[mode] = {
+          browser: out.browser,
+          scenarios: opts.scenarios ? { ...prev, ...out.results } : out.results,
+        };
+      });
+    } else if (opts.action === 'profile') {
+      const profPath = path.join(__dirname, 'profiles', 'summary.json');
+      mergeJsonOut(profPath, (doc) => {
+        doc.meta = meta;
+        doc.modes = doc.modes || {};
+        const prev = doc.modes[mode]?.scenarios || {};
+        doc.modes[mode] = {
+          browser: out.browser,
+          scenarios: opts.scenarios ? { ...prev, ...out.profileSummaries } : out.profileSummaries,
+        };
+      });
+    } else if (opts.action === 'diff') {
+      const diffPath = path.join(__dirname, 'last_diff.json');
+      mergeJsonOut(diffPath, (doc) => {
+        doc.meta = meta;
+        doc.modes = doc.modes || {};
+        doc.modes[mode] = out.results;
+      });
+      let failed = false;
+      for (const [scenarioId, map] of Object.entries(out.results)) {
+        for (const [name, d] of Object.entries(map)) {
+          const isTrail = name.endsWith('_default') || name.endsWith('_fullres');
+          if (!isTrail && d.differing_pixels > 0) {
+            console.error(`PIXEL DIFF FAILURE in ${mode}/${name}: ${d.differing_pixels} differing pixels (max ${d.max_channel_diff}/255)`);
+            failed = true;
+          }
+        }
+      }
+      if (failed) process.exit(1);
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

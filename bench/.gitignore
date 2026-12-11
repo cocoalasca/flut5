@@ -1,0 +1,6 @@
+harness/build/
+harness/pubspec.lock
+references/
+tmp/
+profiles/*.cpuprofile
+last_diff.json
