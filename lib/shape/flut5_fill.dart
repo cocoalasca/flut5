@@ -80,6 +80,7 @@ mixin Flut5Fill {
     _plainFillSnapshotSlots,
     null,
   );
+  final Uint32List _plainFillArgbs = Uint32List(_plainFillSnapshotSlots);
   final Uint8List _plainFillBlendModes = Uint8List(_plainFillSnapshotSlots);
   final List<Paint?> _plainFillSnapshots = List.filled(
     _plainFillSnapshotSlots,
@@ -211,10 +212,18 @@ mixin Flut5Fill {
   void _applyFillColor(Color color, {int? knownArgb}) {
     // Unchanged: keep the version, and with it the paint snapshot the render
     // queue batches by — `fill(c)` inside a loop must not split the batch.
-    if (fillGradient == null &&
-        fillColor == color &&
-        _appliedFillColor == color) {
-      return;
+    if (fillGradient == null) {
+      if (identical(fillColor, color) && identical(_appliedFillColor, color)) {
+        return;
+      }
+      final skipEq =
+          knownArgb != null &&
+          _appliedFillArgb >= 0 &&
+          knownArgb != _appliedFillArgb &&
+          identical(fillColor, _appliedFillColor);
+      if (!skipEq && fillColor == color && _appliedFillColor == color) {
+        return;
+      }
     }
     _appliedFillColor = color;
     _appliedFillArgb =
@@ -237,10 +246,15 @@ mixin Flut5Fill {
         'noFill() cannot be called inside beginBatch/endBatch',
       );
     }
-    if (fillGradient == null &&
-        fillColor == flut5Transparent &&
-        _appliedFillColor == flut5Transparent) {
-      return;
+    if (fillGradient == null) {
+      if (identical(fillColor, flut5Transparent) &&
+          identical(_appliedFillColor, flut5Transparent)) {
+        return;
+      }
+      if (fillColor == flut5Transparent &&
+          _appliedFillColor == flut5Transparent) {
+        return;
+      }
     }
     _appliedFillColor = flut5Transparent;
     _appliedFillArgb = 0;
@@ -254,14 +268,21 @@ mixin Flut5Fill {
     _fillVersion++;
   }
 
+  @pragma('vm:prefer-inline')
+  bool get _hasFill {
+    final c = fillColor;
+    if (identical(c, flut5Transparent)) return false;
+    if (identical(c, _appliedFillColor)) return _appliedFillArgb != 0;
+    return c != flut5Transparent;
+  }
+
   /// Like [snapshotFillPaint] but builds the gradient shader against
   /// [shapeBounds] when no explicit [fillGradientRect] has been set.
   /// Gradient shapes never batch, but the per-shape paint (and its shader)
   /// is reused from [_autoGradientFillPaints] whenever the same gradient and
   /// bounds recur — static geometry pays for `createShader` only once.
   Paint? snapshotFillPaintForShape(Rect shapeBounds) {
-    if (identical(fillColor, flut5Transparent) ||
-        fillColor == flut5Transparent) {
+    if (!_hasFill) {
       return null;
     }
     final gradient = fillGradient;
@@ -295,8 +316,7 @@ mixin Flut5Fill {
   /// instance back whenever it is set again, too, so the paint is shared
   /// with shapes already queued: never change it.
   Paint? snapshotFillPaint() {
-    if (identical(fillColor, flut5Transparent) ||
-        fillColor == flut5Transparent) {
+    if (!_hasFill) {
       return null;
     }
     if (fillGradient == null) {
@@ -325,12 +345,15 @@ mixin Flut5Fill {
   /// from here on.
   Paint _plainFillSnapshot() {
     final colors = _plainFillSnapshotColors;
+    final argbs = _plainFillArgbs;
     final blendModes = _plainFillBlendModes;
     final snapshots = _plainFillSnapshots;
     // What the paint holds, not [fillColor], which a sketch can assign.
     final color = _appliedFillColor;
-    final argb = _appliedFillArgb >= 0 ? _appliedFillArgb : color.toARGB32();
+    final knownArgb = _appliedFillArgb;
+    final argb = knownArgb >= 0 ? knownArgb : color.toARGB32();
     final blendIdx = currentBlendMode.index;
+    final tag = blendIdx | (knownArgb >= 0 ? 0x80 : 0);
     // Spread out, so colours a step apart don't crowd neighbouring slots.
     // Adding a blend-mode stride rotates the table cyclically, preserving
     // single-mode probe distances while separating different blend modes.
@@ -340,7 +363,9 @@ mixin Flut5Fill {
       slot = (home + probe) & (_plainFillSnapshotSlots - 1);
       final kept = colors[slot];
       if (kept == null) break;
-      if (kept == color && blendModes[slot] == blendIdx) {
+      if (blendModes[slot] == tag &&
+          (identical(kept, color) ||
+              ((knownArgb < 0 || argbs[slot] == knownArgb) && kept == color))) {
         return snapshots[slot]!;
       }
       if (probe == _plainFillSnapshotProbes - 1) {
@@ -352,7 +377,8 @@ mixin Flut5Fill {
     }
     final snapshot = getFillPaint().clone();
     colors[slot] = color;
-    blendModes[slot] = blendIdx;
+    argbs[slot] = knownArgb >= 0 ? knownArgb : 0;
+    blendModes[slot] = tag;
     snapshots[slot] = snapshot;
     return snapshot;
   }
@@ -363,8 +389,7 @@ mixin Flut5Fill {
   /// the shader against the laid-out text bounds at draw time, so the queued
   /// paint must carry everything *except* the shader.
   Paint? snapshotFillPaintNoShader() {
-    if (identical(fillColor, flut5Transparent) ||
-        fillColor == flut5Transparent) {
+    if (!_hasFill) {
       return null;
     }
     if (fillGradient == null &&

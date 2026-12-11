@@ -248,7 +248,12 @@ class TextRenderItem({
     }
 
     final aligned = grid.isAligned(1, 0);
-    final boxX = _alignedX(x, _block.width);
+    final boxX =
+        (textAlign == TextAlign.center ||
+            textAlign == TextAlign.right ||
+            textAlign == TextAlign.end)
+        ? _alignedX(x, _block.width)
+        : x;
 
     // Where the text's pen goes: on the device's pixel grid when the
     // transform allows it, so the raster isn't resampled.
