@@ -232,11 +232,11 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
   final Path _scratchPath = Path();
 
   /// The path to build the current shape into: the scratch path when the
-  /// queue will only copy from it, a fresh one when the queue keeps it.
+  /// queue will only copy from it, a pooled queue path when the queue keeps it.
   Path _shapePath(Paint? fill, Paint? stroke) =>
       renderQueue.mergesShapePath(fill, stroke)
       ? (_scratchPath..reset())
-      : Path();
+      : renderQueue.takeBatchPath();
 
   // ── Helpers ───────────────────────────────────────────────────────────
 

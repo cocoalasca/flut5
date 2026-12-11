@@ -500,7 +500,7 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
         renderQueue.appendArc(rect, radStart, sweepAngle, false, fill, stroke);
 
       case .chord:
-        final path = Path()
+        final path = renderQueue.takeBatchPath()
           ..arcTo(rect, radStart, sweepAngle, true)
           ..close();
         renderQueue.appendShapePath(

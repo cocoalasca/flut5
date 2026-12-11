@@ -598,8 +598,10 @@ class Flut5RenderQueue() {
   static const int _framesBetweenPathTrims = 120;
 
   /// An empty path for a batch or a shape drawn on its own, kept until
-  /// [clear]. Only for paths this queue fills itself and hands to an item:
-  /// nothing else may hold on to one past the frame.
+  /// [clear]. Only for paths handed straight to this queue within the current
+  /// frame: nothing else may hold on to one past [clear].
+  Path takeBatchPath() => _takeBatchPath();
+
   Path _takeBatchPath() {
     if (_batchPathsInUse < _batchPaths.length) {
       return _batchPaths[_batchPathsInUse++]..reset();
@@ -1762,7 +1764,7 @@ class Flut5RenderQueue() {
     x2 = transformedX2;
     if (_hasDash) {
       _emitDashed(
-        Path()
+        _takeBatchPath()
           ..moveTo(x1, y1)
           ..lineTo(x2, y2),
         null,
@@ -1977,8 +1979,8 @@ class Flut5RenderQueue() {
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
       final outline = rrect != null
-          ? (Path()..addRRect(rrect))
-          : (Path()..addRect(rect));
+          ? (_takeBatchPath()..addRRect(rrect))
+          : (_takeBatchPath()..addRect(rect));
       _emitDashed(outline, fill, stroke);
       return;
     }
@@ -2075,7 +2077,7 @@ class Flut5RenderQueue() {
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
       _emitDashed(
-        Path()..addOval(
+        _takeBatchPath()..addOval(
           Rect.fromLTRB(cx - radius, cy - radius, cx + radius, cy + radius),
         ),
         fill,
@@ -2145,7 +2147,7 @@ class Flut5RenderQueue() {
     }
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
-      _emitDashed(Path()..addOval(rect), fill, stroke);
+      _emitDashed(_takeBatchPath()..addOval(rect), fill, stroke);
       return;
     }
     if (_drawnAlone(fill, stroke)) {
@@ -2215,7 +2217,7 @@ class Flut5RenderQueue() {
     }
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
-      final outline = Path();
+      final outline = _takeBatchPath();
       if (useCenter) {
         final cx = rect.left + rect.width * 0.5;
         final cy = rect.top + rect.height * 0.5;
@@ -2290,14 +2292,18 @@ class Flut5RenderQueue() {
     }
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
-      _emitDashed(off == Offset.zero ? path : path.shift(off), fill, stroke);
+      _emitDashed(
+        off == Offset.zero ? path : (_takeBatchPath()..addPath(path, off)),
+        fill,
+        stroke,
+      );
       return;
     }
     if (alone) {
       final masked = _maskBlurredFill(fill, stroke);
       _addItem(
         PathRenderItem(
-          off == Offset.zero ? path : path.shift(off),
+          off == Offset.zero ? path : (_takeBatchPath()..addPath(path, off)),
           masked ?? fill,
           stroke,
           shadow: _activeShadow,
@@ -2910,7 +2916,7 @@ class Flut5RenderQueue() {
     }
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
-      final p = Path();
+      final p = _takeBatchPath();
       _addPolyTo(p, n);
       _emitDashed(p, fill, stroke);
       return;

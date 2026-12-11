@@ -72,7 +72,10 @@ mixin Flut5Stroke {
   /// [strokeColor] and [strokeWeightVal], which are public fields a sketch
   /// can assign directly.
   Color _appliedStrokeColor = flut5Black;
+  int _appliedStrokeArgb = 0xFF000000;
   double _appliedStrokeWeight = 1.0;
+  StrokeCap _appliedStrokeCap = StrokeCap.round;
+  StrokeJoin _appliedStrokeJoin = StrokeJoin.miter;
 
   final Paint _strokePaint = Paint()
     ..color = flut5Black
@@ -111,12 +114,13 @@ mixin Flut5Stroke {
     null,
   );
   final Float64List _plainStrokeWidths = Float64List(_plainStrokeSnapshotSlots);
-  final Uint8List _plainStrokeStyleBits = Uint8List(_plainStrokeSnapshotSlots);
+  final Uint16List _plainStrokeStyleBits = Uint16List(
+    _plainStrokeSnapshotSlots,
+  );
   final List<Paint?> _plainStrokeSnapshots = List.filled(
     _plainStrokeSnapshotSlots,
     null,
   );
-  int _plainStrokeBlendVersion = -1;
   int _plainStrokeReplaced = 0;
 
   final List<Color?> _plainPointColors = List.filled(
@@ -124,12 +128,11 @@ mixin Flut5Stroke {
     null,
   );
   final Float64List _plainPointWidths = Float64List(_plainStrokeSnapshotSlots);
-  final Uint8List _plainPointJoins = Uint8List(_plainStrokeSnapshotSlots);
+  final Uint16List _plainPointStyleBits = Uint16List(_plainStrokeSnapshotSlots);
   final List<Paint?> _plainPointSnapshots = List.filled(
     _plainStrokeSnapshotSlots,
     null,
   );
-  int _plainPointBlendVersion = -1;
   int _plainPointReplaced = 0;
 
   Paint? _snapshotStrokeNoShaderClone;
@@ -175,8 +178,20 @@ mixin Flut5Stroke {
       );
     }
     if (input is Color && a == null && b == null && c == null && d == null) {
+      if (strokeGradient == null &&
+          identical(input, _appliedStrokeColor) &&
+          identical(strokeColor, _appliedStrokeColor)) {
+        return;
+      }
       _applyStrokeColor(input);
       return;
+    }
+    if (input is num && d == null) {
+      final argb = flut5TryResolveNumericChannels(input, a, b, c);
+      if (argb != null) {
+        _applyStrokeArgb(argb);
+        return;
+      }
     }
     if (input is Gradient) {
       final rect = (a != null && b != null && c != null && d != null)
@@ -197,9 +212,16 @@ mixin Flut5Stroke {
       strokeGradient = input;
       strokeGradientRect = rect;
       _appliedStrokeColor = flut5Black;
+      _appliedStrokeArgb = 0xFF000000;
       strokeColor = flut5Black;
       _strokePaint.color = flut5Black;
       _strokeFillPaint.color = flut5Black;
+      if (rect == null) {
+        _strokePaint.shader = null;
+        _strokeFillPaint.shader = null;
+        _shaderGradient = null;
+        _shaderRect = null;
+      }
       _strokeVersion++;
       return;
     }
@@ -220,16 +242,14 @@ mixin Flut5Stroke {
 
   void _applyStrokeArgb(int argb) {
     if (strokeGradient == null &&
-        strokeColor.colorSpace == ui.ColorSpace.sRGB &&
-        strokeColor.toARGB32() == argb &&
-        _appliedStrokeColor.colorSpace == ui.ColorSpace.sRGB &&
-        _appliedStrokeColor.toARGB32() == argb) {
+        _appliedStrokeArgb == argb &&
+        identical(strokeColor, _appliedStrokeColor)) {
       return;
     }
-    _applyStrokeColor(Color(argb));
+    _applyStrokeColor(Color(argb), knownArgb: argb);
   }
 
-  void _applyStrokeColor(Color color) {
+  void _applyStrokeColor(Color color, {int? knownArgb}) {
     // Unchanged: keep the version, and with it the paint snapshot the render
     // queue batches by — `stroke(c)` inside a loop must not split the batch.
     if (strokeGradient == null &&
@@ -238,6 +258,9 @@ mixin Flut5Stroke {
       return;
     }
     _appliedStrokeColor = color;
+    _appliedStrokeArgb =
+        knownArgb ??
+        (color.colorSpace == ui.ColorSpace.sRGB ? color.toARGB32() : -1);
     strokeColor = color;
     strokeGradient = null;
     strokeGradientRect = null;
@@ -263,6 +286,7 @@ mixin Flut5Stroke {
       return;
     }
     _appliedStrokeColor = flut5Transparent;
+    _appliedStrokeArgb = 0;
     strokeColor = flut5Transparent;
     strokeGradient = null;
     strokeGradientRect = null;
@@ -300,7 +324,8 @@ mixin Flut5Stroke {
         'strokeCap() cannot be called inside beginBatch/endBatch',
       );
     }
-    if (_strokePaint.strokeCap == cap) return;
+    if (_appliedStrokeCap == cap) return;
+    _appliedStrokeCap = cap;
     _strokePaint.strokeCap = cap;
     _strokeFillPaint.strokeCap = cap;
     _strokeVersion++;
@@ -313,7 +338,8 @@ mixin Flut5Stroke {
         'strokeJoin() cannot be called inside beginBatch/endBatch',
       );
     }
-    if (_strokePaint.strokeJoin == join) return;
+    if (_appliedStrokeJoin == join) return;
+    _appliedStrokeJoin = join;
     _strokePaint.strokeJoin = join;
     _strokeFillPaint.strokeJoin = join;
     _strokeVersion++;
@@ -404,14 +430,14 @@ mixin Flut5Stroke {
   /// is reused from [_autoGradientStrokePaints] whenever the same gradient
   /// and bounds recur — static geometry pays for `createShader` only once.
   Paint? snapshotStrokePaintForShape(Rect shapeBounds) {
-    if (strokeColor == flut5Transparent) return null;
+    if (identical(strokeColor, flut5Transparent) ||
+        strokeColor == flut5Transparent) {
+      return null;
+    }
     final gradient = strokeGradient;
     if (gradient == null || strokeGradientRect != null) {
       return snapshotStrokePaint();
     }
-    // getStrokePaint() first — it can bump the version when the shader rect
-    // changes, and the cache epoch below must reflect that.
-    final base = getStrokePaint();
     if (_autoGradientStrokeVersion != _strokeVersion ||
         _autoGradientStrokeBlendVersion != blendVersion ||
         !identical(_autoGradientStrokeSource, gradient)) {
@@ -425,7 +451,9 @@ mixin Flut5Stroke {
     if (_autoGradientStrokePaints.length >= _autoGradientPaintCacheCap) {
       _autoGradientStrokePaints.clear();
     }
-    final clone = base.clone()..shader = gradient.createShader(shapeBounds);
+    _strokePaint.blendMode = currentBlendMode;
+    final clone = _strokePaint.clone()
+      ..shader = gradient.createShader(shapeBounds);
     _autoGradientStrokePaints[shapeBounds] = clone;
     return clone;
   }
@@ -436,7 +464,15 @@ mixin Flut5Stroke {
   /// builds the shader against the laid-out text bounds at draw time, so the
   /// queued paint must carry everything *except* the shader.
   Paint? snapshotStrokePaintNoShader() {
-    if (strokeColor == flut5Transparent) return null;
+    if (identical(strokeColor, flut5Transparent) ||
+        strokeColor == flut5Transparent) {
+      return null;
+    }
+    if (strokeGradient == null &&
+        _snapshotStrokeNoShaderVersion == _strokeVersion &&
+        _snapshotStrokeNoShaderBlendVersion == blendVersion) {
+      return _snapshotStrokeNoShaderClone;
+    }
     final paint = getStrokePaint();
     if (_snapshotStrokeNoShaderVersion != _strokeVersion ||
         _snapshotStrokeNoShaderBlendVersion != blendVersion) {
@@ -451,36 +487,49 @@ mixin Flut5Stroke {
   /// when stroke is transparent. Stable across calls until stroke state
   /// changes, so the render queue can auto-batch by paint identity. A plain
   /// colour stroke gets the same instance back whenever its colour, weight,
-  /// cap, and join recur, so never mutate the returned [Paint].
+  /// cap, join, and blend mode recur, so never mutate the returned [Paint].
   Paint? snapshotStrokePaint() {
-    if (strokeColor == flut5Transparent) return null;
+    if (identical(strokeColor, flut5Transparent) ||
+        strokeColor == flut5Transparent) {
+      return null;
+    }
+    if (strokeGradient == null) {
+      if (_snapshotStrokeVersion == _strokeVersion &&
+          _snapshotStrokeBlendVersion == blendVersion) {
+        return _snapshotStrokeClone;
+      }
+      final snap = _plainStrokeSnapshot();
+      _snapshotStrokeClone = snap;
+      _snapshotStrokeVersion = _strokeVersion;
+      _snapshotStrokeBlendVersion = blendVersion;
+      return snap;
+    }
     final paint = getStrokePaint();
     if (_snapshotStrokeVersion != _strokeVersion ||
         _snapshotStrokeBlendVersion != blendVersion) {
-      _snapshotStrokeClone = strokeGradient == null
-          ? _plainStrokeSnapshot(paint)
-          : paint.clone();
+      _snapshotStrokeClone = paint.clone();
       _snapshotStrokeVersion = _strokeVersion;
       _snapshotStrokeBlendVersion = blendVersion;
     }
     return _snapshotStrokeClone;
   }
 
-  Paint _plainStrokeSnapshot(Paint paint) {
+  Paint _plainStrokeSnapshot() {
     final colors = _plainStrokeColors;
     final widths = _plainStrokeWidths;
     final styleBits = _plainStrokeStyleBits;
     final snapshots = _plainStrokeSnapshots;
-    if (_plainStrokeBlendVersion != blendVersion) {
-      colors.fillRange(0, _plainStrokeSnapshotSlots, null);
-      snapshots.fillRange(0, _plainStrokeSnapshotSlots, null);
-      _plainStrokeBlendVersion = blendVersion;
-    }
-    final color = paint.color;
-    final width = paint.strokeWidth;
-    final bits = paint.strokeCap.index | (paint.strokeJoin.index << 2);
+    final color = _appliedStrokeColor;
+    final argb = _appliedStrokeArgb >= 0
+        ? _appliedStrokeArgb
+        : color.toARGB32();
+    final width = _appliedStrokeWeight;
+    final bits =
+        _appliedStrokeCap.index |
+        (_appliedStrokeJoin.index << 2) |
+        (currentBlendMode.index << 4);
     final rawHash =
-        color.toARGB32() ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
+        argb ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
     final home = (rawHash * 0x9E3779B1) >>> 12;
     var slot = 0;
     for (var probe = 0; probe < _plainStrokeSnapshotProbes; probe++) {
@@ -496,7 +545,7 @@ mixin Flut5Stroke {
             (_plainStrokeSnapshotSlots - 1);
       }
     }
-    final snapshot = paint.clone();
+    final snapshot = getStrokePaint().clone();
     colors[slot] = color;
     widths[slot] = width;
     styleBits[slot] = bits;
@@ -508,41 +557,51 @@ mixin Flut5Stroke {
   /// [StrokeCap.round]), or `null` when stroke is transparent. Used by
   /// [Canvas.drawRawPoints] batching.
   Paint? snapshotPointPaint() {
-    if (strokeColor == flut5Transparent) return null;
+    if (identical(strokeColor, flut5Transparent) ||
+        strokeColor == flut5Transparent) {
+      return null;
+    }
+    if (strokeGradient == null) {
+      if (_snapshotPointVersion == _strokeVersion &&
+          _snapshotPointBlendVersion == blendVersion) {
+        return _snapshotPointClone;
+      }
+      final snap = _plainPointSnapshot();
+      _snapshotPointClone = snap;
+      _snapshotPointVersion = _strokeVersion;
+      _snapshotPointBlendVersion = blendVersion;
+      return snap;
+    }
     final paint = getStrokePaint();
     if (_snapshotPointVersion != _strokeVersion ||
         _snapshotPointBlendVersion != blendVersion) {
-      _snapshotPointClone = strokeGradient == null
-          ? _plainPointSnapshot(paint)
-          : (paint.clone()..strokeCap = StrokeCap.round);
+      _snapshotPointClone = paint.clone()..strokeCap = StrokeCap.round;
       _snapshotPointVersion = _strokeVersion;
       _snapshotPointBlendVersion = blendVersion;
     }
     return _snapshotPointClone;
   }
 
-  Paint _plainPointSnapshot(Paint paint) {
+  Paint _plainPointSnapshot() {
     final colors = _plainPointColors;
     final widths = _plainPointWidths;
-    final joins = _plainPointJoins;
+    final styleBits = _plainPointStyleBits;
     final snapshots = _plainPointSnapshots;
-    if (_plainPointBlendVersion != blendVersion) {
-      colors.fillRange(0, _plainStrokeSnapshotSlots, null);
-      snapshots.fillRange(0, _plainStrokeSnapshotSlots, null);
-      _plainPointBlendVersion = blendVersion;
-    }
-    final color = paint.color;
-    final width = paint.strokeWidth;
-    final join = paint.strokeJoin.index;
+    final color = _appliedStrokeColor;
+    final argb = _appliedStrokeArgb >= 0
+        ? _appliedStrokeArgb
+        : color.toARGB32();
+    final width = _appliedStrokeWeight;
+    final bits = _appliedStrokeJoin.index | (currentBlendMode.index << 2);
     final rawHash =
-        color.toARGB32() ^ (width.hashCode * 0x517CC1B7) ^ (join * 0x9E3779B1);
+        argb ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
     final home = (rawHash * 0x9E3779B1) >>> 12;
     var slot = 0;
     for (var probe = 0; probe < _plainStrokeSnapshotProbes; probe++) {
       slot = (home + probe) & (_plainStrokeSnapshotSlots - 1);
       final kept = colors[slot];
       if (kept == null) break;
-      if (kept == color && widths[slot] == width && joins[slot] == join) {
+      if (kept == color && widths[slot] == width && styleBits[slot] == bits) {
         return snapshots[slot]!;
       }
       if (probe == _plainStrokeSnapshotProbes - 1) {
@@ -551,10 +610,10 @@ mixin Flut5Stroke {
             (_plainStrokeSnapshotSlots - 1);
       }
     }
-    final snapshot = paint.clone()..strokeCap = StrokeCap.round;
+    final snapshot = getStrokePaint().clone()..strokeCap = StrokeCap.round;
     colors[slot] = color;
     widths[slot] = width;
-    joins[slot] = join;
+    styleBits[slot] = bits;
     snapshots[slot] = snapshot;
     return snapshot;
   }
