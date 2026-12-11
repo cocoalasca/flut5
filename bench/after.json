@@ -1,0 +1,4079 @@
+{
+  "meta": {
+    "git_sha": "7a5a56c",
+    "lib_dirty": false,
+    "flutter_version": "Flutter 3.50.1 • channel stable • https://github.com/flutter/flutter.git | Framework • revision ae9b586f34 (3 weeks ago) • 2026-11-18 17:01:07 -0800 | Engine • hash 51379e6df48ea8ee7205623b90fe66491cad8df3 (revision 4d35714800) (23 days ago) • 2026-11-18 01:50:07.000Z | Tools • Dart 3.14.0 • DevTools 2.61.0",
+    "host_os": "darwin 27.0.0 (arm64)",
+    "timestamp": "2026-12-11T19:00:09.689Z"
+  },
+  "modes": {
+    "web_profile_canvaskit": {
+      "browser": {
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+        "dpr": 2,
+        "innerWidth": 1280,
+        "innerHeight": 713,
+        "crossOriginIsolated": false,
+        "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "scenarios": {
+        "demo7_chars_10000": {
+          "scenario": "demo7_chars_10000",
+          "title": "Demo 7 (10,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 10000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 2.114
+          },
+          "fps": {
+            "avg_fps": 56.78,
+            "theoretical_fps": 57.45
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 16.54,
+              "p50": 16.5,
+              "p95": 17.6,
+              "max": 18.199,
+              "count": 117
+            },
+            "raster": {
+              "avg": 0.865,
+              "p50": 0.899,
+              "p95": 1,
+              "max": 1.1,
+              "count": 117
+            },
+            "total_span": {
+              "avg": 17.52,
+              "p50": 17.5,
+              "p95": 18.699,
+              "max": 19.299,
+              "count": 117
+            },
+            "draw": {
+              "avg": 2.295,
+              "p50": 2.201,
+              "p95": 2.8,
+              "max": 3.1,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1280,
+              713
+            ],
+            "calibrated_factor": 0.5,
+            "calibration_outcome": "over budget",
+            "last_capture_ms": 11.601,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 31379064,
+            "js_heap_used_end_bytes": 37581036,
+            "js_heap_total_end_bytes": 95027200,
+            "js_heap_delta_bytes": 6201972,
+            "js_heap_delta_per_frame_bytes": 51683,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 2.0978,
+            "task_duration_s": 2.1125
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo7_chars_1000": {
+          "scenario": "demo7_chars_1000",
+          "title": "Demo 7 (1,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 1000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.266
+          },
+          "fps": {
+            "avg_fps": 94.77,
+            "theoretical_fps": 96.58
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 9.985,
+              "p50": 9.9,
+              "p95": 11,
+              "max": 12.9,
+              "count": 112
+            },
+            "raster": {
+              "avg": 0.369,
+              "p50": 0.4,
+              "p95": 0.5,
+              "max": 0.6,
+              "count": 112
+            },
+            "total_span": {
+              "avg": 10.438,
+              "p50": 10.4,
+              "p95": 11.5,
+              "max": 13.4,
+              "count": 112
+            },
+            "draw": {
+              "avg": 0.233,
+              "p50": 0.2,
+              "p95": 0.3,
+              "max": 0.4,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              891
+            ],
+            "calibrated_factor": 0.625,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 8.8,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 18569080,
+            "js_heap_used_end_bytes": 18812492,
+            "js_heap_total_end_bytes": 95322112,
+            "js_heap_delta_bytes": 243412,
+            "js_heap_delta_per_frame_bytes": 2028,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.2517,
+            "task_duration_s": 1.2651
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo11_slime_40000": {
+          "scenario": "demo11_slime_40000",
+          "title": "Demo 11 (40,000 slime molds + 1px trail grid)",
+          "category": "primary",
+          "seed": 11,
+          "element_count": 40000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.399
+          },
+          "fps": {
+            "avg_fps": 85.81,
+            "theoretical_fps": 87.42
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 10.312,
+              "p50": 10.201,
+              "p95": 11.6,
+              "max": 12.401,
+              "count": 114
+            },
+            "raster": {
+              "avg": 1.127,
+              "p50": 1.1,
+              "p95": 1.301,
+              "max": 1.401,
+              "count": 114
+            },
+            "total_span": {
+              "avg": 11.505,
+              "p50": 11.4,
+              "p95": 12.8,
+              "max": 13.7,
+              "count": 114
+            },
+            "draw": {
+              "avg": 9.048,
+              "p50": 8.9,
+              "p95": 10.201,
+              "max": 11.201,
+              "count": 120
+            },
+            "sub_phases": {
+              "molds_update_and_draw_ms": {
+                "avg": 8.596,
+                "p50": 8.5,
+                "p95": 9.701,
+                "max": 10.701,
+                "count": 120
+              },
+              "grid_update_ms": {
+                "avg": 0.432,
+                "p50": 0.4,
+                "p95": 0.5,
+                "max": 0.599,
+                "count": 120
+              }
+            }
+          },
+          "draw_calls": {
+            "queue_items": 775,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 775,
+            "total_draw_calls": 775,
+            "draw_breakdown": {
+              "drawCircle": 1,
+              "drawRawPoints": 773,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.5,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 98310820,
+            "js_heap_used_end_bytes": 112447540,
+            "js_heap_total_end_bytes": 160464896,
+            "js_heap_delta_bytes": 14136720,
+            "js_heap_delta_per_frame_bytes": 117806,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.3824,
+            "task_duration_s": 1.3976
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "mixed_elements_3000": {
+          "scenario": "mixed_elements_3000",
+          "title": "Mixed 3,000 elements (shapes, custom, points, images, text, blends)",
+          "category": "secondary",
+          "seed": 42,
+          "element_count": 3000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 2.885
+          },
+          "fps": {
+            "avg_fps": 41.59,
+            "theoretical_fps": 42.77
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 9.592,
+              "p50": 9.401,
+              "p95": 10.4,
+              "max": 11.2,
+              "count": 118
+            },
+            "raster": {
+              "avg": 13.79,
+              "p50": 14,
+              "p95": 15.6,
+              "max": 15.8,
+              "count": 118
+            },
+            "total_span": {
+              "avg": 23.824,
+              "p50": 24,
+              "p95": 25.5,
+              "max": 25.799,
+              "count": 118
+            },
+            "draw": {
+              "avg": 1.436,
+              "p50": 1.4,
+              "p95": 1.701,
+              "max": 2.199,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2746,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 4078,
+            "total_draw_calls": 3346,
+            "draw_breakdown": {
+              "drawPath": 865,
+              "drawCircle": 112,
+              "drawRect": 177,
+              "drawRRect": 136,
+              "drawOval": 157,
+              "drawArc": 143,
+              "drawLine": 271,
+              "drawRawPoints": 739,
+              "drawRawAtlas": 132,
+              "drawImageRect": 613,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 244,
+              "saveLayer": 0,
+              "restore": 244,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 244
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.5,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 113770312,
+            "js_heap_used_end_bytes": 144916988,
+            "js_heap_total_end_bytes": 200818688,
+            "js_heap_delta_bytes": 31146676,
+            "js_heap_delta_per_frame_bytes": 259556,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 2.8583,
+            "task_duration_s": 2.8834
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "custom_shapes_2000": {
+          "scenario": "custom_shapes_2000",
+          "title": "Custom shapes & gradient curves (2,000 elements)",
+          "category": "secondary",
+          "seed": 2,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.996
+          },
+          "fps": {
+            "avg_fps": 60.14,
+            "theoretical_fps": 62.87
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 6.463,
+              "p50": 6.199,
+              "p95": 7.599,
+              "max": 8.5,
+              "count": 120
+            },
+            "raster": {
+              "avg": 9.443,
+              "p50": 9.1,
+              "p95": 11.199,
+              "max": 11.599,
+              "count": 120
+            },
+            "total_span": {
+              "avg": 16.449,
+              "p50": 15.901,
+              "p95": 19.3,
+              "max": 20.199,
+              "count": 120
+            },
+            "draw": {
+              "avg": 0.726,
+              "p50": 0.7,
+              "p95": 0.801,
+              "max": 1.701,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1202,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2202,
+            "total_draw_calls": 2202,
+            "draw_breakdown": {
+              "drawPath": 2200,
+              "drawRawPoints": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.5,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 151894620,
+            "js_heap_used_end_bytes": 179893224,
+            "js_heap_total_end_bytes": 235732992,
+            "js_heap_delta_bytes": 27998604,
+            "js_heap_delta_per_frame_bytes": 233322,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.9737,
+            "task_duration_s": 1.9945
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "images_sprites_2000": {
+          "scenario": "images_sprites_2000",
+          "title": "Images & sprites (2,000 draws across 4 textures)",
+          "category": "secondary",
+          "seed": 19,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 0.509
+          },
+          "fps": {
+            "avg_fps": 235.66,
+            "theoretical_fps": 246.85
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.227,
+              "p50": 2.1,
+              "p95": 3.699,
+              "max": 4.1,
+              "count": 100
+            },
+            "raster": {
+              "avg": 1.824,
+              "p50": 1.801,
+              "p95": 2,
+              "max": 2,
+              "count": 100
+            },
+            "total_span": {
+              "avg": 4.111,
+              "p50": 4,
+              "p95": 5.699,
+              "max": 6.201,
+              "count": 100
+            },
+            "draw": {
+              "avg": 0.176,
+              "p50": 0.199,
+              "p95": 0.299,
+              "max": 0.3,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 505,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 1504,
+            "total_draw_calls": 754,
+            "draw_breakdown": {
+              "drawRawAtlas": 3,
+              "drawImageRect": 750,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 250,
+              "saveLayer": 0,
+              "restore": 250,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 250
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.5,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 186481288,
+            "js_heap_used_end_bytes": 201252296,
+            "js_heap_total_end_bytes": 258670592,
+            "js_heap_delta_bytes": 14771008,
+            "js_heap_delta_per_frame_bytes": 123092,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.4914,
+            "task_duration_s": 0.5086
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "text_stress_600": {
+          "scenario": "text_stress_600",
+          "title": "Text stress (600 dynamic, spacing, static labels)",
+          "category": "secondary",
+          "seed": 6,
+          "element_count": 600,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 0.487
+          },
+          "fps": {
+            "avg_fps": 246.2,
+            "theoretical_fps": 287.52
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.489,
+              "p50": 2.301,
+              "p95": 4.4,
+              "max": 4.801,
+              "count": 119
+            },
+            "raster": {
+              "avg": 0.989,
+              "p50": 1,
+              "p95": 1.101,
+              "max": 1.2,
+              "count": 119
+            },
+            "total_span": {
+              "avg": 3.912,
+              "p50": 3.701,
+              "p95": 5.9,
+              "max": 6.6,
+              "count": 119
+            },
+            "draw": {
+              "avg": 0.299,
+              "p50": 0.201,
+              "p95": 0.301,
+              "max": 2.5,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 400,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 450,
+            "total_draw_calls": 252,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawImageRect": 250,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 66,
+              "saveLayer": 0,
+              "restore": 66,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 66
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.5,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 86239904,
+            "js_heap_used_end_bytes": 141714580,
+            "js_heap_total_end_bytes": 186187776,
+            "js_heap_delta_bytes": 55474676,
+            "js_heap_delta_per_frame_bytes": 462289,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.4693,
+            "task_duration_s": 0.4867
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "transparent_bg_2000": {
+          "scenario": "transparent_bg_2000",
+          "title": "Fully transparent background (2,000 mixed elements)",
+          "category": "secondary",
+          "seed": 77,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.505
+          },
+          "fps": {
+            "avg_fps": 79.73,
+            "theoretical_fps": 81.31
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 11.341,
+              "p50": 11.3,
+              "p95": 11.8,
+              "max": 12.201,
+              "count": 115
+            },
+            "raster": {
+              "avg": 0.957,
+              "p50": 1,
+              "p95": 1.099,
+              "max": 1.101,
+              "count": 115
+            },
+            "total_span": {
+              "avg": 12.373,
+              "p50": 12.3,
+              "p95": 12.9,
+              "max": 13.4,
+              "count": 115
+            },
+            "draw": {
+              "avg": 0.632,
+              "p50": 0.6,
+              "p95": 0.701,
+              "max": 0.801,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1403,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 1402,
+            "total_draw_calls": 1402,
+            "draw_breakdown": {
+              "drawPath": 4,
+              "drawRect": 796,
+              "drawRawPoints": 600,
+              "drawRawAtlas": 2
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              891
+            ],
+            "calibrated_factor": 0.625,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 8.7,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 148319244,
+            "js_heap_used_end_bytes": 148484952,
+            "js_heap_total_end_bytes": 204783616,
+            "js_heap_delta_bytes": 165708,
+            "js_heap_delta_per_frame_bytes": 1381,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.4834,
+            "task_duration_s": 1.504
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo8_trail_arcs": {
+          "scenario": "demo8_trail_arcs",
+          "title": "Demo 8 (8 rotating thin white arcs + trail)",
+          "category": "secondary",
+          "seed": 8,
+          "element_count": 8,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.184
+          },
+          "fps": {
+            "avg_fps": 101.34,
+            "theoretical_fps": 103.53
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 9.137,
+              "p50": 8.801,
+              "p95": 10.5,
+              "max": 12.1,
+              "count": 111
+            },
+            "raster": {
+              "avg": 0.522,
+              "p50": 0.5,
+              "p95": 0.601,
+              "max": 0.801,
+              "count": 111
+            },
+            "total_span": {
+              "avg": 9.756,
+              "p50": 9.4,
+              "p95": 11.199,
+              "max": 12.6,
+              "count": 111
+            },
+            "draw": {
+              "avg": 0.048,
+              "p50": 0,
+              "p95": 0.101,
+              "max": 0.199,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 33,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 33,
+            "total_draw_calls": 9,
+            "draw_breakdown": {
+              "drawPath": 8,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 8,
+              "saveLayer": 0,
+              "restore": 8,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 8
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              891
+            ],
+            "calibrated_factor": 0.625,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 8.5,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 145425160,
+            "js_heap_used_end_bytes": 145620012,
+            "js_heap_total_end_bytes": 215744512,
+            "js_heap_delta_bytes": 194852,
+            "js_heap_delta_per_frame_bytes": 1624,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.1591,
+            "task_duration_s": 1.1807
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "scroll_container_2000": {
+          "scenario": "scroll_container_2000",
+          "title": "Scroll + overflow hidden containers (2,000 elements)",
+          "category": "secondary",
+          "seed": 5,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 0.725
+          },
+          "fps": {
+            "avg_fps": 165.63,
+            "theoretical_fps": 170.62
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 4.183,
+              "p50": 3.801,
+              "p95": 4.399,
+              "max": 14.6,
+              "count": 119
+            },
+            "raster": {
+              "avg": 1.678,
+              "p50": 1.699,
+              "p95": 1.899,
+              "max": 2,
+              "count": 119
+            },
+            "total_span": {
+              "avg": 5.919,
+              "p50": 5.599,
+              "p95": 6.5,
+              "max": 16.6,
+              "count": 119
+            },
+            "draw": {
+              "avg": 0.804,
+              "p50": 0.8,
+              "p95": 1,
+              "max": 1.101,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2020,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2182,
+            "total_draw_calls": 1531,
+            "draw_breakdown": {
+              "drawRect": 162,
+              "drawRRect": 390,
+              "drawRawPoints": 748,
+              "drawRawAtlas": 230,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 163,
+              "saveLayer": 0,
+              "restore": 163,
+              "clipRect": 1,
+              "clipRRect": 161,
+              "clipPath": 0,
+              "transform_ops": 163
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.5,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 191567784,
+            "js_heap_used_end_bytes": 167673280,
+            "js_heap_total_end_bytes": 231718912,
+            "js_heap_delta_bytes": -23894504,
+            "js_heap_delta_per_frame_bytes": -199121,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.7094,
+            "task_duration_s": 0.7237
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        }
+      }
+    },
+    "web_profile_skwasm": {
+      "browser": {
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+        "dpr": 2,
+        "innerWidth": 1280,
+        "innerHeight": 713,
+        "crossOriginIsolated": true,
+        "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "scenarios": {
+        "demo7_chars_10000": {
+          "scenario": "demo7_chars_10000",
+          "title": "Demo 7 (10,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 10000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 2.084
+          },
+          "fps": {
+            "avg_fps": 57.57,
+            "theoretical_fps": 0
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 0,
+              "p50": 0,
+              "p95": 0,
+              "max": 0,
+              "count": 0
+            },
+            "raster": {
+              "avg": 0,
+              "p50": 0,
+              "p95": 0,
+              "max": 0,
+              "count": 0
+            },
+            "total_span": {
+              "avg": 0,
+              "p50": 0,
+              "p95": 0,
+              "max": 0,
+              "count": 0
+            },
+            "draw": {
+              "avg": 1.131,
+              "p50": 1.105,
+              "p95": 1.31,
+              "max": 1.534,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              2560,
+              1426
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.314,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 32905768,
+            "js_heap_used_end_bytes": 34993576,
+            "js_heap_total_end_bytes": 79200256,
+            "js_heap_delta_bytes": 2087808,
+            "js_heap_delta_per_frame_bytes": 17398,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.505,
+            "task_duration_s": 0.5258
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          },
+          "console_errors": [
+            "PAGE_EXCEPTION: RuntimeError: memory access out of bounds\n    at https://www.gstatic.com/flutter-canvaskit/4d35714800b9266b6693a58e1225ecd7e9e45ed7/skwasm.wasm:wasm-function[324]:0x12903\n    at https://www.gstatic.com/flutter-canvaskit/4d35714800b9266b6693a58e1225ecd7e9e45ed7/skwasm.wasm:wasm-function[10754]:0x27e04e\n    at https://www.gstatic.com/flutter-canvaskit/4d35714800b9266b6693a58e1225ecd7e9e45ed7/skwasm.wasm:wasm-function[1966]:0x5a6e4\n    at https://www.gstatic.com/flutter-canvaskit/4d35714800b9266b6693a58e1225ecd7e9e45ed7/skwasm.wasm:wasm-function[583]:0x1a973\n    at https://www.gstatic.com/flutter-canvaskit/4d35714800b9266b6693a58e1225ecd7e9e45ed7/skwasm.wasm:wasm-function[8682]:0x20add8\n    at M.SkwasmNativeTextStyle.copy (http://127.0.0.1:65098/main.dart.wasm:wasm-function[4088]:0x106ce5)\n    at M.TextPainter._createParagraph (http://127.0.0.1:65098/main.dart.wasm:wasm-function[5195]:0x12a2f2)\n    at M.TextPainter.layout (http://127.0.0.1:65098/main.dart.wasm:wasm-function[5178]:0x129b3e)\n    at M.RenderParagraph._layoutTextWithConstraints (http://127.0.0.1:65098/main.dart.wasm:wasm-function[8231]:0x185fe9)\n    at M.RenderParagraph.performLayout (http://127.0.0.1:65098/main.dart.wasm:wasm-function[8897]:0x1a8c80)"
+          ]
+        },
+        "demo7_chars_1000": {
+          "scenario": "demo7_chars_1000",
+          "title": "Demo 7 (1,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 1000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.24
+          },
+          "fps": {
+            "avg_fps": 96.81,
+            "theoretical_fps": 98.11
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.954,
+              "p50": 0.935,
+              "p95": 15.025,
+              "max": 17.36,
+              "count": 88
+            },
+            "raster": {
+              "avg": 7.239,
+              "p50": 1.115,
+              "p95": 30.755,
+              "max": 33.645,
+              "count": 88
+            },
+            "total_span": {
+              "avg": 10.232,
+              "p50": 1.99,
+              "p95": 45.365,
+              "max": 48.13,
+              "count": 88
+            },
+            "draw": {
+              "avg": 0.152,
+              "p50": 0.14,
+              "p95": 0.22,
+              "max": 0.25,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              2560,
+              1426
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.31,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 32949196,
+            "js_heap_used_end_bytes": 13418780,
+            "js_heap_total_end_bytes": 42418176,
+            "js_heap_delta_bytes": -19530416,
+            "js_heap_delta_per_frame_bytes": -162753,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.1556,
+            "task_duration_s": 0.1782
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo11_slime_40000": {
+          "scenario": "demo11_slime_40000",
+          "title": "Demo 11 (40,000 slime molds + 1px trail grid)",
+          "category": "primary",
+          "seed": 11,
+          "element_count": 40000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.437
+          },
+          "fps": {
+            "avg_fps": 83.49,
+            "theoretical_fps": 100.51
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 6.173,
+              "p50": 6.15,
+              "p95": 6.69,
+              "max": 7.065,
+              "count": 121
+            },
+            "raster": {
+              "avg": 3.776,
+              "p50": 1.644,
+              "p95": 6.665,
+              "max": 7.256,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 9.987,
+              "p50": 8.665,
+              "p95": 13.08,
+              "max": 13.96,
+              "count": 121
+            },
+            "draw": {
+              "avg": 5.692,
+              "p50": 5.701,
+              "p95": 6.205,
+              "max": 6.536,
+              "count": 120
+            },
+            "sub_phases": {
+              "molds_update_and_draw_ms": {
+                "avg": 5.252,
+                "p50": 5.259,
+                "p95": 5.729,
+                "max": 6.095,
+                "count": 120
+              },
+              "grid_update_ms": {
+                "avg": 0.431,
+                "p50": 0.421,
+                "p95": 0.479,
+                "max": 0.515,
+                "count": 120
+              }
+            }
+          },
+          "draw_calls": {
+            "queue_items": 775,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 775,
+            "total_draw_calls": 775,
+            "draw_breakdown": {
+              "drawCircle": 1,
+              "drawRawPoints": 773,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 63662960,
+            "js_heap_used_end_bytes": 63294848,
+            "js_heap_total_end_bytes": 116015104,
+            "js_heap_delta_bytes": -368112,
+            "js_heap_delta_per_frame_bytes": -3068,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.7442,
+            "task_duration_s": 0.7588
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "mixed_elements_3000": {
+          "scenario": "mixed_elements_3000",
+          "status": "oom_crash",
+          "baseline_oom_on_full_run": true,
+          "oom_error": "RuntimeError: memory access out of bounds",
+          "short_window_error": "RuntimeError: memory access out of bounds"
+        },
+        "custom_shapes_2000": {
+          "scenario": "custom_shapes_2000",
+          "title": "Custom shapes & gradient curves (2,000 elements)",
+          "category": "secondary",
+          "seed": 2,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.238
+          },
+          "fps": {
+            "avg_fps": 96.96,
+            "theoretical_fps": 59.97
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 5.366,
+              "p50": 2.905,
+              "p95": 11.129,
+              "max": 11.22,
+              "count": 87
+            },
+            "raster": {
+              "avg": 11.31,
+              "p50": 10.78,
+              "p95": 13.49,
+              "max": 13.875,
+              "count": 87
+            },
+            "total_span": {
+              "avg": 16.728,
+              "p50": 13.475,
+              "p95": 24.195,
+              "max": 25,
+              "count": 87
+            },
+            "draw": {
+              "avg": 0.508,
+              "p50": 0.505,
+              "p95": 0.625,
+              "max": 0.7,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1202,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2202,
+            "total_draw_calls": 2202,
+            "draw_breakdown": {
+              "drawPath": 2200,
+              "drawRawPoints": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 12221916,
+            "js_heap_used_end_bytes": 18046808,
+            "js_heap_total_end_bytes": 36552704,
+            "js_heap_delta_bytes": 5824892,
+            "js_heap_delta_per_frame_bytes": 48541,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.3633,
+            "task_duration_s": 0.3936
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "images_sprites_2000": {
+          "scenario": "images_sprites_2000",
+          "title": "Images & sprites (2,000 draws across 4 textures)",
+          "category": "secondary",
+          "seed": 19,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.11
+          },
+          "fps": {
+            "avg_fps": 108.15,
+            "theoretical_fps": 223.06
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 1.706,
+              "p50": 1.09,
+              "p95": 2.831,
+              "max": 4.365,
+              "count": 113
+            },
+            "raster": {
+              "avg": 2.777,
+              "p50": 2.78,
+              "p95": 3.085,
+              "max": 4.584,
+              "count": 113
+            },
+            "total_span": {
+              "avg": 4.516,
+              "p50": 4.746,
+              "p95": 5.759,
+              "max": 8.89,
+              "count": 113
+            },
+            "draw": {
+              "avg": 0.147,
+              "p50": 0.144,
+              "p95": 0.171,
+              "max": 0.229,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 505,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 1504,
+            "total_draw_calls": 754,
+            "draw_breakdown": {
+              "drawRawAtlas": 3,
+              "drawImageRect": 750,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 250,
+              "saveLayer": 0,
+              "restore": 250,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 250
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 7200176,
+            "js_heap_used_end_bytes": 10659676,
+            "js_heap_total_end_bytes": 25788416,
+            "js_heap_delta_bytes": 3459500,
+            "js_heap_delta_per_frame_bytes": 28829,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.1113,
+            "task_duration_s": 0.1369
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "text_stress_600": {
+          "scenario": "text_stress_600",
+          "title": "Text stress (600 dynamic, spacing, static labels)",
+          "category": "secondary",
+          "seed": 6,
+          "element_count": 600,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.16
+          },
+          "fps": {
+            "avg_fps": 103.44,
+            "theoretical_fps": 271.96
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 1.67,
+              "p50": 1.619,
+              "p95": 2.335,
+              "max": 5.685,
+              "count": 114
+            },
+            "raster": {
+              "avg": 2.007,
+              "p50": 1.885,
+              "p95": 3.59,
+              "max": 6.199,
+              "count": 114
+            },
+            "total_span": {
+              "avg": 3.809,
+              "p50": 3.63,
+              "p95": 5.27,
+              "max": 7.754,
+              "count": 114
+            },
+            "draw": {
+              "avg": 0.137,
+              "p50": 0.135,
+              "p95": 0.185,
+              "max": 0.301,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 400,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 450,
+            "total_draw_calls": 252,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawImageRect": 250,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 66,
+              "saveLayer": 0,
+              "restore": 66,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 66
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 16203312,
+            "js_heap_used_end_bytes": 36606076,
+            "js_heap_total_end_bytes": 68796416,
+            "js_heap_delta_bytes": 20402764,
+            "js_heap_delta_per_frame_bytes": 170023,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.2063,
+            "task_duration_s": 0.2431
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "transparent_bg_2000": {
+          "scenario": "transparent_bg_2000",
+          "title": "Fully transparent background (2,000 mixed elements)",
+          "category": "secondary",
+          "seed": 77,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.142
+          },
+          "fps": {
+            "avg_fps": 105.08,
+            "theoretical_fps": 181.16
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.209,
+              "p50": 1.709,
+              "p95": 3.56,
+              "max": 4.205,
+              "count": 113
+            },
+            "raster": {
+              "avg": 3.311,
+              "p50": 3.259,
+              "p95": 3.925,
+              "max": 4.425,
+              "count": 113
+            },
+            "total_span": {
+              "avg": 5.564,
+              "p50": 5.645,
+              "p95": 7.005,
+              "max": 7.415,
+              "count": 113
+            },
+            "draw": {
+              "avg": 0.297,
+              "p50": 0.295,
+              "p95": 0.35,
+              "max": 0.656,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1403,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 1402,
+            "total_draw_calls": 1402,
+            "draw_breakdown": {
+              "drawPath": 4,
+              "drawRect": 796,
+              "drawRawPoints": 600,
+              "drawRawAtlas": 2
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              2560,
+              1426
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.38,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 8767424,
+            "js_heap_used_end_bytes": 12980360,
+            "js_heap_total_end_bytes": 23445504,
+            "js_heap_delta_bytes": 4212936,
+            "js_heap_delta_per_frame_bytes": 35108,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.1726,
+            "task_duration_s": 0.1942
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo8_trail_arcs": {
+          "scenario": "demo8_trail_arcs",
+          "title": "Demo 8 (8 rotating thin white arcs + trail)",
+          "category": "secondary",
+          "seed": 8,
+          "element_count": 8,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.096
+          },
+          "fps": {
+            "avg_fps": 109.52,
+            "theoretical_fps": 488.76
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 0.717,
+              "p50": 0.674,
+              "p95": 1.325,
+              "max": 1.54,
+              "count": 115
+            },
+            "raster": {
+              "avg": 1.329,
+              "p50": 1.29,
+              "p95": 1.74,
+              "max": 1.995,
+              "count": 115
+            },
+            "total_span": {
+              "avg": 2.092,
+              "p50": 2.021,
+              "p95": 2.985,
+              "max": 3.305,
+              "count": 115
+            },
+            "draw": {
+              "avg": 0.027,
+              "p50": 0.024,
+              "p95": 0.034,
+              "max": 0.26,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 33,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 33,
+            "total_draw_calls": 9,
+            "draw_breakdown": {
+              "drawPath": 8,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 8,
+              "saveLayer": 0,
+              "restore": 8,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 8
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              2560,
+              1426
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.171,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 6813300,
+            "js_heap_used_end_bytes": 6707920,
+            "js_heap_total_end_bytes": 10862592,
+            "js_heap_delta_bytes": -105380,
+            "js_heap_delta_per_frame_bytes": -878,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.0628,
+            "task_duration_s": 0.0784
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "scroll_container_2000": {
+          "scenario": "scroll_container_2000",
+          "title": "Scroll + overflow hidden containers (2,000 elements)",
+          "category": "secondary",
+          "seed": 5,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": true,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.156
+          },
+          "fps": {
+            "avg_fps": 103.78,
+            "theoretical_fps": 179.86
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.278,
+              "p50": 2.606,
+              "p95": 3.82,
+              "max": 5.765,
+              "count": 121
+            },
+            "raster": {
+              "avg": 3.282,
+              "p50": 3.165,
+              "p95": 4.286,
+              "max": 6,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 5.603,
+              "p50": 5.581,
+              "p95": 7.67,
+              "max": 8.664,
+              "count": 121
+            },
+            "draw": {
+              "avg": 0.375,
+              "p50": 0.355,
+              "p95": 0.56,
+              "max": 1.099,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2020,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2182,
+            "total_draw_calls": 1531,
+            "draw_breakdown": {
+              "drawRect": 162,
+              "drawRRect": 390,
+              "drawRawPoints": 748,
+              "drawRawAtlas": 230,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 163,
+              "saveLayer": 0,
+              "restore": 163,
+              "clipRect": 1,
+              "clipRRect": 161,
+              "clipPath": 0,
+              "transform_ops": 163
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 8379504,
+            "js_heap_used_end_bytes": 14490376,
+            "js_heap_total_end_bytes": 24494080,
+            "js_heap_delta_bytes": 6110872,
+            "js_heap_delta_per_frame_bytes": 50924,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.1869,
+            "task_duration_s": 0.2075
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": true,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        }
+      }
+    },
+    "web_debug": {
+      "browser": {
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+        "dpr": 2,
+        "innerWidth": 1280,
+        "innerHeight": 713,
+        "crossOriginIsolated": false,
+        "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "scenarios": {
+        "demo7_chars_10000": {
+          "scenario": "demo7_chars_10000",
+          "title": "Demo 7 (10,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 10000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 3.771
+          },
+          "fps": {
+            "avg_fps": 31.83,
+            "theoretical_fps": 32.34
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 29.943,
+              "p50": 29.201,
+              "p95": 33.201,
+              "max": 61.201,
+              "count": 121
+            },
+            "raster": {
+              "avg": 0.975,
+              "p50": 0.901,
+              "p95": 1.201,
+              "max": 2.199,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 31.135,
+              "p50": 30.4,
+              "p95": 34.5,
+              "max": 64.6,
+              "count": 121
+            },
+            "draw": {
+              "avg": 10.043,
+              "p50": 9.701,
+              "p95": 10.799,
+              "max": 24.801,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              960,
+              535
+            ],
+            "calibrated_factor": 0.375,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 10.8,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 176377804,
+            "js_heap_used_end_bytes": 177725624,
+            "js_heap_total_end_bytes": 224493568,
+            "js_heap_delta_bytes": 1347820,
+            "js_heap_delta_per_frame_bytes": 11232,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 3.6101,
+            "task_duration_s": 3.7622
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo7_chars_1000": {
+          "scenario": "demo7_chars_1000",
+          "title": "Demo 7 (1,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 1000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.55
+          },
+          "fps": {
+            "avg_fps": 77.42,
+            "theoretical_fps": 79.8
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 12.091,
+              "p50": 12.099,
+              "p95": 13.5,
+              "max": 16.5,
+              "count": 116
+            },
+            "raster": {
+              "avg": 0.44,
+              "p50": 0.401,
+              "p95": 0.6,
+              "max": 0.601,
+              "count": 116
+            },
+            "total_span": {
+              "avg": 12.726,
+              "p50": 12.7,
+              "p95": 14.299,
+              "max": 17.2,
+              "count": 116
+            },
+            "draw": {
+              "avg": 1.057,
+              "p50": 1.099,
+              "p95": 1.199,
+              "max": 1.2,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              891
+            ],
+            "calibrated_factor": 0.625,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 10.1,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 154266096,
+            "js_heap_used_end_bytes": 155360576,
+            "js_heap_total_end_bytes": 191987712,
+            "js_heap_delta_bytes": 1094480,
+            "js_heap_delta_per_frame_bytes": 9121,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.4677,
+            "task_duration_s": 1.5487
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo11_slime_40000": {
+          "scenario": "demo11_slime_40000",
+          "title": "Demo 11 (40,000 slime molds + 1px trail grid)",
+          "category": "primary",
+          "seed": 11,
+          "element_count": 40000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 5.137
+          },
+          "fps": {
+            "avg_fps": 23.36,
+            "theoretical_fps": 23.58
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 41.167,
+              "p50": 40.901,
+              "p95": 43.8,
+              "max": 48.199,
+              "count": 121
+            },
+            "raster": {
+              "avg": 1.25,
+              "p50": 1.201,
+              "p95": 1.4,
+              "max": 1.699,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 42.613,
+              "p50": 42.4,
+              "p95": 45.299,
+              "max": 49.699,
+              "count": 121
+            },
+            "draw": {
+              "avg": 38.962,
+              "p50": 38.9,
+              "p95": 41.201,
+              "max": 45.9,
+              "count": 120
+            },
+            "sub_phases": {
+              "molds_update_and_draw_ms": {
+                "avg": 36.572,
+                "p50": 36.5,
+                "p95": 38.799,
+                "max": 43.599,
+                "count": 120
+              },
+              "grid_update_ms": {
+                "avg": 2.327,
+                "p50": 2.301,
+                "p95": 2.5,
+                "max": 2.601,
+                "count": 120
+              }
+            }
+          },
+          "draw_calls": {
+            "queue_items": 775,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 775,
+            "total_draw_calls": 775,
+            "draw_breakdown": {
+              "drawCircle": 1,
+              "drawRawPoints": 773,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.375,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 217154660,
+            "js_heap_used_end_bytes": 243519188,
+            "js_heap_total_end_bytes": 291504128,
+            "js_heap_delta_bytes": 26364528,
+            "js_heap_delta_per_frame_bytes": 219704,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 4.9556,
+            "task_duration_s": 5.1336
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "mixed_elements_3000": {
+          "scenario": "mixed_elements_3000",
+          "title": "Mixed 3,000 elements (shapes, custom, points, images, text, blends)",
+          "category": "secondary",
+          "seed": 42,
+          "element_count": 3000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 3.633
+          },
+          "fps": {
+            "avg_fps": 33.03,
+            "theoretical_fps": 34.13
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 19.413,
+              "p50": 19.201,
+              "p95": 20.6,
+              "max": 22,
+              "count": 119
+            },
+            "raster": {
+              "avg": 9.888,
+              "p50": 9.9,
+              "p95": 10.6,
+              "max": 11.5,
+              "count": 119
+            },
+            "total_span": {
+              "avg": 29.911,
+              "p50": 29.701,
+              "p95": 31.599,
+              "max": 33.5,
+              "count": 119
+            },
+            "draw": {
+              "avg": 5.266,
+              "p50": 5.201,
+              "p95": 5.701,
+              "max": 6.801,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2746,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 4078,
+            "total_draw_calls": 3346,
+            "draw_breakdown": {
+              "drawPath": 865,
+              "drawCircle": 112,
+              "drawRect": 177,
+              "drawRRect": 136,
+              "drawOval": 157,
+              "drawArc": 143,
+              "drawLine": 271,
+              "drawRawPoints": 739,
+              "drawRawAtlas": 132,
+              "drawImageRect": 613,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 244,
+              "saveLayer": 0,
+              "restore": 244,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 244
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.375,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 183480944,
+            "js_heap_used_end_bytes": 188345084,
+            "js_heap_total_end_bytes": 244154368,
+            "js_heap_delta_bytes": 4864140,
+            "js_heap_delta_per_frame_bytes": 40535,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 2.4053,
+            "task_duration_s": 3.6346
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "custom_shapes_2000": {
+          "scenario": "custom_shapes_2000",
+          "title": "Custom shapes & gradient curves (2,000 elements)",
+          "category": "secondary",
+          "seed": 2,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 2.601
+          },
+          "fps": {
+            "avg_fps": 46.14,
+            "theoretical_fps": 48.22
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 10.932,
+              "p50": 10.8,
+              "p95": 12.3,
+              "max": 16.6,
+              "count": 121
+            },
+            "raster": {
+              "avg": 9.805,
+              "p50": 9.8,
+              "p95": 10.4,
+              "max": 10.9,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 21.502,
+              "p50": 21.5,
+              "p95": 23.299,
+              "max": 27.6,
+              "count": 121
+            },
+            "draw": {
+              "avg": 2.763,
+              "p50": 2.7,
+              "p95": 3.2,
+              "max": 3.8,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1202,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2202,
+            "total_draw_calls": 2202,
+            "draw_breakdown": {
+              "drawPath": 2200,
+              "drawRawPoints": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.375,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 160777696,
+            "js_heap_used_end_bytes": 187347112,
+            "js_heap_total_end_bytes": 240844800,
+            "js_heap_delta_bytes": 26569416,
+            "js_heap_delta_per_frame_bytes": 221412,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.3957,
+            "task_duration_s": 2.5983
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "images_sprites_2000": {
+          "scenario": "images_sprites_2000",
+          "title": "Images & sprites (2,000 draws across 4 textures)",
+          "category": "secondary",
+          "seed": 19,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 0.938
+          },
+          "fps": {
+            "avg_fps": 127.96,
+            "theoretical_fps": 135.74
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 5.138,
+              "p50": 5.1,
+              "p95": 6.199,
+              "max": 7.6,
+              "count": 112
+            },
+            "raster": {
+              "avg": 2.229,
+              "p50": 2.201,
+              "p95": 2.5,
+              "max": 2.901,
+              "count": 112
+            },
+            "total_span": {
+              "avg": 7.539,
+              "p50": 7.5,
+              "p95": 8.699,
+              "max": 10,
+              "count": 112
+            },
+            "draw": {
+              "avg": 0.821,
+              "p50": 0.8,
+              "p95": 1,
+              "max": 2.1,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 505,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 1504,
+            "total_draw_calls": 754,
+            "draw_breakdown": {
+              "drawRawAtlas": 3,
+              "drawImageRect": 750,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 250,
+              "saveLayer": 0,
+              "restore": 250,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 250
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.375,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 152564192,
+            "js_heap_used_end_bytes": 172710712,
+            "js_heap_total_end_bytes": 231522304,
+            "js_heap_delta_bytes": 20146520,
+            "js_heap_delta_per_frame_bytes": 167888,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.63,
+            "task_duration_s": 0.9351
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "text_stress_600": {
+          "scenario": "text_stress_600",
+          "title": "Text stress (600 dynamic, spacing, static labels)",
+          "category": "secondary",
+          "seed": 6,
+          "element_count": 600,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.06
+          },
+          "fps": {
+            "avg_fps": 113.23,
+            "theoretical_fps": 125.2
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 6.77,
+              "p50": 6.5,
+              "p95": 8.3,
+              "max": 9.801,
+              "count": 118
+            },
+            "raster": {
+              "avg": 1.217,
+              "p50": 1.201,
+              "p95": 1.399,
+              "max": 1.5,
+              "count": 118
+            },
+            "total_span": {
+              "avg": 8.607,
+              "p50": 8.301,
+              "p95": 10.299,
+              "max": 11.9,
+              "count": 118
+            },
+            "draw": {
+              "avg": 0.954,
+              "p50": 0.9,
+              "p95": 1.1,
+              "max": 3.8,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 400,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 450,
+            "total_draw_calls": 252,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawImageRect": 250,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 66,
+              "saveLayer": 0,
+              "restore": 66,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 66
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.375,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 174999660,
+            "js_heap_used_end_bytes": 238626940,
+            "js_heap_total_end_bytes": 286359552,
+            "js_heap_delta_bytes": 63627280,
+            "js_heap_delta_per_frame_bytes": 530227,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 0.8813,
+            "task_duration_s": 1.0569
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "transparent_bg_2000": {
+          "scenario": "transparent_bg_2000",
+          "title": "Fully transparent background (2,000 mixed elements)",
+          "category": "secondary",
+          "seed": 77,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 2.076
+          },
+          "fps": {
+            "avg_fps": 57.8,
+            "theoretical_fps": 59.56
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 15.622,
+              "p50": 15.5,
+              "p95": 16.801,
+              "max": 18.7,
+              "count": 117
+            },
+            "raster": {
+              "avg": 1.167,
+              "p50": 1.2,
+              "p95": 1.301,
+              "max": 1.4,
+              "count": 117
+            },
+            "total_span": {
+              "avg": 17.001,
+              "p50": 16.899,
+              "p95": 18.201,
+              "max": 20.1,
+              "count": 117
+            },
+            "draw": {
+              "avg": 2.412,
+              "p50": 2.4,
+              "p95": 2.9,
+              "max": 3.201,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1403,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 1402,
+            "total_draw_calls": 1402,
+            "draw_breakdown": {
+              "drawPath": 4,
+              "drawRect": 796,
+              "drawRawPoints": 600,
+              "drawRawAtlas": 2
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              891
+            ],
+            "calibrated_factor": 0.625,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 9.9,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 147236416,
+            "js_heap_used_end_bytes": 150219740,
+            "js_heap_total_end_bytes": 221872128,
+            "js_heap_delta_bytes": 2983324,
+            "js_heap_delta_per_frame_bytes": 24861,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.8971,
+            "task_duration_s": 2.075
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "demo8_trail_arcs": {
+          "scenario": "demo8_trail_arcs",
+          "title": "Demo 8 (8 rotating thin white arcs + trail)",
+          "category": "secondary",
+          "seed": 8,
+          "element_count": 8,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.278
+          },
+          "fps": {
+            "avg_fps": 93.86,
+            "theoretical_fps": 97.38
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 9.723,
+              "p50": 9.6,
+              "p95": 11,
+              "max": 14.5,
+              "count": 112
+            },
+            "raster": {
+              "avg": 0.546,
+              "p50": 0.5,
+              "p95": 0.7,
+              "max": 0.8,
+              "count": 112
+            },
+            "total_span": {
+              "avg": 10.471,
+              "p50": 10.3,
+              "p95": 11.8,
+              "max": 15.7,
+              "count": 112
+            },
+            "draw": {
+              "avg": 0.078,
+              "p50": 0.1,
+              "p95": 0.2,
+              "max": 0.3,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 33,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 33,
+            "total_draw_calls": 9,
+            "draw_breakdown": {
+              "drawPath": 8,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 8,
+              "saveLayer": 0,
+              "restore": 8,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 8
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              891
+            ],
+            "calibrated_factor": 0.625,
+            "calibration_outcome": "no headroom",
+            "last_capture_ms": 9.2,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 148521508,
+            "js_heap_used_end_bytes": 149834372,
+            "js_heap_total_end_bytes": 185958400,
+            "js_heap_delta_bytes": 1312864,
+            "js_heap_delta_per_frame_bytes": 10941,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.1826,
+            "task_duration_s": 1.2767
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        },
+        "scroll_container_2000": {
+          "scenario": "scroll_container_2000",
+          "title": "Scroll + overflow hidden containers (2,000 elements)",
+          "category": "secondary",
+          "seed": 5,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": true,
+            "kIsWasm": false,
+            "kDebugMode": true,
+            "kProfileMode": false,
+            "logical_width": 1280,
+            "logical_height": 713,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.302
+          },
+          "fps": {
+            "avg_fps": 92.2,
+            "theoretical_fps": 94.74
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 8.622,
+              "p50": 8,
+              "p95": 9.8,
+              "max": 23.5,
+              "count": 117
+            },
+            "raster": {
+              "avg": 1.933,
+              "p50": 1.9,
+              "p95": 2.2,
+              "max": 2.3,
+              "count": 117
+            },
+            "total_span": {
+              "avg": 10.71,
+              "p50": 10.1,
+              "p95": 12,
+              "max": 26,
+              "count": 117
+            },
+            "draw": {
+              "avg": 3.184,
+              "p50": 3.1,
+              "p95": 3.8,
+              "max": 4.2,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2020,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2182,
+            "total_draw_calls": 1531,
+            "draw_breakdown": {
+              "drawRect": 162,
+              "drawRRect": 390,
+              "drawRawPoints": 748,
+              "drawRawAtlas": 230,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 163,
+              "saveLayer": 0,
+              "restore": 163,
+              "clipRect": 1,
+              "clipRRect": 161,
+              "clipPath": 0,
+              "transform_ops": 163
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.375,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          },
+          "memory_gc": {
+            "js_heap_used_start_bytes": 170156600,
+            "js_heap_used_end_bytes": 158709980,
+            "js_heap_total_end_bytes": 224755712,
+            "js_heap_delta_bytes": -11446620,
+            "js_heap_delta_per_frame_bytes": -95388,
+            "gc_count": 0,
+            "gc_major_count": 0,
+            "gc_minor_count": 0,
+            "gc_total_ms": 0,
+            "script_duration_s": 1.0484,
+            "task_duration_s": 1.3007
+          },
+          "browser": {
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+            "dpr": 2,
+            "innerWidth": 1280,
+            "innerHeight": 713,
+            "crossOriginIsolated": false,
+            "webglRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+          }
+        }
+      }
+    },
+    "macos_profile": {
+      "scenarios": {
+        "demo7_chars_10000": {
+          "scenario": "demo7_chars_10000",
+          "title": "Demo 7 (10,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 10000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 2.88
+          },
+          "fps": {
+            "avg_fps": 41.67,
+            "theoretical_fps": 43.03
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 6.123,
+              "p50": 5.832,
+              "p95": 8.382,
+              "max": 12.132,
+              "count": 121
+            },
+            "raster": {
+              "avg": 23.239,
+              "p50": 23.85,
+              "p95": 28.82,
+              "max": 32.805,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 43.732,
+              "p50": 43.539,
+              "p95": 55.884,
+              "max": 61.226,
+              "count": 121
+            },
+            "draw": {
+              "avg": 3.049,
+              "p50": 2.709,
+              "p95": 4.653,
+              "max": 5.64,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              1200
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 9.524,
+            "dropped_count": 15
+          }
+        },
+        "demo7_chars_1000": {
+          "scenario": "demo7_chars_1000",
+          "title": "Demo 7 (1,000 shadowed rotated chars + trail)",
+          "category": "primary",
+          "seed": 7,
+          "element_count": 1000,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1
+          },
+          "fps": {
+            "avg_fps": 120.03,
+            "theoretical_fps": 751.88
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 1.33,
+              "p50": 1.296,
+              "p95": 1.846,
+              "max": 2.178,
+              "count": 121
+            },
+            "raster": {
+              "avg": 0.651,
+              "p50": 0.599,
+              "p95": 0.989,
+              "max": 1.181,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 2.412,
+              "p50": 2.275,
+              "p95": 3.27,
+              "max": 3.787,
+              "count": 121
+            },
+            "draw": {
+              "avg": 0.576,
+              "p50": 0.601,
+              "p95": 0.702,
+              "max": 0.792,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              1200
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.178,
+            "dropped_count": 1
+          }
+        },
+        "demo11_slime_40000": {
+          "scenario": "demo11_slime_40000",
+          "title": "Demo 11 (40,000 slime molds + 1px trail grid)",
+          "category": "primary",
+          "seed": 11,
+          "element_count": 40000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1
+          },
+          "fps": {
+            "avg_fps": 120.04,
+            "theoretical_fps": 179.47
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 5.572,
+              "p50": 5.57,
+              "p95": 6.293,
+              "max": 6.488,
+              "count": 121
+            },
+            "raster": {
+              "avg": 0.789,
+              "p50": 0.778,
+              "p95": 0.965,
+              "max": 1.022,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 6.456,
+              "p50": 6.419,
+              "p95": 7.28,
+              "max": 7.426,
+              "count": 121
+            },
+            "draw": {
+              "avg": 5.153,
+              "p50": 5.149,
+              "p95": 5.819,
+              "max": 6.035,
+              "count": 120
+            },
+            "sub_phases": {
+              "molds_update_and_draw_ms": {
+                "avg": 4.908,
+                "p50": 4.884,
+                "p95": 5.522,
+                "max": 5.793,
+                "count": 120
+              },
+              "grid_update_ms": {
+                "avg": 0.232,
+                "p50": 0.225,
+                "p95": 0.265,
+                "max": 0.359,
+                "count": 120
+              }
+            }
+          },
+          "draw_calls": {
+            "queue_items": 953,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 953,
+            "total_draw_calls": 953,
+            "draw_breakdown": {
+              "drawPath": 1,
+              "drawRawPoints": 951,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          }
+        },
+        "mixed_elements_3000": {
+          "scenario": "mixed_elements_3000",
+          "title": "Mixed 3,000 elements (shapes, custom, points, images, text, blends)",
+          "category": "secondary",
+          "seed": 42,
+          "element_count": 3000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 3.067
+          },
+          "fps": {
+            "avg_fps": 39.13,
+            "theoretical_fps": 39.64
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 3.251,
+              "p50": 3.222,
+              "p95": 3.466,
+              "max": 4.841,
+              "count": 121
+            },
+            "raster": {
+              "avg": 25.225,
+              "p50": 25.267,
+              "p95": 25.757,
+              "max": 28.838,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 46.992,
+              "p50": 47.228,
+              "p95": 50.872,
+              "max": 51.838,
+              "count": 121
+            },
+            "draw": {
+              "avg": 1.19,
+              "p50": 1.178,
+              "p95": 1.298,
+              "max": 1.485,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2746,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 4078,
+            "total_draw_calls": 3346,
+            "draw_breakdown": {
+              "drawPath": 1225,
+              "drawCircle": 62,
+              "drawRect": 98,
+              "drawRRect": 64,
+              "drawOval": 79,
+              "drawArc": 72,
+              "drawLine": 271,
+              "drawRawPoints": 729,
+              "drawRawAtlas": 132,
+              "drawImageRect": 613,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 244,
+              "saveLayer": 0,
+              "restore": 244,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 244
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          }
+        },
+        "custom_shapes_2000": {
+          "scenario": "custom_shapes_2000",
+          "title": "Custom shapes & gradient curves (2,000 elements)",
+          "category": "secondary",
+          "seed": 2,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1
+          },
+          "fps": {
+            "avg_fps": 120.03,
+            "theoretical_fps": 428.27
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 1.995,
+              "p50": 1.942,
+              "p95": 2.21,
+              "max": 2.677,
+              "count": 121
+            },
+            "raster": {
+              "avg": 2.335,
+              "p50": 2.308,
+              "p95": 2.475,
+              "max": 2.799,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 4.452,
+              "p50": 4.408,
+              "p95": 4.789,
+              "max": 5.313,
+              "count": 121
+            },
+            "draw": {
+              "avg": 1.184,
+              "p50": 1.162,
+              "p95": 1.292,
+              "max": 1.387,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1202,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 2202,
+            "total_draw_calls": 2202,
+            "draw_breakdown": {
+              "drawPath": 2200,
+              "drawRawPoints": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          }
+        },
+        "images_sprites_2000": {
+          "scenario": "images_sprites_2000",
+          "title": "Images & sprites (2,000 draws across 4 textures)",
+          "category": "secondary",
+          "seed": 19,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1
+          },
+          "fps": {
+            "avg_fps": 120,
+            "theoretical_fps": 285.47
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 0.756,
+              "p50": 0.761,
+              "p95": 0.835,
+              "max": 1.256,
+              "count": 121
+            },
+            "raster": {
+              "avg": 3.503,
+              "p50": 3.626,
+              "p95": 3.9,
+              "max": 5.174,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 4.392,
+              "p50": 4.52,
+              "p95": 4.894,
+              "max": 6.172,
+              "count": 121
+            },
+            "draw": {
+              "avg": 0.2,
+              "p50": 0.2,
+              "p95": 0.235,
+              "max": 0.288,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 505,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 1504,
+            "total_draw_calls": 754,
+            "draw_breakdown": {
+              "drawRawAtlas": 3,
+              "drawImageRect": 750,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 250,
+              "saveLayer": 0,
+              "restore": 250,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 250
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          }
+        },
+        "text_stress_600": {
+          "scenario": "text_stress_600",
+          "title": "Text stress (600 dynamic, spacing, static labels)",
+          "category": "secondary",
+          "seed": 6,
+          "element_count": 600,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1.009
+          },
+          "fps": {
+            "avg_fps": 118.99,
+            "theoretical_fps": 473.48
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.112,
+              "p50": 2.116,
+              "p95": 2.685,
+              "max": 3.717,
+              "count": 121
+            },
+            "raster": {
+              "avg": 0.755,
+              "p50": 0.747,
+              "p95": 1.008,
+              "max": 1.069,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 3.01,
+              "p50": 2.999,
+              "p95": 3.737,
+              "max": 4.534,
+              "count": 121
+            },
+            "draw": {
+              "avg": 0.239,
+              "p50": 0.234,
+              "p95": 0.303,
+              "max": 0.514,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 400,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 450,
+            "total_draw_calls": 252,
+            "draw_breakdown": {
+              "drawRawAtlas": 1,
+              "drawImageRect": 250,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 66,
+              "saveLayer": 0,
+              "restore": 66,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 66
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          }
+        },
+        "transparent_bg_2000": {
+          "scenario": "transparent_bg_2000",
+          "title": "Fully transparent background (2,000 mixed elements)",
+          "category": "secondary",
+          "seed": 77,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1
+          },
+          "fps": {
+            "avg_fps": 120.02,
+            "theoretical_fps": 576.37
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 1.735,
+              "p50": 1.712,
+              "p95": 1.982,
+              "max": 2.114,
+              "count": 121
+            },
+            "raster": {
+              "avg": 1.193,
+              "p50": 1.183,
+              "p95": 1.294,
+              "max": 1.368,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 4.187,
+              "p50": 4.157,
+              "p95": 4.604,
+              "max": 4.965,
+              "count": 121
+            },
+            "draw": {
+              "avg": 0.782,
+              "p50": 0.768,
+              "p95": 0.913,
+              "max": 0.984,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1403,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 1402,
+            "total_draw_calls": 1402,
+            "draw_breakdown": {
+              "drawPath": 1400,
+              "drawRawAtlas": 2
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              1200
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.971,
+            "dropped_count": 1
+          }
+        },
+        "demo8_trail_arcs": {
+          "scenario": "demo8_trail_arcs",
+          "title": "Demo 8 (8 rotating thin white arcs + trail)",
+          "category": "secondary",
+          "seed": 8,
+          "element_count": 8,
+          "is_trail": true,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 1
+          },
+          "fps": {
+            "avg_fps": 120.05,
+            "theoretical_fps": 702.74
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 0.415,
+              "p50": 0.424,
+              "p95": 0.577,
+              "max": 0.685,
+              "count": 121
+            },
+            "raster": {
+              "avg": 1.423,
+              "p50": 1.402,
+              "p95": 1.783,
+              "max": 1.925,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 2.425,
+              "p50": 2.433,
+              "p95": 3.076,
+              "max": 3.524,
+              "count": 121
+            },
+            "draw": {
+              "avg": 0.066,
+              "p50": 0.065,
+              "p95": 0.102,
+              "max": 0.142,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 2,
+            "trail_snapshot_active": true,
+            "total_canvas_calls": 2,
+            "total_draw_calls": 2,
+            "draw_breakdown": {
+              "drawPath": 1,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 0,
+              "saveLayer": 0,
+              "restore": 0,
+              "clipRect": 0,
+              "clipRRect": 0,
+              "clipPath": 0,
+              "transform_ops": 0
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": [
+              1600,
+              1200
+            ],
+            "calibrated_factor": 1,
+            "calibration_outcome": "ceiling",
+            "last_capture_ms": 0.431,
+            "dropped_count": 0
+          }
+        },
+        "scroll_container_2000": {
+          "scenario": "scroll_container_2000",
+          "title": "Scroll + overflow hidden containers (2,000 elements)",
+          "category": "secondary",
+          "seed": 5,
+          "element_count": 2000,
+          "is_trail": false,
+          "env": {
+            "kIsWeb": false,
+            "kIsWasm": false,
+            "kDebugMode": false,
+            "kProfileMode": true,
+            "logical_width": 800,
+            "logical_height": 600,
+            "device_pixel_ratio": 2,
+            "frame_rate_cap": null
+          },
+          "frames": {
+            "warmup": 30,
+            "measured": 120,
+            "wall_seconds": 0.996
+          },
+          "fps": {
+            "avg_fps": 120.49,
+            "theoretical_fps": 460.19
+          },
+          "timings_ms": {
+            "build": {
+              "avg": 2.173,
+              "p50": 2.163,
+              "p95": 2.471,
+              "max": 3.175,
+              "count": 121
+            },
+            "raster": {
+              "avg": 1.429,
+              "p50": 1.415,
+              "p95": 1.66,
+              "max": 1.941,
+              "count": 121
+            },
+            "total_span": {
+              "avg": 3.787,
+              "p50": 3.763,
+              "p95": 4.27,
+              "max": 4.768,
+              "count": 121
+            },
+            "draw": {
+              "avg": 1.107,
+              "p50": 1.107,
+              "p95": 1.251,
+              "max": 1.664,
+              "count": 120
+            }
+          },
+          "draw_calls": {
+            "queue_items": 1819,
+            "trail_snapshot_active": false,
+            "total_canvas_calls": 1981,
+            "total_draw_calls": 1330,
+            "draw_breakdown": {
+              "drawPath": 712,
+              "drawRawPoints": 387,
+              "drawRawAtlas": 230,
+              "drawColor": 1
+            },
+            "state_calls": {
+              "save": 163,
+              "saveLayer": 0,
+              "restore": 163,
+              "clipRect": 1,
+              "clipRRect": 161,
+              "clipPath": 0,
+              "transform_ops": 163
+            }
+          },
+          "trail_snapshot": {
+            "physical_size": null,
+            "calibrated_factor": 0.95,
+            "calibration_outcome": null,
+            "last_capture_ms": null,
+            "dropped_count": 0
+          }
+        }
+      }
+    }
+  }
+}
