@@ -283,36 +283,6 @@ class Flut5GlyphAtlasBlitter._() {
     _colors = Int32List(capacity)..setRange(0, _queued, _colors);
   }
 
-  static void _queueSprite(
-    Canvas canvas,
-    Flut5GlyphAtlasSlot slot,
-    double scaledCos,
-    double scaledSin,
-    double translateX,
-    double translateY,
-    int? color,
-  ) {
-    final tinted = color != null;
-    if (_queued > 0 &&
-        (!identical(_queuedPage, slot.page) || _queuedTinted != tinted)) {
-      flush(canvas);
-    }
-    _queuedPage = slot.page;
-    _queuedTinted = tinted;
-    _reserveSprites(_queued + 1);
-    final offset = _queued * 4;
-    _transforms[offset] = scaledCos;
-    _transforms[offset + 1] = scaledSin;
-    _transforms[offset + 2] = translateX;
-    _transforms[offset + 3] = translateY;
-    _rects[offset] = slot.left;
-    _rects[offset + 1] = slot.top;
-    _rects[offset + 2] = slot.right;
-    _rects[offset + 3] = slot.bottom;
-    if (tinted) _colors[_queued] = color;
-    _queued++;
-  }
-
   /// Draws an image too big for the atlas, or that found no room on it, at
   /// ([translateX], [translateY]) under the fold's rotation and scale.
   static void _drawDirect(
@@ -416,6 +386,50 @@ class Flut5GlyphAtlasBlitter._() {
     double foldB = 0,
     double foldDx = 0,
     double foldDy = 0,
+  }) => _drawLineInternal(
+    canvas,
+    cache,
+    line,
+    font,
+    null,
+    grid,
+    paintingStyle: paintingStyle,
+    strokeWidth: strokeWidth,
+    rasterScale: rasterScale,
+    startX: startX,
+    y: y,
+    spacing: spacing,
+    spriteColor: spriteColor,
+    directPaint: directPaint,
+    useAtlas: useAtlas,
+    isShadow: isShadow,
+    foldA: foldA,
+    foldB: foldB,
+    foldDx: foldDx,
+    foldDy: foldDy,
+  );
+
+  static void _drawLineInternal(
+    Canvas canvas,
+    Flut5TextCache cache,
+    Flut5TextLine line,
+    Flut5GlyphFont? font,
+    Flut5TextDynamicEntry? entry,
+    Flut5GlyphGrid grid, {
+    required int paintingStyle,
+    required double strokeWidth,
+    required double rasterScale,
+    required double startX,
+    required double y,
+    required double spacing,
+    required int? spriteColor,
+    required Paint Function() directPaint,
+    bool useAtlas = true,
+    bool isShadow = false,
+    double foldA = 1,
+    double foldB = 0,
+    double foldDx = 0,
+    double foldDy = 0,
   }) {
     final glyphCount = line.glyphs.length;
     if (glyphCount == 0) return;
@@ -445,7 +459,7 @@ class Flut5GlyphAtlasBlitter._() {
         raster = cache.lineGlyph(
           line,
           i,
-          font,
+          font ?? entry!.font,
           paintingStyle: paintingStyle,
           strokeWidth: strokeWidth,
           phase: phase,
@@ -453,17 +467,19 @@ class Flut5GlyphAtlasBlitter._() {
         );
         pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
       }
+      final slot = useAtlas ? cache.atlasSlotFor(raster) : null;
+      final cropLeft = slot?.cropLeft ?? 0.0;
+      final cropTop = slot?.cropTop ?? 0.0;
       final double translateX, translateY;
       if (aligned) {
-        translateX = snappedX - foldA * raster.rasterLeft;
-        translateY = snappedY - foldA * raster.rasterTop;
+        translateX = snappedX - foldA * (raster.rasterLeft - cropLeft);
+        translateY = snappedY - foldA * (raster.rasterTop - cropTop);
       } else {
-        final left = penX - raster.rasterLeft;
-        final top = y - raster.rasterTop;
+        final left = penX - raster.rasterLeft + cropLeft;
+        final top = y - raster.rasterTop + cropTop;
         translateX = foldA * left - foldB * top + foldDx;
         translateY = foldB * left + foldA * top + foldDy;
       }
-      final slot = useAtlas ? cache.atlasSlotFor(raster) : null;
       final preserveEmoji = checkEmoji && flut5HasColorEmoji(line.glyphs[i]);
       if (slot != null) {
         if (raster.pixelsPerUnit != pixelsPerUnit) {
@@ -530,15 +546,54 @@ class Flut5GlyphAtlasBlitter._() {
     double foldB = 0,
     double foldDx = 0,
     double foldDy = 0,
+  }) => _drawShadowLineInternal(
+    canvas,
+    cache,
+    line,
+    font,
+    null,
+    grid,
+    shadow: shadow,
+    paintingStyle: paintingStyle,
+    strokeWidth: strokeWidth,
+    rasterScale: rasterScale,
+    startX: startX,
+    y: y,
+    spacing: spacing,
+    foldA: foldA,
+    foldB: foldB,
+    foldDx: foldDx,
+    foldDy: foldDy,
+  );
+
+  static void _drawShadowLineInternal(
+    Canvas canvas,
+    Flut5TextCache cache,
+    Flut5TextLine line,
+    Flut5GlyphFont? font,
+    Flut5TextDynamicEntry? entry,
+    Flut5GlyphGrid grid, {
+    required Flut5ShadowSpec shadow,
+    required int paintingStyle,
+    required double strokeWidth,
+    required double rasterScale,
+    required double startX,
+    required double y,
+    required double spacing,
+    double foldA = 1,
+    double foldB = 0,
+    double foldDx = 0,
+    double foldDy = 0,
   }) {
     final offsetX = shadow.offset.dx, offsetY = shadow.offset.dy;
     final color = shadow.color.toARGB32();
     if (shadow.blur <= 0 && shadow.spread <= 0) {
-      drawLine(
+      _drawLineInternal(
         canvas,
         cache,
         line,
         font,
+        entry,
         grid,
         paintingStyle: paintingStyle,
         strokeWidth: strokeWidth,
@@ -556,38 +611,73 @@ class Flut5GlyphAtlasBlitter._() {
       );
       return;
     }
-    for (var i = 0; i < line.glyphs.length; i++) {
-      final raster = cache.lineGlyph(
-        line,
-        i,
-        font,
-        paintingStyle: paintingStyle,
-        strokeWidth: strokeWidth,
-        phase: 0,
-        rasterScale: rasterScale,
-      );
+    final glyphCount = line.glyphs.length;
+    if (glyphCount == 0) return;
+    var pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
+    var gen = cache.textureGeneration;
+    var pixelsPerUnit = 0.0;
+    var perPixel = 0.0;
+    if (_queued > 0 && !_queuedTinted) flush(canvas);
+    _queuedTinted = true;
+    _reserveSprites(_queued + glyphCount);
+    final transforms = _transforms, rects = _rects, colors = _colors;
+    for (var i = 0; i < glyphCount; i++) {
+      var raster = cache.keptGlyph(pass, i, 0);
+      if (raster == null) {
+        raster = cache.lineGlyph(
+          line,
+          i,
+          font ?? entry!.font,
+          paintingStyle: paintingStyle,
+          strokeWidth: strokeWidth,
+          phase: 0,
+          rasterScale: rasterScale,
+        );
+        pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
+        gen = cache.textureGeneration;
+      }
       final baked = shadow.resolveBakedShadow(raster)!;
+      if (cache.textureGeneration != gen) {
+        pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
+        gen = cache.textureGeneration;
+      }
+      final slot = cache.atlasSlotForShadow(baked);
       final left =
           startX +
           line.offsetWithSpacing(i, spacing) +
           offsetX -
           raster.rasterLeft -
-          baked.pad;
-      final top = y + offsetY - raster.rasterTop - baked.pad;
+          baked.pad +
+          (slot?.cropLeft ?? 0.0);
+      final top =
+          y +
+          offsetY -
+          raster.rasterTop -
+          baked.pad +
+          (slot?.cropTop ?? 0.0);
       final translateX = foldA * left - foldB * top + foldDx;
       final translateY = foldB * left + foldA * top + foldDy;
-      final slot = cache.atlasSlotForShadow(baked);
       if (slot != null) {
-        final perPixel = 1 / raster.pixelsPerUnit;
-        _queueSprite(
-          canvas,
-          slot,
-          foldA * perPixel,
-          foldB * perPixel,
-          translateX,
-          translateY,
-          color,
-        );
+        if (raster.pixelsPerUnit != pixelsPerUnit) {
+          pixelsPerUnit = raster.pixelsPerUnit;
+          perPixel = 1 / pixelsPerUnit;
+        }
+        final page = slot.page;
+        if (!identical(_queuedPage, page)) {
+          if (_queued > 0) flush(canvas);
+          _queuedPage = page;
+        }
+        final sprite = _queued++;
+        final offset = sprite * 4;
+        transforms[offset] = foldA * perPixel;
+        transforms[offset + 1] = foldB * perPixel;
+        transforms[offset + 2] = translateX;
+        transforms[offset + 3] = translateY;
+        rects[offset] = slot.left;
+        rects[offset + 1] = slot.top;
+        rects[offset + 2] = slot.right;
+        rects[offset + 3] = slot.bottom;
+        colors[sprite] = color;
       } else {
         flush(canvas);
         _drawDirect(
@@ -743,6 +833,15 @@ class Flut5GlyphAtlasBlitter._() {
       return;
     }
 
+    // When all glyphs and shadows fit on a single atlas page, interleaving
+    // [shadow, stroke, fill] per entry preserves exact painter's order in one
+    // drawRawAtlas call without computing inkBounds or overlap indices.
+    if (cache.atlasPageCount <= 1) {
+      _drawInterleavedRange(canvas, cache, grid, entries);
+      flush(canvas);
+      return;
+    }
+
     // Group consecutive non-overlapping entries so all their shadows, stroke
     // under-passes (for fill+stroke entries), and fills/single passes each
     // batch cleanly in drawRawAtlas while preserving exact painter's order on
@@ -786,6 +885,209 @@ class Flut5GlyphAtlasBlitter._() {
     flush(canvas);
   }
 
+  /// Draws entries in exact painter's order (shadow → stroke → fill per entry)
+  /// directly into the shared atlas buffer. Used when the atlas fits on a
+  /// single page so overlapping shadowed/outlined entries collapse to one
+  /// `drawRawAtlas` call without any overlap-index or ink-bounds work.
+  static void _drawInterleavedRange(
+    Canvas canvas,
+    Flut5TextCache cache,
+    Flut5GlyphGrid grid,
+    List<Flut5TextDynamicEntry> entries,
+  ) {
+    final quality = cache.textBlitQuality;
+    for (var e = 0; e < entries.length; e++) {
+      final entry = entries[e];
+      if (entry.text.isEmpty) continue;
+      final shadow = entry.shadow;
+      if (shadow == null && _entryDrawsNatively(cache, grid, entry)) {
+        flush(canvas);
+        _paintEntryNatively(canvas, entry);
+        continue;
+      }
+      final requestedScale = entry.foldScale * grid.canvasScale;
+      final rasterScale = cache.rasterScaleFor(entry.fontSize, requestedScale);
+      final lines = entry.lines;
+      final lineCount = lines.length;
+      final spacing = entry.spacing;
+      final foldA = entry.foldA;
+      final foldB = entry.foldB;
+      final foldDx = entry.foldDx;
+      final foldDy = entry.foldDy;
+
+      if (shadow != null) {
+        var lineY = entry.y;
+        for (var l = 0; l < lineCount; l++) {
+          final line = lines[l];
+          _drawShadowLineInternal(
+            canvas,
+            cache,
+            line,
+            null,
+            entry,
+            grid,
+            shadow: shadow,
+            paintingStyle: entry.paintingStyle,
+            strokeWidth: entry.strokeWidth,
+            rasterScale: rasterScale,
+            startX: entry.startXOf(line),
+            y: lineY,
+            spacing: spacing,
+            foldA: foldA,
+            foldB: foldB,
+            foldDx: foldDx,
+            foldDy: foldDy,
+          );
+          if (l + 1 < lineCount) lineY += entry.lineHeight;
+        }
+      }
+
+      final strokeCol = entry.strokeColor;
+      if (strokeCol != null) {
+        final strokeArgb = strokeCol.toARGB32();
+        final fillArgb = entry.color.toARGB32();
+        if (entry.needsPerLineStrokeFill) {
+          var lineY = entry.y;
+          for (var l = 0; l < lineCount; l++) {
+            final line = lines[l];
+            final startX = entry.startXOf(line);
+            _entryTintColor = strokeCol;
+            _entryTintQuality = quality;
+            _drawLineInternal(
+              canvas,
+              cache,
+              line,
+              null,
+              entry,
+              grid,
+              paintingStyle: 1,
+              strokeWidth: entry.strokeWidth,
+              rasterScale: rasterScale,
+              startX: startX,
+              y: lineY,
+              spacing: spacing,
+              spriteColor: strokeArgb,
+              directPaint: _entryTint,
+              foldA: foldA,
+              foldB: foldB,
+              foldDx: foldDx,
+              foldDy: foldDy,
+            );
+            _entryTintColor = entry.color;
+            _drawLineInternal(
+              canvas,
+              cache,
+              line,
+              null,
+              entry,
+              grid,
+              paintingStyle: 0,
+              strokeWidth: 0.0,
+              rasterScale: rasterScale,
+              startX: startX,
+              y: lineY,
+              spacing: spacing,
+              spriteColor: fillArgb,
+              directPaint: _entryTint,
+              foldA: foldA,
+              foldB: foldB,
+              foldDx: foldDx,
+              foldDy: foldDy,
+            );
+            if (l + 1 < lineCount) lineY += entry.lineHeight;
+          }
+        } else {
+          _entryTintColor = strokeCol;
+          _entryTintQuality = quality;
+          var lineY = entry.y;
+          for (var l = 0; l < lineCount; l++) {
+            final line = lines[l];
+            _drawLineInternal(
+              canvas,
+              cache,
+              line,
+              null,
+              entry,
+              grid,
+              paintingStyle: 1,
+              strokeWidth: entry.strokeWidth,
+              rasterScale: rasterScale,
+              startX: entry.startXOf(line),
+              y: lineY,
+              spacing: spacing,
+              spriteColor: strokeArgb,
+              directPaint: _entryTint,
+              foldA: foldA,
+              foldB: foldB,
+              foldDx: foldDx,
+              foldDy: foldDy,
+            );
+            if (l + 1 < lineCount) lineY += entry.lineHeight;
+          }
+          _entryTintColor = entry.color;
+          lineY = entry.y;
+          for (var l = 0; l < lineCount; l++) {
+            final line = lines[l];
+            _drawLineInternal(
+              canvas,
+              cache,
+              line,
+              null,
+              entry,
+              grid,
+              paintingStyle: 0,
+              strokeWidth: 0.0,
+              rasterScale: rasterScale,
+              startX: entry.startXOf(line),
+              y: lineY,
+              spacing: spacing,
+              spriteColor: fillArgb,
+              directPaint: _entryTint,
+              foldA: foldA,
+              foldB: foldB,
+              foldDx: foldDx,
+              foldDy: foldDy,
+            );
+            if (l + 1 < lineCount) lineY += entry.lineHeight;
+          }
+        }
+        continue;
+      }
+
+      final color = entry.color.toARGB32();
+      _entryTintColor = entry.color;
+      _entryTintQuality = quality;
+      final passStrokeWidth = entry.paintingStyle == 1
+          ? entry.strokeWidth
+          : 0.0;
+      var lineY = entry.y;
+      for (var l = 0; l < lineCount; l++) {
+        final line = lines[l];
+        _drawLineInternal(
+          canvas,
+          cache,
+          line,
+          null,
+          entry,
+          grid,
+          paintingStyle: entry.paintingStyle,
+          strokeWidth: passStrokeWidth,
+          rasterScale: rasterScale,
+          startX: entry.startXOf(line),
+          y: lineY,
+          spacing: spacing,
+          spriteColor: color,
+          directPaint: _entryTint,
+          foldA: foldA,
+          foldB: foldB,
+          foldDx: foldDx,
+          foldDy: foldDy,
+        );
+        if (l + 1 < lineCount) lineY += entry.lineHeight;
+      }
+    }
+  }
+
   static void _drawShadowRange(
     Canvas canvas,
     Flut5TextCache cache,
@@ -802,13 +1104,17 @@ class Flut5GlyphAtlasBlitter._() {
         entry.fontSize,
         entry.foldScale * grid.canvasScale,
       );
+      final lines = entry.lines;
+      final lineCount = lines.length;
       var lineY = entry.y;
-      for (final line in entry.lines) {
-        drawShadowLine(
+      for (var l = 0; l < lineCount; l++) {
+        final line = lines[l];
+        _drawShadowLineInternal(
           canvas,
           cache,
           line,
-          entry.font,
+          null,
+          entry,
           grid,
           shadow: shadow,
           paintingStyle: entry.paintingStyle,
@@ -822,7 +1128,7 @@ class Flut5GlyphAtlasBlitter._() {
           foldDx: entry.foldDx,
           foldDy: entry.foldDy,
         );
-        lineY += entry.lineHeight;
+        if (l + 1 < lineCount) lineY += entry.lineHeight;
       }
     }
   }
@@ -853,13 +1159,17 @@ class Flut5GlyphAtlasBlitter._() {
       final argb = strokeCol.toARGB32();
       _entryTintColor = strokeCol;
       _entryTintQuality = quality;
+      final lines = entry.lines;
+      final lineCount = lines.length;
       var lineY = entry.y;
-      for (final line in entry.lines) {
-        drawLine(
+      for (var l = 0; l < lineCount; l++) {
+        final line = lines[l];
+        _drawLineInternal(
           canvas,
           cache,
           line,
-          entry.font,
+          null,
+          entry,
           grid,
           paintingStyle: 1,
           strokeWidth: entry.strokeWidth,
@@ -874,7 +1184,7 @@ class Flut5GlyphAtlasBlitter._() {
           foldDx: entry.foldDx,
           foldDy: entry.foldDy,
         );
-        lineY += entry.lineHeight;
+        if (l + 1 < lineCount) lineY += entry.lineHeight;
       }
     }
   }
@@ -898,20 +1208,24 @@ class Flut5GlyphAtlasBlitter._() {
         _paintEntryNatively(canvas, entry);
         continue;
       }
+      final lines = entry.lines;
+      final lineCount = lines.length;
       if (entry.needsPerLineStrokeFill) {
         final strokeCol = entry.strokeColor!;
         final strokeArgb = strokeCol.toARGB32();
         final fillArgb = entry.color.toARGB32();
         var lineY = entry.y;
-        for (final line in entry.lines) {
+        for (var l = 0; l < lineCount; l++) {
+          final line = lines[l];
           final startX = entry.startXOf(line);
           _entryTintColor = strokeCol;
           _entryTintQuality = quality;
-          drawLine(
+          _drawLineInternal(
             canvas,
             cache,
             line,
-            entry.font,
+            null,
+            entry,
             grid,
             paintingStyle: 1,
             strokeWidth: entry.strokeWidth,
@@ -927,11 +1241,12 @@ class Flut5GlyphAtlasBlitter._() {
             foldDy: entry.foldDy,
           );
           _entryTintColor = entry.color;
-          drawLine(
+          _drawLineInternal(
             canvas,
             cache,
             line,
-            entry.font,
+            null,
+            entry,
             grid,
             paintingStyle: 0,
             strokeWidth: 0.0,
@@ -946,7 +1261,7 @@ class Flut5GlyphAtlasBlitter._() {
             foldDx: entry.foldDx,
             foldDy: entry.foldDy,
           );
-          lineY += entry.lineHeight;
+          if (l + 1 < lineCount) lineY += entry.lineHeight;
         }
         continue;
       }
@@ -957,12 +1272,14 @@ class Flut5GlyphAtlasBlitter._() {
           ? entry.strokeWidth
           : 0.0;
       var lineY = entry.y;
-      for (final line in entry.lines) {
-        drawLine(
+      for (var l = 0; l < lineCount; l++) {
+        final line = lines[l];
+        _drawLineInternal(
           canvas,
           cache,
           line,
-          entry.font,
+          null,
+          entry,
           grid,
           paintingStyle: entry.paintingStyle,
           strokeWidth: passStrokeWidth,
@@ -977,7 +1294,7 @@ class Flut5GlyphAtlasBlitter._() {
           foldDx: entry.foldDx,
           foldDy: entry.foldDy,
         );
-        lineY += entry.lineHeight;
+        if (l + 1 < lineCount) lineY += entry.lineHeight;
       }
     }
   }
