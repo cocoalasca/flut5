@@ -1,3 +1,4 @@
+import 'dart:typed_data' show Uint32List;
 import 'dart:ui' show Color;
 
 /// Result of resolving a multi-argument color call (`fill`, `stroke`,
@@ -33,6 +34,35 @@ int flut5ClampByte(num value) {
 /// across Dart VM, Wasm, and JS backends.
 int flut5PackArgb(int a, int r, int g, int b) =>
     ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+
+const Color _internedTransparent = Color(0x00000000);
+const Color _internedBlack = Color(0xFF000000);
+const int _argbInternSlots = 256;
+final Uint32List _argbKeyCache = Uint32List(_argbInternSlots);
+final List<Color?> _argbColorCache = List<Color?>.filled(
+  _argbInternSlots,
+  null,
+);
+
+/// Returns a canonical [Color] instance for an unsigned 32-bit sRGB [argb]
+/// value using a small fixed direct-mapped table.
+///
+/// Repeated numeric `fill(...)` / `stroke(...)` calls (e.g. quantized alpha
+/// trails or per-particle palettes) reuse the identical [Color] object,
+/// eliminating per-call `Color` allocations and letting paint snapshot caches
+/// hit their `identical()` fast path without `Color.==`.
+@pragma('vm:prefer-inline')
+Color flut5InternArgbColor(int argb) {
+  if (argb == 0) return _internedTransparent;
+  if (argb == 0xFF000000) return _internedBlack;
+  final slot = ((argb * 0x9E3779B1) >>> 24) & (_argbInternSlots - 1);
+  final kept = _argbColorCache[slot];
+  if (kept != null && _argbKeyCache[slot] == argb) return kept;
+  final fresh = Color(argb);
+  _argbKeyCache[slot] = argb;
+  _argbColorCache[slot] = fresh;
+  return fresh;
+}
 
 /// Resolves a single-value color specification into a [Color], or `null` if
 /// [input] is not a supported color value.

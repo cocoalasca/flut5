@@ -58,6 +58,16 @@ mixin Flut5Fill {
   final Paint _fillPaint = Paint()
     ..color = flut5Black
     ..style = PaintingStyle.fill;
+  int _fillPaintSyncedVersion = 0;
+
+  void _syncFillPaint() {
+    if (_fillPaintSyncedVersion == _fillVersion) return;
+    _fillPaintSyncedVersion = _fillVersion;
+    _fillPaint.color = _appliedFillColor;
+    if (fillGradient == null || fillGradientRect == null) {
+      _fillPaint.shader = null;
+    }
+  }
 
   Gradient? _shaderGradient;
   Rect? _shaderRect;
@@ -174,9 +184,7 @@ mixin Flut5Fill {
       _appliedFillColor = flut5Black;
       _appliedFillArgb = 0xFF000000;
       fillColor = flut5Black;
-      _fillPaint.color = flut5Black;
       if (rect == null) {
-        _fillPaint.shader = null;
         _shaderGradient = null;
         _shaderRect = null;
       }
@@ -206,7 +214,7 @@ mixin Flut5Fill {
         identical(fillColor, _appliedFillColor)) {
       return;
     }
-    _applyFillColor(Color(argb), knownArgb: argb);
+    _applyFillColor(flut5InternArgbColor(argb), knownArgb: argb);
   }
 
   void _applyFillColor(Color color, {int? knownArgb}) {
@@ -232,8 +240,6 @@ mixin Flut5Fill {
     fillColor = color;
     fillGradient = null;
     fillGradientRect = null;
-    _fillPaint.shader = null;
-    _fillPaint.color = color;
     _shaderGradient = null;
     _shaderRect = null;
     _fillVersion++;
@@ -261,8 +267,6 @@ mixin Flut5Fill {
     fillColor = flut5Transparent;
     fillGradient = null;
     fillGradientRect = null;
-    _fillPaint.color = flut5Transparent;
-    _fillPaint.shader = null;
     _shaderGradient = null;
     _shaderRect = null;
     _fillVersion++;
@@ -302,6 +306,7 @@ mixin Flut5Fill {
     if (_autoGradientFillPaints.length >= _autoGradientPaintCacheCap) {
       _autoGradientFillPaints.clear();
     }
+    _syncFillPaint();
     _fillPaint.blendMode = currentBlendMode;
     final clone = _fillPaint.clone()
       ..shader = gradient.createShader(shapeBounds);
@@ -410,6 +415,7 @@ mixin Flut5Fill {
   /// Returns the cached fill [Paint], rebuilding its shader if the active
   /// gradient or target rect has changed since the last call.
   Paint getFillPaint() {
+    _syncFillPaint();
     final gradient = fillGradient;
     if (gradient != null) {
       final rect =
@@ -420,6 +426,7 @@ mixin Flut5Fill {
         _shaderGradient = gradient;
         _shaderRect = rect;
         _fillVersion++;
+        _fillPaintSyncedVersion = _fillVersion;
       }
     }
     _fillPaint.blendMode = currentBlendMode;

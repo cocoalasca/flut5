@@ -90,6 +90,34 @@ mixin Flut5Stroke {
     ..strokeWidth = 1.0
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.miter;
+  int _strokePaintSyncedVersion = 0;
+  int _strokeFillPaintSyncedVersion = 0;
+
+  void _syncStrokePaint() {
+    if (_strokePaintSyncedVersion == _strokeVersion) return;
+    _strokePaintSyncedVersion = _strokeVersion;
+    _strokePaint
+      ..color = _appliedStrokeColor
+      ..strokeWidth = _appliedStrokeWeight
+      ..strokeCap = _appliedStrokeCap
+      ..strokeJoin = _appliedStrokeJoin;
+    if (strokeGradient == null || strokeGradientRect == null) {
+      _strokePaint.shader = null;
+    }
+  }
+
+  void _syncStrokeFillPaint() {
+    if (_strokeFillPaintSyncedVersion == _strokeVersion) return;
+    _strokeFillPaintSyncedVersion = _strokeVersion;
+    _strokeFillPaint
+      ..color = _appliedStrokeColor
+      ..strokeWidth = _appliedStrokeWeight
+      ..strokeCap = _appliedStrokeCap
+      ..strokeJoin = _appliedStrokeJoin;
+    if (strokeGradient == null || strokeGradientRect == null) {
+      _strokeFillPaint.shader = null;
+    }
+  }
 
   Gradient? _shaderGradient;
   Rect? _shaderRect;
@@ -216,11 +244,7 @@ mixin Flut5Stroke {
       _appliedStrokeColor = flut5Black;
       _appliedStrokeArgb = 0xFF000000;
       strokeColor = flut5Black;
-      _strokePaint.color = flut5Black;
-      _strokeFillPaint.color = flut5Black;
       if (rect == null) {
-        _strokePaint.shader = null;
-        _strokeFillPaint.shader = null;
         _shaderGradient = null;
         _shaderRect = null;
       }
@@ -248,7 +272,7 @@ mixin Flut5Stroke {
         identical(strokeColor, _appliedStrokeColor)) {
       return;
     }
-    _applyStrokeColor(Color(argb), knownArgb: argb);
+    _applyStrokeColor(flut5InternArgbColor(argb), knownArgb: argb);
   }
 
   void _applyStrokeColor(Color color, {int? knownArgb}) {
@@ -275,10 +299,6 @@ mixin Flut5Stroke {
     strokeColor = color;
     strokeGradient = null;
     strokeGradientRect = null;
-    _strokePaint.shader = null;
-    _strokeFillPaint.shader = null;
-    _strokePaint.color = color;
-    _strokeFillPaint.color = color;
     _shaderGradient = null;
     _shaderRect = null;
     _strokeVersion++;
@@ -306,10 +326,6 @@ mixin Flut5Stroke {
     strokeColor = flut5Transparent;
     strokeGradient = null;
     strokeGradientRect = null;
-    _strokePaint.color = flut5Transparent;
-    _strokeFillPaint.color = flut5Transparent;
-    _strokePaint.shader = null;
-    _strokeFillPaint.shader = null;
     _shaderGradient = null;
     _shaderRect = null;
     _strokeVersion++;
@@ -328,8 +344,6 @@ mixin Flut5Stroke {
     if (strokeWeightVal == weight && _appliedStrokeWeight == weight) return;
     _appliedStrokeWeight = weight;
     strokeWeightVal = weight;
-    _strokePaint.strokeWidth = weight;
-    _strokeFillPaint.strokeWidth = weight;
     _strokeVersion++;
   }
 
@@ -342,8 +356,6 @@ mixin Flut5Stroke {
     }
     if (_appliedStrokeCap == cap) return;
     _appliedStrokeCap = cap;
-    _strokePaint.strokeCap = cap;
-    _strokeFillPaint.strokeCap = cap;
     _strokeVersion++;
   }
 
@@ -356,8 +368,6 @@ mixin Flut5Stroke {
     }
     if (_appliedStrokeJoin == join) return;
     _appliedStrokeJoin = join;
-    _strokePaint.strokeJoin = join;
-    _strokeFillPaint.strokeJoin = join;
     _strokeVersion++;
   }
 
@@ -411,6 +421,8 @@ mixin Flut5Stroke {
   void _refreshStrokeShader() {
     final gradient = strokeGradient;
     if (gradient == null) return;
+    _syncStrokePaint();
+    _syncStrokeFillPaint();
     final rect =
         strokeGradientRect ??
         Rect.fromLTWH(0, 0, canvasSize.width, canvasSize.height);
@@ -421,12 +433,15 @@ mixin Flut5Stroke {
       _shaderGradient = gradient;
       _shaderRect = rect;
       _strokeVersion++;
+      _strokePaintSyncedVersion = _strokeVersion;
+      _strokeFillPaintSyncedVersion = _strokeVersion;
     }
   }
 
   /// Returns the cached stroke [Paint], rebuilding its shader if the active
   /// gradient or target rect has changed since the last call.
   Paint getStrokePaint() {
+    _syncStrokePaint();
     _refreshStrokeShader();
     _strokePaint.blendMode = currentBlendMode;
     return _strokePaint;
@@ -435,6 +450,7 @@ mixin Flut5Stroke {
   /// Returns the cached stroke-fill [Paint] (used for points), rebuilding
   /// its shader if the active gradient or target rect has changed.
   Paint getStrokeFillPaint() {
+    _syncStrokeFillPaint();
     _refreshStrokeShader();
     _strokeFillPaint.blendMode = currentBlendMode;
     return _strokeFillPaint;
@@ -474,6 +490,7 @@ mixin Flut5Stroke {
     if (_autoGradientStrokePaints.length >= _autoGradientPaintCacheCap) {
       _autoGradientStrokePaints.clear();
     }
+    _syncStrokePaint();
     _strokePaint.blendMode = currentBlendMode;
     final clone = _strokePaint.clone()
       ..shader = gradient.createShader(shapeBounds);
