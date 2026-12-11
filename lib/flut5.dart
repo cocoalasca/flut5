@@ -351,6 +351,10 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
   int? snapshotBatchFrames([int? frames]) => flut5.snapshotBatchFrames(frames);
   int get effectiveFrameSnapshotBatchFrames =>
       flut5.effectiveFrameSnapshotBatchFrames;
+  bool get useGpuBatchDraw => flut5.useGpuBatchDraw;
+  set useGpuBatchDraw(bool v) => flut5.useGpuBatchDraw = v;
+  bool gpuBatchDraw([bool? enabled]) => flut5.gpuBatchDraw(enabled);
+  void noGpuBatchDraw() => flut5.noGpuBatchDraw();
   bool get showFrameSnapshotDebug => flut5.showFrameSnapshotDebug;
   set showFrameSnapshotDebug(bool v) => flut5.showFrameSnapshotDebug = v;
   void showSnapshotPerformanceInfo([bool enabled = true]) =>
@@ -489,6 +493,8 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
   set strokeColor(Color c) => flut5.strokeColor = c;
   double get strokeWeightVal => flut5.strokeWeightVal;
   set strokeWeightVal(double v) => flut5.strokeWeightVal = v;
+  StrokeCap get strokeCapVal => flut5.strokeCapVal;
+  StrokeJoin get strokeJoinVal => flut5.strokeJoinVal;
   Gradient? get strokeGradient => flut5.strokeGradient;
   set strokeGradient(Gradient? g) => flut5.strokeGradient = g;
   int get strokeVersion => flut5.strokeVersion;

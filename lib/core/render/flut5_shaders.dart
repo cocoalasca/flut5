@@ -13,6 +13,7 @@ abstract final class Flut5Shaders() {
   static Future<void>? _loading;
   static bool _loaded = false;
   static ui.FragmentProgram? _palette;
+  static ui.FragmentProgram? _sdfAtlas;
 
   /// Whether [load] has started and not finished yet.
   static bool get isLoading => _loading != null && !_loaded;
@@ -22,12 +23,18 @@ abstract final class Flut5Shaders() {
   /// the shader could not be loaded.
   static ui.FragmentProgram? get palette => _palette;
 
+  /// Bakes the 512×512 analytical-AA SDF coverage atlas used by
+  /// `gpuBatchDraw(true)` — see `shaders/flut5_sdf_atlas.frag`. `null` until
+  /// [load] completes, or when the shader could not be loaded.
+  static ui.FragmentProgram? get sdfAtlas => _sdfAtlas;
+
   /// Loads every shader. Safe to call any number of times; never throws — a
   /// shader that fails to load stays `null`, with a console warning.
   static Future<void> load() => _loading ??= _load();
 
   static Future<void> _load() async {
     _palette = await _program('flut5_palette.frag');
+    _sdfAtlas = await _program('flut5_sdf_atlas.frag');
     _loaded = true;
   }
 

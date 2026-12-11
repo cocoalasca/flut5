@@ -104,6 +104,34 @@ class const Flut5Canvas({
   static void debugResetChildNotice() {
     _Flut5CanvasState._childNoticeShown = false;
   }
+
+  /// Whether the one-time low-FPS `gpuBatchDraw(true)` advice has fired this
+  /// session. Test-only seam for [Flut5Painter].
+  @visibleForTesting
+  static bool get debugGpuBatchAdviceShown =>
+      Flut5Painter._gpuBatchAdviceShown;
+
+  /// Resets the one-time `gpuBatchDraw(true)` advice guard for tests.
+  @visibleForTesting
+  static void debugResetGpuBatchAdvice() {
+    Flut5Painter._gpuBatchAdviceShown = false;
+  }
+
+  /// Whether the one-time low-FPS WebAssembly (`--wasm`) advice has fired this
+  /// session. Test-only seam for [Flut5Painter].
+  @visibleForTesting
+  static bool get debugWasmAdviceShown => Flut5Painter._wasmAdviceShown;
+
+  /// Resets the one-time WebAssembly advice guard for tests.
+  @visibleForTesting
+  static void debugResetWasmAdvice() {
+    Flut5Painter._wasmAdviceShown = false;
+  }
+
+  /// Optional test override for `(kIsWeb && !kIsWasm)` inside
+  /// [Flut5Painter]'s low-FPS console advisor.
+  @visibleForTesting
+  static bool? debugIsJsWebOverride;
 }
 
 class _Flut5CanvasState()
@@ -1162,6 +1190,8 @@ class Flut5Painter({
       }
     }
 
+    _maybeAdvisePerformance(engine, queue);
+
     queue.clear();
 
     if (engine.showFrameSnapshotDebug) {
@@ -1170,6 +1200,77 @@ class Flut5Painter({
 
     // Flush deferred console warnings accumulated during draw()
     Flut5Console.flush();
+  }
+
+  static bool _gpuBatchAdviceShown = false;
+  static bool _wasmAdviceShown = false;
+  int _lowFpsStreak = 0;
+
+  /// Test-only seam to exercise [_maybeAdvisePerformance] deterministically
+  /// without waiting for wall-clock frame durations.
+  @visibleForTesting
+  void debugCheckPerformanceAdvisor(
+    Flut5Engine engine,
+    Flut5RenderQueue queue,
+  ) => _maybeAdvisePerformance(engine, queue);
+
+  /// Monitors sustained low framerate and emits at most one actionable
+  /// performance suggestion per session via [Flut5Console]:
+  /// - Recommends calling `gpuBatchDraw(true)` in `setup()` when `>= 200`
+  ///   standard 2D primitives are queued per frame and GPU batching is off.
+  /// - On JS web (`kIsWeb && !kIsWasm`), also recommends compiling with
+  ///   WebAssembly (`flutter build web --wasm` / `flutter run -d chrome --wasm`).
+  void _maybeAdvisePerformance(Flut5Engine engine, Flut5RenderQueue queue) {
+    final avgFps = engine.avgFrameRate;
+    final cap = engine.frameRateCap;
+    final targetFps = (cap != null && cap > 0) ? cap : 60.0;
+    if (engine.frameCount < 30 ||
+        avgFps == null ||
+        avgFps <= 0 ||
+        avgFps >= targetFps * 0.75) {
+      _lowFpsStreak = 0;
+      return;
+    }
+    _lowFpsStreak++;
+    if (_lowFpsStreak < 10) return;
+
+    final isJsWeb = Flut5Canvas.debugIsJsWebOverride ?? (kIsWeb && !kIsWasm);
+    final canSuggestGpuBatch =
+        !_gpuBatchAdviceShown &&
+        !engine.useGpuBatchDraw &&
+        queue.gpuBatchablePrimitiveItems >= 200;
+
+    if (canSuggestGpuBatch) {
+      _gpuBatchAdviceShown = true;
+      if (isJsWeb && !_wasmAdviceShown) {
+        _wasmAdviceShown = true;
+        Flut5Console.printLater(
+          'Flut5: low framerate detected (${avgFps.toStringAsFixed(1)} fps vs '
+          '${targetFps.toStringAsFixed(0)} fps target) with '
+          '${queue.gpuBatchablePrimitiveItems} 2D primitives/frame. Call '
+          'gpuBatchDraw(true) in setup() to batch varied-style primitives into '
+          'a single GPU draw call, and consider compiling for WebAssembly '
+          '(flutter build web --wasm / flutter run -d chrome --wasm) for '
+          'faster web performance.',
+        );
+      } else {
+        Flut5Console.printLater(
+          'Flut5: low framerate detected (${avgFps.toStringAsFixed(1)} fps vs '
+          '${targetFps.toStringAsFixed(0)} fps target) with '
+          '${queue.gpuBatchablePrimitiveItems} 2D primitives/frame. Call '
+          'gpuBatchDraw(true) in setup() to batch varied-style primitives into '
+          'a single GPU draw call.',
+        );
+      }
+    } else if (isJsWeb && !_wasmAdviceShown) {
+      _wasmAdviceShown = true;
+      Flut5Console.printLater(
+        'Flut5: low framerate detected (${avgFps.toStringAsFixed(1)} fps vs '
+        '${targetFps.toStringAsFixed(0)} fps target) on JavaScript web. '
+        'Consider compiling with WebAssembly (flutter build web --wasm / '
+        'flutter run -d chrome --wasm) for significantly faster rendering.',
+      );
+    }
   }
 
   /// Paints a small corner HUD with snapshot timing/size info. Only invoked

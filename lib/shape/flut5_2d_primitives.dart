@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/flut5_engine_colors.dart';
 import '../core/flut5_console.dart';
+import '../core/render/flut5_gpu_sdf_atlas.dart';
 import '../math/flut5_trigonometry.dart';
 import 'flut5_stroke.dart';
 import 'flut5_fill.dart';
@@ -19,9 +20,47 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   /// Whether a `beginBatch()` is open. Implemented by the engine.
   bool get isBatching;
 
+  /// Whether opt-in `gpuBatchDraw(true)` is enabled. Implemented by the engine.
+  bool get useGpuBatchDraw;
+
+  /// Current display pixel ratio. Implemented by the engine.
+  double get devicePixelRatio;
+
   /// Adds a plain rect to the open batch. Implemented by the engine, which
   /// keeps a batch of only rects as numbers until it needs a path.
   void recordBatchRect(double x, double y, double width, double height);
+
+  @pragma('vm:prefer-inline')
+  bool get _gpuBatchEligible =>
+      useGpuBatchDraw &&
+      !isBatching &&
+      batchPath == null &&
+      batchPoints == null &&
+      fillGradient == null &&
+      strokeGradient == null &&
+      lineDashVal == null &&
+      !renderQueue.hasActiveShadow &&
+      !renderQueue.hasActiveBlur &&
+      !renderQueue.isClipRecording &&
+      !renderQueue.isInPixelateScope &&
+      !renderQueue.hasMaterializedLinearTransform &&
+      Flut5GpuSdfAtlas.isGpuBatchableBlendMode(currentBlendMode);
+
+  @pragma('vm:prefer-inline')
+  int? get _gpuFillArgb {
+    final c = fillColor;
+    if (identical(c, flut5Transparent)) return null;
+    final argb = c.toARGB32();
+    return (argb >>> 24) == 0 ? null : argb;
+  }
+
+  @pragma('vm:prefer-inline')
+  int? get _gpuStrokeArgb {
+    final c = strokeColor;
+    if (identical(c, flut5Transparent)) return null;
+    final argb = c.toARGB32();
+    return (argb >>> 24) == 0 ? null : argb;
+  }
 
   // All snapshot caches now live on Flut5Fill/Flut5Stroke (shared with the
   // vertex API) so consecutive same-state draws batch by paint identity.
@@ -56,6 +95,21 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   /// flut5.ellipse(100, 200, 80, 40);
   /// ```
   void ellipse(double x, double y, double width, double height) {
+    if (_gpuBatchEligible) {
+      if (renderQueue.appendGpuEllipse(
+        cx: x,
+        cy: y,
+        rx: width * 0.5,
+        ry: height * 0.5,
+        fillArgb: _gpuFillArgb,
+        strokeArgb: _gpuStrokeArgb,
+        strokeWeight: strokeWeightVal,
+        blendMode: currentBlendMode,
+        dpr: devicePixelRatio,
+      )) {
+        return;
+      }
+    }
     final rect = Rect.fromCenter(
       center: Offset(x, y),
       width: width,
@@ -78,6 +132,20 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   /// flut5.circle(100, 200, 50); // diameter 50
   /// ```
   void circle(double x, double y, double d) {
+    if (_gpuBatchEligible) {
+      if (renderQueue.appendGpuCircle(
+        cx: x,
+        cy: y,
+        radius: d * 0.5,
+        fillArgb: _gpuFillArgb,
+        strokeArgb: _gpuStrokeArgb,
+        strokeWeight: strokeWeightVal,
+        blendMode: currentBlendMode,
+        dpr: devicePixelRatio,
+      )) {
+        return;
+      }
+    }
     if (batchPath != null) {
       batchPath!.addOval(
         Rect.fromCenter(center: Offset(x, y), width: d, height: d),
@@ -119,6 +187,22 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   /// z-order is preserved. [beginBatch] / [endBatch] route through their own
   /// buffer and emit the same way.
   void point(double x, double y) {
+    if (_gpuBatchEligible) {
+      final argb = _gpuStrokeArgb;
+      if (argb == null) return;
+      if (renderQueue.appendGpuPoint(
+        x: x,
+        y: y,
+        argb: argb,
+        strokeWeight: strokeWeightVal,
+        // Match snapshotPointPaint(), which always draws round points.
+        cap: StrokeCap.round,
+        blendMode: currentBlendMode,
+        dpr: devicePixelRatio,
+      )) {
+        return;
+      }
+    }
     final points = batchPoints;
     if (points != null) {
       if (identical(strokeColor, flut5Transparent) ||
@@ -140,6 +224,23 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   /// flut5.line(0, 0, 100, 100);
   /// ```
   void line(double x1, double y1, double x2, double y2) {
+    if (_gpuBatchEligible) {
+      final argb = _gpuStrokeArgb;
+      if (argb == null) return;
+      if (renderQueue.appendGpuLine(
+        x1: x1,
+        y1: y1,
+        x2: x2,
+        y2: y2,
+        argb: argb,
+        strokeWeight: strokeWeightVal,
+        cap: strokeCapVal,
+        blendMode: currentBlendMode,
+        dpr: devicePixelRatio,
+      )) {
+        return;
+      }
+    }
     if (batchPath != null) {
       batchPath!.moveTo(x1, y1);
       batchPath!.lineTo(x2, y2);
@@ -207,6 +308,42 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       return;
     }
 
+    if (_gpuBatchEligible) {
+      final bool handled;
+      if (tl != null || tr != null || br != null || bl != null) {
+        handled = renderQueue.appendGpuRRect(
+          x: x,
+          y: y,
+          w: w,
+          h: h,
+          tl: tl ?? 0.0,
+          tr: tr ?? tl ?? 0.0,
+          br: br ?? tl ?? 0.0,
+          bl: bl ?? tl ?? 0.0,
+          fillArgb: _gpuFillArgb,
+          strokeArgb: _gpuStrokeArgb,
+          strokeWeight: strokeWeightVal,
+          strokeJoin: strokeJoinVal,
+          blendMode: currentBlendMode,
+          dpr: devicePixelRatio,
+        );
+      } else {
+        handled = renderQueue.appendGpuRect(
+          x: x,
+          y: y,
+          w: w,
+          h: h,
+          fillArgb: _gpuFillArgb,
+          strokeArgb: _gpuStrokeArgb,
+          strokeWeight: strokeWeightVal,
+          strokeJoin: strokeJoinVal,
+          blendMode: currentBlendMode,
+          dpr: devicePixelRatio,
+        );
+      }
+      if (handled) return;
+    }
+
     final bounds = Rect.fromLTWH(x, y, w, h);
     final fill = _queuedFillForBounds(bounds);
     final stroke = _queuedStrokeForBounds(bounds);
@@ -261,6 +398,24 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
     double x3,
     double y3,
   ) {
+    if (_gpuBatchEligible) {
+      if (renderQueue.appendGpuTriangle(
+        x1: x1,
+        y1: y1,
+        x2: x2,
+        y2: y2,
+        x3: x3,
+        y3: y3,
+        fillArgb: _gpuFillArgb,
+        strokeArgb: _gpuStrokeArgb,
+        strokeWeight: strokeWeightVal,
+        strokeJoin: strokeJoinVal,
+        blendMode: currentBlendMode,
+        dpr: devicePixelRatio,
+      )) {
+        return;
+      }
+    }
     if (batchPath != null) {
       batchPath!.moveTo(x1, y1);
       batchPath!.lineTo(x2, y2);
@@ -310,6 +465,26 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
     double x4,
     double y4,
   ) {
+    if (_gpuBatchEligible) {
+      if (renderQueue.appendGpuQuad(
+        x1: x1,
+        y1: y1,
+        x2: x2,
+        y2: y2,
+        x3: x3,
+        y3: y3,
+        x4: x4,
+        y4: y4,
+        fillArgb: _gpuFillArgb,
+        strokeArgb: _gpuStrokeArgb,
+        strokeWeight: strokeWeightVal,
+        strokeJoin: strokeJoinVal,
+        blendMode: currentBlendMode,
+        dpr: devicePixelRatio,
+      )) {
+        return;
+      }
+    }
     if (batchPath != null) {
       batchPath!.moveTo(x1, y1);
       batchPath!.lineTo(x2, y2);

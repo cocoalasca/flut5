@@ -12,11 +12,14 @@ import '../../text/flut5_font.dart';
 import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_dash.dart';
+import 'flut5_gpu_batch_builder.dart';
+import 'flut5_gpu_sdf_atlas.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
+import 'items/flut5_gpu_batch_render_item.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
 import 'items/flut5_path_render_item.dart';
@@ -38,8 +41,10 @@ import 'items/flut5_text_render_item.dart';
 import 'items/flut5_transform_render_item.dart';
 import 'items/flut5_clip_render_item.dart';
 export '../flut5_shadow.dart' show Flut5ShadowSpec;
+export 'flut5_gpu_sdf_atlas.dart';
 export 'flut5_render_item.dart';
 export 'flut5_shaders.dart';
+export 'items/flut5_gpu_batch_render_item.dart';
 export 'items/flut5_arc_render_item.dart';
 export 'items/flut5_background_render_item.dart';
 export 'items/flut5_blur_render_item.dart';
@@ -106,6 +111,390 @@ class Flut5RenderQueue() {
 
   /// Estimated replay work units queued in this frame.
   int get trailReplayCost => _trailReplayCost;
+
+  // ── Opt-in GPU vertex batching (`gpuBatchDraw(true)`) ─────────────────
+  final Flut5GpuBatchBuilder _gpuBatch = Flut5GpuBatchBuilder();
+  final List<ui.Vertices> _currentFrameGpuVertices = [];
+  final List<ui.Vertices> _retiredGpuVertices = [];
+
+  /// Number of standard-path 2D primitive calls (`circle`, `ellipse`, `rect`,
+  /// `triangle`, `quad`, `line`, `point`) queued this frame. Read by
+  /// `Flut5Painter` to decide whether to suggest `gpuBatchDraw(true)` on
+  /// sustained low FPS.
+  int _gpuBatchablePrimitiveItems = 0;
+
+  /// Count of standard-path 2D primitives queued in this frame.
+  int get gpuBatchablePrimitiveItems => _gpuBatchablePrimitiveItems;
+
+  /// Whether a drop shadow is currently active.
+  bool get hasActiveShadow => _activeShadow != null;
+
+  /// Whether a blur filter is currently active.
+  bool get hasActiveBlur => _blurLayer != null;
+
+  /// Whether clip mask recording is currently active.
+  bool get isClipRecording => _clipRecordingPath != null;
+
+  /// Whether the queue is currently inside a `beginPixelate()` scope.
+  bool get isInPixelateScope => _pixelateScopes > 0;
+
+  /// Whether a non-uniform scale or matrix transform has been materialized on
+  /// the canvas.
+  bool get hasMaterializedLinearTransform => _canvasLinear;
+
+  /// Whether the opt-in GPU batch builder currently holds pending vertices.
+  bool get hasPendingGpuBatch => _gpuBatch.isNotEmpty;
+
+  void _recordGpuBatchItem(Flut5GpuBatchRenderItem item) {
+    _currentFrameGpuVertices.add(item.vertices);
+    _items.add(item);
+  }
+
+  /// Flushes any pending `gpuBatchDraw(true)` vertices into a
+  /// [Flut5GpuBatchRenderItem] on the queue.
+  void flushGpuBatch() {
+    if (!_gpuBatch.isNotEmpty) return;
+    final item = _gpuBatch.flush();
+    if (item != null) {
+      _recordGpuBatchItem(item);
+    }
+  }
+
+  void _flushStandardForGpu() {
+    _flushShapes();
+    _flushPoints();
+    _flushLines();
+    _flushImages();
+    _flushText();
+  }
+
+  bool _canUseGpuBatch(BlendMode blendMode) =>
+      !_canvasLinear && Flut5GpuSdfAtlas.isGpuBatchableBlendMode(blendMode);
+
+  /// Appends a circle to the opt-in GPU vertex batch.
+  bool appendGpuCircle({
+    required double cx,
+    required double cy,
+    required double radius,
+    required int? fillArgb,
+    required int? strokeArgb,
+    required double strokeWeight,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addCircle(
+      cx: cx,
+      cy: cy,
+      radius: radius,
+      fillArgb: fillArgb,
+      strokeArgb: strokeArgb,
+      strokeWeight: strokeWeight,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends an ellipse to the opt-in GPU vertex batch.
+  bool appendGpuEllipse({
+    required double cx,
+    required double cy,
+    required double rx,
+    required double ry,
+    required int? fillArgb,
+    required int? strokeArgb,
+    required double strokeWeight,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addEllipse(
+      cx: cx,
+      cy: cy,
+      rx: rx,
+      ry: ry,
+      fillArgb: fillArgb,
+      strokeArgb: strokeArgb,
+      strokeWeight: strokeWeight,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends a plain rectangle to the opt-in GPU vertex batch.
+  bool appendGpuRect({
+    required double x,
+    required double y,
+    required double w,
+    required double h,
+    required int? fillArgb,
+    required int? strokeArgb,
+    required double strokeWeight,
+    required StrokeJoin strokeJoin,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    if (strokeArgb != null &&
+        strokeWeight > 0 &&
+        strokeJoin != StrokeJoin.miter) {
+      return false;
+    }
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addRect(
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      fillArgb: fillArgb,
+      strokeArgb: strokeArgb,
+      strokeWeight: strokeWeight,
+      strokeJoin: strokeJoin,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends a rounded rectangle to the opt-in GPU vertex batch.
+  bool appendGpuRRect({
+    required double x,
+    required double y,
+    required double w,
+    required double h,
+    required double tl,
+    required double tr,
+    required double br,
+    required double bl,
+    required int? fillArgb,
+    required int? strokeArgb,
+    required double strokeWeight,
+    required StrokeJoin strokeJoin,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addRRect(
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      tl: tl,
+      tr: tr,
+      br: br,
+      bl: bl,
+      fillArgb: fillArgb,
+      strokeArgb: strokeArgb,
+      strokeWeight: strokeWeight,
+      strokeJoin: strokeJoin,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends a triangle to the opt-in GPU vertex batch.
+  bool appendGpuTriangle({
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+    required double x3,
+    required double y3,
+    required int? fillArgb,
+    required int? strokeArgb,
+    required double strokeWeight,
+    required StrokeJoin strokeJoin,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addTriangle(
+      x1: x1,
+      y1: y1,
+      x2: x2,
+      y2: y2,
+      x3: x3,
+      y3: y3,
+      fillArgb: fillArgb,
+      strokeArgb: strokeArgb,
+      strokeWeight: strokeWeight,
+      strokeJoin: strokeJoin,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends a convex quadrilateral to the opt-in GPU vertex batch.
+  bool appendGpuQuad({
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+    required double x3,
+    required double y3,
+    required double x4,
+    required double y4,
+    required int? fillArgb,
+    required int? strokeArgb,
+    required double strokeWeight,
+    required StrokeJoin strokeJoin,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addQuad(
+      x1: x1,
+      y1: y1,
+      x2: x2,
+      y2: y2,
+      x3: x3,
+      y3: y3,
+      x4: x4,
+      y4: y4,
+      fillArgb: fillArgb,
+      strokeArgb: strokeArgb,
+      strokeWeight: strokeWeight,
+      strokeJoin: strokeJoin,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends a line segment to the opt-in GPU vertex batch.
+  bool appendGpuLine({
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+    required int argb,
+    required double strokeWeight,
+    required StrokeCap cap,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addLine(
+      x1: x1,
+      y1: y1,
+      x2: x2,
+      y2: y2,
+      argb: argb,
+      strokeWeight: strokeWeight,
+      cap: cap,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
+
+  /// Appends a point to the opt-in GPU vertex batch.
+  bool appendGpuPoint({
+    required double x,
+    required double y,
+    required int argb,
+    required double strokeWeight,
+    required StrokeCap cap,
+    required BlendMode blendMode,
+    required double dpr,
+  }) {
+    if (!_canUseGpuBatch(blendMode)) return false;
+    _flushStandardForGpu();
+    final ok = _gpuBatch.addPoint(
+      x: x,
+      y: y,
+      argb: argb,
+      strokeWeight: strokeWeight,
+      cap: cap,
+      blendMode: blendMode,
+      a: _foldA,
+      b: _foldB,
+      dx: _foldDx,
+      dy: _foldDy,
+      foldScale: _foldScale,
+      dpr: dpr,
+      onFlush: _recordGpuBatchItem,
+    );
+    if (ok) _trailReplayCost++;
+    return ok;
+  }
 
   // ── Pending points (auto-batched via drawRawPoints/PointMode.points) ──
   Float32List _pointBuffer = Float32List(0);
@@ -1141,6 +1530,7 @@ class Flut5RenderQueue() {
   void setDashState(List<double>? pattern, double offset) {
     _flushShapes();
     _flushLines();
+    flushGpuBatch();
     _dashPattern = (pattern != null && pattern.isNotEmpty) ? pattern : null;
     _dashOffset = offset;
   }
@@ -1167,6 +1557,7 @@ class Flut5RenderQueue() {
     _flushPoints();
     _flushLines();
     _flushImages();
+    flushGpuBatch();
     _activeShadow = shadow;
   }
 
@@ -1531,6 +1922,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     _clipRecordingPath = Path();
   }
 
@@ -1616,7 +2008,8 @@ class Flut5RenderQueue() {
       _atlasCount == 0 &&
       _openImageBatches.isEmpty &&
       _pendingTextEntries.isEmpty &&
-      !_pendingShapeHasContent;
+      !_pendingShapeHasContent &&
+      !_gpuBatch.isNotEmpty;
 
   /// Whether points painted with [paint] stand apart from the folded
   /// geometry — blurred, or a paint whose shader or filter is laid out in
@@ -1657,6 +2050,7 @@ class Flut5RenderQueue() {
   /// Z-order is preserved: any pending line or shape batch flushes first.
   void appendPoint(double x, double y, Paint paint) {
     _trailReplayCost++;
+    _gpuBatchablePrimitiveItems++;
     if (_clipRecordingPath == null &&
         _blurLayer == null &&
         _foldIsIdentity &&
@@ -1687,6 +2081,7 @@ class Flut5RenderQueue() {
     _flushShapes();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     _pendingPointPaint = paint;
     _pendingPointShadow = _activeShadow;
     _ensurePointCapacity(_pointCount + 2);
@@ -1788,6 +2183,7 @@ class Flut5RenderQueue() {
   /// whole run) instead of forcing one item per segment.
   void appendLine(double x1, double y1, double x2, double y2, Paint paint) {
     _trailReplayCost++;
+    _gpuBatchablePrimitiveItems++;
     if (_clipRecordingPath == null &&
         _blurLayer == null &&
         !_hasDash &&
@@ -1879,6 +2275,7 @@ class Flut5RenderQueue() {
     _flushShapes();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     _pendingLinePaint = paint;
     _pendingLineShadow = _activeShadow;
     _ensureLineCapacity(_lineCount + 4);
@@ -1980,6 +2377,7 @@ class Flut5RenderQueue() {
   /// too close to a shape in the batch).
   void appendRect(Rect rect, RRect? rrect, Paint? fill, Paint? stroke) {
     _trailReplayCost++;
+    _gpuBatchablePrimitiveItems++;
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (fill == null && stroke == null) return;
@@ -2096,6 +2494,7 @@ class Flut5RenderQueue() {
     Paint? stroke,
   ) {
     _trailReplayCost++;
+    _gpuBatchablePrimitiveItems++;
     _prepareGeometry(
       fill,
       stroke,
@@ -2181,6 +2580,7 @@ class Flut5RenderQueue() {
   /// Append an ellipse (oval) to the pending shape path.
   void appendEllipse(Rect rect, Paint? fill, Paint? stroke) {
     _trailReplayCost++;
+    _gpuBatchablePrimitiveItems++;
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (stroke == null) rect = _clockwise(rect);
@@ -2537,6 +2937,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushShapes();
     _flushText();
+    flushGpuBatch();
 
     // A new run holds its bitmap once; sprites joining it ride on that hold.
     if (_pendingAtlasImage == null) _holdImage(image);
@@ -2858,6 +3259,7 @@ class Flut5RenderQueue() {
     _flushShapes();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     _pendingPointPaint = paint;
     _pendingPointShadow = _activeShadow;
     _ensurePointCapacity(_pointCount + coords.length);
@@ -2907,6 +3309,7 @@ class Flut5RenderQueue() {
     Paint? fill,
     Paint? stroke,
   ) {
+    _gpuBatchablePrimitiveItems++;
     _polyXs[0] = x1;
     _polyXs[1] = x2;
     _polyXs[2] = x3;
@@ -2930,6 +3333,7 @@ class Flut5RenderQueue() {
     Paint? fill,
     Paint? stroke,
   ) {
+    _gpuBatchablePrimitiveItems++;
     _polyXs[0] = x1;
     _polyXs[1] = x2;
     _polyXs[2] = x3;
@@ -3297,6 +3701,7 @@ class Flut5RenderQueue() {
       _flushPoints();
       _flushLines();
       _flushImages();
+      flushGpuBatch();
       if (_pendingShapeHasContent && _textMayCrossShapes) {
         _textCrossedShapes = true;
       } else {
@@ -3634,6 +4039,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    flushGpuBatch();
   }
 
   /// Axis-aligned bounding box of every item drawn at [startIndex] and beyond,
@@ -4135,6 +4541,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     if (item is BackgroundRenderItem) {
       _lastBackground = item;
       if (item.isOpaqueFullCanvas) _hasOpaqueFullCanvasBg = true;
@@ -4163,6 +4570,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     _items.add(BlurRenderItem(items, layer, sigma: _blurSigma));
   }
 
@@ -4261,6 +4669,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     final baseline = canvas.getSaveCount();
     Flut5GlyphGrid.beginReplay(canvas);
     if (_hasPixelate) {
@@ -4303,6 +4712,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    flushGpuBatch();
     final baseline = canvas.getSaveCount();
     Flut5GlyphGrid.beginReplay(canvas);
     if (_hasPixelate) {
@@ -4421,6 +4831,19 @@ class Flut5RenderQueue() {
   void clear() {
     _items.clear();
     _trailReplayCost = 0;
+    _gpuBatchablePrimitiveItems = 0;
+    _gpuBatch.reset();
+    if (_retiredGpuVertices.isNotEmpty) {
+      for (final v in _retiredGpuVertices) {
+        v.dispose();
+      }
+      _retiredGpuVertices.clear();
+    }
+    if (_currentFrameGpuVertices.isNotEmpty) {
+      _retiredGpuVertices.addAll(_currentFrameGpuVertices);
+      _currentFrameGpuVertices.clear();
+    }
+    Flut5GpuSdfAtlas.noteFrameEnded();
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
@@ -4752,6 +5175,7 @@ class Flut5RenderQueue() {
     _flushPoints();
     _flushLines();
     _flushImages();
+    flushGpuBatch();
     final opening = _pendingShapePath == null;
     final path = _pendingShapePath ??= _takeBatchPath();
     _pendingShapeFill = fill;

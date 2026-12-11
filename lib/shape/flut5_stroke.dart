@@ -77,6 +77,12 @@ mixin Flut5Stroke {
   StrokeCap _appliedStrokeCap = StrokeCap.round;
   StrokeJoin _appliedStrokeJoin = StrokeJoin.miter;
 
+  /// Active stroke cap style (defaults to [StrokeCap.round]).
+  StrokeCap get strokeCapVal => _appliedStrokeCap;
+
+  /// Active stroke join style (defaults to [StrokeJoin.miter]).
+  StrokeJoin get strokeJoinVal => _appliedStrokeJoin;
+
   final Paint _strokePaint = Paint()
     ..color = flut5Black
     ..style = PaintingStyle.stroke
