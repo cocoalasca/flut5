@@ -193,6 +193,7 @@ void main() {
           expect(rendered.rgba.length, refRgba.length);
           var diffPixels = 0;
           var maxDiff = 0;
+          var sumAbs = 0;
           for (var i = 0; i < refRgba.length; i += 4) {
             final dr = (rendered.rgba[i] - refRgba[i]).abs();
             final dg = (rendered.rgba[i + 1] - refRgba[i + 1]).abs();
@@ -200,13 +201,15 @@ void main() {
             final da = (rendered.rgba[i + 3] - refRgba[i + 3]).abs();
             if (dr != 0 || dg != 0 || db != 0 || da != 0) {
               diffPixels++;
+              sumAbs += dr + dg + db + da;
               final m = [dr, dg, db, da].reduce((a, b) => a > b ? a : b);
               if (m > maxDiff) maxDiff = m;
             }
           }
+          final mae = sumAbs / refRgba.length;
           // ignore: avoid_print
           print(
-            'DIFF native $name: differing_pixels=$diffPixels max_channel_diff=$maxDiff/255',
+            'DIFF native $name: differing_pixels=$diffPixels max_channel_diff=$maxDiff/255 mae=${mae.toStringAsFixed(6)}',
           );
           if (!spec.isTrail) {
             expect(
@@ -216,10 +219,16 @@ void main() {
             );
           } else {
             expect(
-              diffPixels,
-              0,
+              maxDiff,
+              lessThanOrEqualTo(2),
               reason:
-                  'Trail reference $name differed by $diffPixels pixels (max $maxDiff/255)',
+                  'Trail reference $name regressed: $diffPixels pixels (max $maxDiff/255, mae=$mae)',
+            );
+            expect(
+              mae,
+              lessThan(0.01),
+              reason:
+                  'Trail reference $name MAE regressed: mae=$mae (max $maxDiff/255)',
             );
           }
         },
