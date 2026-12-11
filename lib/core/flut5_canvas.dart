@@ -548,6 +548,7 @@ class _Flut5CanvasState()
                     RepaintBoundary(
                       child: CustomPaint(
                         size: Size(width, height),
+                        isComplex: true,
                         painter: _trailPainter,
                       ),
                     ),
@@ -555,6 +556,7 @@ class _Flut5CanvasState()
                     RepaintBoundary(
                       child: CustomPaint(
                         size: Size(width, height),
+                        willChange: true,
                         painter: _painter,
                       ),
                     ),

@@ -34,6 +34,10 @@ class BackgroundRenderItem._({
   @override
   void execute(Canvas canvas) {
     if (color != null) {
+      // A transparent-0 srcOver fill is a visual no-op, while keeping
+      // isOpaqueFullCanvas == false so the trail snapshot path stays active
+      // (infinite trail accumulation without erasing previous frames).
+      if (!isOpaqueFullCanvas && color!.a == 0.0) return;
       canvas.drawColor(
         color!,
         isOpaqueFullCanvas ? BlendMode.src : BlendMode.srcOver,
