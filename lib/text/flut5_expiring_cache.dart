@@ -5,11 +5,22 @@ import 'dart:collection';
 /// Entries are ordered by last use. Expiration visits only the expired prefix;
 /// inspecting entries/values for capacity eviction does not refresh their age.
 class Flut5ExpiringCache<K, V>(
-  final int Function() currentFrame, {
+  final int Function()? currentFrame, {
   final void Function(V)? onExpire,
 }) extends MapBase<K, V> {
   final _entries = HashMap<K, Flut5ExpiringEntry<K, V>>();
   final _oldestFirst = LinkedList<Flut5ExpiringEntry<K, V>>();
+  int _frame = 0;
+
+  @pragma('vm:prefer-inline')
+  int _now() {
+    final fn = currentFrame;
+    return fn != null ? fn() : _frame;
+  }
+
+  /// Updates the cached frame counter used when [currentFrame] is `null`.
+  @pragma('vm:prefer-inline')
+  void syncFrame(int frame) => _frame = frame;
 
   @override
   V? operator [](Object? key) {
@@ -20,7 +31,7 @@ class Flut5ExpiringCache<K, V>(
   }
 
   void _touch(Flut5ExpiringEntry<K, V> entry) {
-    final frame = currentFrame();
+    final frame = _now();
     if (entry.lastUsedFrame == frame) return;
     entry.lastUsedFrame = frame;
     entry.unlink();
@@ -47,7 +58,7 @@ class Flut5ExpiringCache<K, V>(
       _touch(existing);
       return;
     }
-    final entry = Flut5ExpiringEntry<K, V>._(key, value, currentFrame());
+    final entry = Flut5ExpiringEntry<K, V>._(key, value, _now());
     _entries[key] = entry;
     _oldestFirst.add(entry);
   }
@@ -126,14 +137,18 @@ class Flut5ExpiringCache<K, V>(
   }
 
   /// Removes entries unused for [timeoutFrames], disposing owned resources.
-  void expire(int timeoutFrames) {
-    final cutoff = currentFrame() - timeoutFrames;
+  /// Returns `true` if at least one entry expired.
+  bool expire(int timeoutFrames) {
+    final cutoff = _now() - timeoutFrames;
+    var expired = false;
     while (_oldestFirst.isNotEmpty) {
       final entry = _oldestFirst.first;
       if (entry.lastUsedFrame > cutoff) break;
+      expired = true;
       remove(entry.key);
       onExpire?.call(entry.value);
     }
+    return expired;
   }
 
   /// Drops least-recently-used entries until at most [maxEntries] remain.

@@ -1,3 +1,4 @@
+import 'dart:collection' show HashMap;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -438,7 +439,7 @@ class Flut5ShadowRaster(
 }
 
 /// Composite key for cached rasterized text images.
-class _TextCacheKey(
+class _TextCacheKey._(
   var String text,
   var double? maxWidth,
   var double? maxHeight,
@@ -454,11 +455,59 @@ class _TextCacheKey(
   var String fontVariationKey,
   var int subpixelPhase,
   var double rasterScale,
+  var int _hash,
 ) {
+  @pragma('vm:prefer-inline')
+  static int _mix(int h, int v) {
+    h = 0x1fffffff & (h + v);
+    h = 0x1fffffff & (h + ((0x0007ffff & h) << 10));
+    return h ^ (h >> 6);
+  }
+
+  static int _computeHash(
+    String text,
+    double? maxWidth,
+    double? maxHeight,
+    String fontFamily,
+    double fontSize,
+    FontWeight fontWeight,
+    FontStyle fontStyle,
+    double? textLeading,
+    double? letterSpacing,
+    int alignIndex,
+    int paintingStyle,
+    double strokeWidth,
+    String fontVariationKey,
+    int subpixelPhase,
+    double rasterScale,
+  ) {
+    var h = _mix(0, text.hashCode);
+    h = _mix(h, fontFamily.hashCode);
+    h = _mix(h, fontSize.hashCode);
+    h = _mix(
+      h,
+      (fontWeight.value << 8) ^
+          (fontStyle.index << 6) ^
+          (alignIndex << 3) ^
+          (paintingStyle << 2) ^
+          subpixelPhase,
+    );
+    if (strokeWidth != 0.0) h = _mix(h, strokeWidth.hashCode);
+    if (rasterScale != 1.0) h = _mix(h, rasterScale.hashCode);
+    if (maxWidth != null) h = _mix(h, maxWidth.hashCode ^ 0x1111111);
+    if (maxHeight != null) h = _mix(h, maxHeight.hashCode ^ 0x2222222);
+    if (textLeading != null) h = _mix(h, textLeading.hashCode ^ 0x3333333);
+    if (letterSpacing != null) h = _mix(h, letterSpacing.hashCode ^ 0x4444444);
+    if (fontVariationKey.isNotEmpty) h = _mix(h, fontVariationKey.hashCode);
+    h = 0x1fffffff & (h + ((0x03ffffff & h) << 3));
+    h = h ^ (h >> 11);
+    return 0x1fffffff & (h + ((0x00003fff & h) << 15));
+  }
+
   // 0 = fill, 1 = stroke
   /// Creates a mutable instance for reuse as a lookup key.
   _TextCacheKey._mutable()
-    : this(
+    : this._(
         '',
         null,
         null,
@@ -474,6 +523,7 @@ class _TextCacheKey(
         '',
         0,
         1,
+        0,
       );
 
   /// Sets all fields in place — avoids allocating a new key for lookups.
@@ -509,11 +559,28 @@ class _TextCacheKey(
     this.fontVariationKey = fontVariationKey;
     this.subpixelPhase = subpixelPhase;
     this.rasterScale = rasterScale;
+    _hash = _computeHash(
+      text,
+      maxWidth,
+      maxHeight,
+      fontFamily,
+      fontSize,
+      fontWeight,
+      fontStyle,
+      textLeading,
+      letterSpacing,
+      alignIndex,
+      paintingStyle,
+      strokeWidth,
+      fontVariationKey,
+      subpixelPhase,
+      rasterScale,
+    );
   }
 
   /// Creates an immutable copy for map storage.
   _TextCacheKey._from(_TextCacheKey other)
-    : this(
+    : this._(
         other.text,
         other.maxWidth,
         other.maxHeight,
@@ -529,46 +596,115 @@ class _TextCacheKey(
         other.fontVariationKey,
         other.subpixelPhase,
         other.rasterScale,
+        other._hash,
       );
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is _TextCacheKey &&
+          _hash == other._hash &&
           text == other.text &&
+          fontSize == other.fontSize &&
+          subpixelPhase == other.subpixelPhase &&
+          paintingStyle == other.paintingStyle &&
+          strokeWidth == other.strokeWidth &&
+          rasterScale == other.rasterScale &&
           maxWidth == other.maxWidth &&
           maxHeight == other.maxHeight &&
           fontFamily == other.fontFamily &&
-          fontSize == other.fontSize &&
-          fontWeight == other.fontWeight &&
-          fontStyle == other.fontStyle &&
+          identical(fontWeight, other.fontWeight) &&
+          identical(fontStyle, other.fontStyle) &&
           textLeading == other.textLeading &&
           letterSpacing == other.letterSpacing &&
           alignIndex == other.alignIndex &&
-          paintingStyle == other.paintingStyle &&
-          strokeWidth == other.strokeWidth &&
-          fontVariationKey == other.fontVariationKey &&
-          subpixelPhase == other.subpixelPhase &&
-          rasterScale == other.rasterScale;
+          fontVariationKey == other.fontVariationKey;
 
   @override
-  int get hashCode => Object.hash(
-    text,
-    maxWidth,
-    maxHeight,
-    fontFamily,
-    fontSize,
-    fontWeight,
-    fontStyle,
-    textLeading,
-    letterSpacing,
-    alignIndex,
-    paintingStyle,
-    strokeWidth,
-    fontVariationKey,
-    subpixelPhase,
-    rasterScale,
-  );
+  int get hashCode => _hash;
+}
+
+typedef _WidthKey = (
+  String,
+  String,
+  double,
+  FontWeight,
+  FontStyle,
+  String,
+);
+
+typedef _LineHeightKey = (String, double, FontWeight, FontStyle, String);
+
+typedef _PairKey = (
+  String,
+  String,
+  String,
+  double,
+  FontWeight,
+  FontStyle,
+  String,
+  bool,
+);
+
+/// Per-style secondary fast index into the authoritative expiring caches.
+///
+/// Avoids allocating multi-tuple Record keys and running multi-field Record
+/// hashes/comparisons on the hot text-measurement and layout paths, while
+/// keeping expiration and eviction semantics exact via [Flut5ExpiringEntry]
+/// liveness checks (`entry.list != null`) and once-per-frame `touch(entry)`.
+final class _StyleFastCache(
+  final String fontFamily,
+  final double fontSize,
+  final FontWeight fontWeight,
+  final FontStyle fontStyle,
+  final String fontVariationKey,
+) {
+  double lineHeight = 0.0;
+  Flut5ExpiringEntry<_LineHeightKey, double>? lineHeightEntry;
+
+  final Float64List asciiWidths = Float64List(128);
+
+  // 0 = absent, 1 = _widthCache, 2 = _cache
+  final Uint8List asciiWidthSource = Uint8List(128);
+  final List<Flut5ExpiringEntry<_WidthKey, double>?> asciiWidthCacheEntries =
+      List<Flut5ExpiringEntry<_WidthKey, double>?>.filled(128, null);
+  final List<Flut5ExpiringEntry<_TextCacheKey, Flut5CachedText>?>
+  asciiWidthTexEntries =
+      List<Flut5ExpiringEntry<_TextCacheKey, Flut5CachedText>?>.filled(
+        128,
+        null,
+      );
+
+  final HashMap<
+    int,
+    Flut5ExpiringEntry<_PairKey, ({double kern, double secondWidth})>
+  >
+  asciiPairsLig = HashMap();
+  final HashMap<
+    int,
+    Flut5ExpiringEntry<_PairKey, ({double kern, double secondWidth})>
+  >
+  asciiPairsNoLig = HashMap();
+
+  final HashMap<String, Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>>
+  unwrappedLayoutsLig = HashMap();
+  final HashMap<String, Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>>
+  unwrappedLayoutsNoLig = HashMap();
+
+  @pragma('vm:prefer-inline')
+  bool matches(
+    String family,
+    double size,
+    FontWeight weight,
+    FontStyle style,
+    String variationKey,
+  ) =>
+      size == fontSize &&
+      identical(weight, fontWeight) &&
+      identical(style, fontStyle) &&
+      (identical(family, fontFamily) || family == fontFamily) &&
+      (identical(variationKey, fontVariationKey) ||
+          variationKey == fontVariationKey);
 }
 
 /// Singleton LRU cache for rasterized text [ui.Image]s.
@@ -611,23 +747,43 @@ class Flut5TextCache._() {
     });
   }
 
+  void _syncCacheFrames(int frame) {
+    _cache.syncFrame(frame);
+    _recentStyles.syncFrame(frame);
+    _pairCache.syncFrame(frame);
+    _widthCache.syncFrame(frame);
+    _lineHeightCache.syncFrame(frame);
+    _ascentDescentCache.syncFrame(frame);
+    _blockCache.syncFrame(frame);
+    _layoutCache.syncFrame(frame);
+    _tokenCache.syncFrame(frame);
+    _charStrings.syncFrame(frame);
+  }
+
   /// Internal end-of-frame maintenance, also usable by offscreen renderers.
   /// Expire after all canvases have used their textures, then start a new age.
   void finishFrame() {
     _commitPendingAtlasPages();
     _followPixelRatio();
-    _cache.expire(_timeoutFrames);
+    final cacheExpired = _cache.expire(_timeoutFrames);
     _dropLayoutsNeverUsedAgain();
-    _layoutCache.expire(_timeoutFrames);
+    final layoutExpired = _layoutCache.expire(_timeoutFrames);
     _dropTokensNeverUsedAgain();
     _tokenCache.expire(_timeoutFrames);
-    _pairCache.expire(_timeoutFrames);
-    _widthCache.expire(_timeoutFrames);
-    _lineHeightCache.expire(_timeoutFrames);
+    final pairExpired = _pairCache.expire(_timeoutFrames);
+    final widthExpired = _widthCache.expire(_timeoutFrames);
+    final lineHeightExpired = _lineHeightCache.expire(_timeoutFrames);
     _blockCache.expire(_timeoutFrames);
     _ascentDescentCache.expire(_timeoutFrames);
     _charStrings.expire(_timeoutFrames);
     _recentStyles.expire(_styleMemoryFrames);
+    if (cacheExpired ||
+        layoutExpired ||
+        pairExpired ||
+        widthExpired ||
+        lineHeightExpired) {
+      _styleFastCaches.clear();
+    }
     _framesWithNewStyles = _newStyleThisFrame ? _framesWithNewStyles + 1 : 0;
     _newStyleThisFrame = false;
     _disposeRetiredAtlasImages();
@@ -648,6 +804,7 @@ class Flut5TextCache._() {
     _lookupKey.text = '';
     _lookupKey.fontFamily = '';
     _frame++;
+    _syncCacheFrames(_frame);
   }
 
   /// Counts all entry categories without refreshing their lifetime.
@@ -757,7 +914,7 @@ class Flut5TextCache._() {
   bool _layoutGrowthStopWarned = false;
 
   late final _cache = Flut5ExpiringCache<_TextCacheKey, Flut5CachedText>(
-    () => _frame,
+    null,
     onExpire: _releaseTexture,
   );
 
@@ -1495,11 +1652,11 @@ class Flut5TextCache._() {
   int _framesWithNewStyles = 0;
   bool _newStyleThisFrame = false;
 
-  late final Flut5ExpiringCache<
+  final Flut5ExpiringCache<
     (String, double, FontWeight, FontStyle, String, int, double, double),
     int
   >
-  _recentStyles = Flut5ExpiringCache(() => _frame);
+  _recentStyles = Flut5ExpiringCache(null);
 
   /// Whether the sketch has been bringing in new text styles frame after
   /// frame, as a size that animates does.
@@ -1617,49 +1774,135 @@ class Flut5TextCache._() {
       texture.dispose();
     }
     _cache.clear();
+    _styleFastCaches.clear();
     _cacheBytes = 0;
     _textureGeneration++;
+  }
+
+  static const int _maxStyleFastCaches = 16;
+  final List<_StyleFastCache> _styleFastCaches = [];
+
+  @pragma('vm:prefer-inline')
+  _StyleFastCache? _findStyleFastCache(
+    String fontFamily,
+    double fontSize,
+    FontWeight fontWeight,
+    FontStyle fontStyle,
+    String fontVariationKey,
+  ) {
+    final list = _styleFastCaches;
+    final len = list.length;
+    for (var i = 0; i < len; i++) {
+      final bucket = list[i];
+      if (bucket.matches(
+        fontFamily,
+        fontSize,
+        fontWeight,
+        fontStyle,
+        fontVariationKey,
+      )) {
+        return bucket;
+      }
+    }
+    return null;
+  }
+
+  @pragma('vm:prefer-inline')
+  _StyleFastCache _styleFastCacheFor(
+    String fontFamily,
+    double fontSize,
+    FontWeight fontWeight,
+    FontStyle fontStyle,
+    String fontVariationKey,
+  ) {
+    final list = _styleFastCaches;
+    final len = list.length;
+    if (len > 0) {
+      final first = list[0];
+      if (first.matches(
+        fontFamily,
+        fontSize,
+        fontWeight,
+        fontStyle,
+        fontVariationKey,
+      )) {
+        return first;
+      }
+      for (var i = 1; i < len; i++) {
+        final bucket = list[i];
+        if (bucket.matches(
+          fontFamily,
+          fontSize,
+          fontWeight,
+          fontStyle,
+          fontVariationKey,
+        )) {
+          for (var j = i; j > 0; j--) {
+            list[j] = list[j - 1];
+          }
+          list[0] = bucket;
+          return bucket;
+        }
+      }
+    }
+    final fresh = _StyleFastCache(
+      fontFamily,
+      fontSize,
+      fontWeight,
+      fontStyle,
+      fontVariationKey,
+    );
+    if (len < _maxStyleFastCaches) {
+      list.add(fresh);
+      for (var j = len; j > 0; j--) {
+        list[j] = list[j - 1];
+      }
+      list[0] = fresh;
+    } else {
+      for (var j = _maxStyleFastCaches - 1; j > 0; j--) {
+        list[j] = list[j - 1];
+      }
+      list[0] = fresh;
+    }
+    return fresh;
+  }
+
+  void _clearFastUnwrappedLayouts() {
+    for (var i = 0; i < _styleFastCaches.length; i++) {
+      final bucket = _styleFastCaches[i];
+      bucket.unwrappedLayoutsLig.clear();
+      bucket.unwrappedLayoutsNoLig.clear();
+    }
   }
 
   /// Lightweight pair cache: per pair of glyphs, the kerning between them and
   /// the width the second takes up next to the first, which tells whether
   /// the font joins them. Record-keyed so a hash collision can never silently
   /// return the wrong pair. Last element is `allowLigatures`.
-  late final Flut5ExpiringCache<
-    (String, String, String, double, FontWeight, FontStyle, String, bool),
-    ({double kern, double secondWidth})
-  >
-  _pairCache = Flut5ExpiringCache(() => _frame);
+  final Flut5ExpiringCache<_PairKey, ({double kern, double secondWidth})>
+  _pairCache = Flut5ExpiringCache(null);
 
   /// Lightweight width-only cache — stores a plain `double` per string/style.
   /// Used by [measureWidth] to avoid rasterizing a GPU texture just to read a
   /// width. Record-keyed for collision-proof lookups.
-  late final Flut5ExpiringCache<
-    (String, String, double, FontWeight, FontStyle, String),
-    double
-  >
-  _widthCache = Flut5ExpiringCache(() => _frame);
+  final Flut5ExpiringCache<_WidthKey, double> _widthCache = Flut5ExpiringCache(
+    null,
+  );
 
   /// Lightweight line-height cache — one `double` per font style tuple.
   /// Used by [measureLineHeight] so the dynamic text pipeline never
   /// rasterizes a reference-glyph texture just to read a line height.
-  late final Flut5ExpiringCache<
-    (String, double, FontWeight, FontStyle, String),
-    double
-  >
-  _lineHeightCache = Flut5ExpiringCache(() => _frame);
+  final Flut5ExpiringCache<_LineHeightKey, double> _lineHeightCache =
+      Flut5ExpiringCache(null);
 
   /// Lightweight ascent/descent cache — one record per font style tuple.
   /// Used by [measureAscentDescent] so [Flut5Text.textAscent] and
   /// [Flut5Text.textDescent] never rasterize a texture just to read metrics.
-  late final Flut5ExpiringCache<
-    (String, double, FontWeight, FontStyle, String),
-    (double, double)
-  >
-  _ascentDescentCache = Flut5ExpiringCache(() => _frame);
+  final Flut5ExpiringCache<_LineHeightKey, (double, double)>
+  _ascentDescentCache = Flut5ExpiringCache(null);
 
   /// Whole-block measurements for [measureBlock].
-  late final Flut5ExpiringCache<
+  final Flut5ExpiringCache<
     (
       String,
       double?,
@@ -1675,19 +1918,19 @@ class Flut5TextCache._() {
     ),
     ({double width, double height})
   >
-  _blockCache = Flut5ExpiringCache(() => _frame);
+  _blockCache = Flut5ExpiringCache(null);
 
   /// Cached word-wrap layouts for the dynamic text pipeline. A hit makes
   /// per-frame layout a single hash read instead of re-tokenizing and
   /// re-measuring every glyph.
-  late final Flut5ExpiringCache<_LayoutKey, Flut5TextLayout> _layoutCache =
-      Flut5ExpiringCache(() => _frame);
+  final Flut5ExpiringCache<_LayoutKey, Flut5TextLayout> _layoutCache =
+      Flut5ExpiringCache(null);
 
   /// Pre-tokenized and pre-measured word runs keyed by `(text, fontFamily,
   /// fontSize, fontWeight, fontStyle, fontVariationKey, joinLigatures)`.
   /// Speeds up wrapped-text re-layout when `letterSpacing` or `maxWidth` animates.
-  late final Flut5ExpiringCache<_TokenKey, _TokenizedText> _tokenCache =
-      Flut5ExpiringCache(() => _frame);
+  final Flut5ExpiringCache<_TokenKey, _TokenizedText> _tokenCache =
+      Flut5ExpiringCache(null);
 
   // A string that changes every frame — a counter, a timer, a paragraph
   // whose width or wrapped spacing is animated — makes a new layout each
@@ -1716,6 +1959,21 @@ class Flut5TextCache._() {
       // one was evicted.
       if (!layout._usedAgain && identical(_layoutCache.peek(key), layout)) {
         _layoutCache.remove(key);
+        if (key.$7 == null && key.$6 == 0.0) {
+          final bucket = _findStyleFastCache(
+            key.$2,
+            key.$3,
+            key.$4,
+            key.$5,
+            key.$8,
+          );
+          if (bucket != null) {
+            final map = key.$9
+                ? bucket.unwrappedLayoutsLig
+                : bucket.unwrappedLayoutsNoLig;
+            map.remove(key.$1);
+          }
+        }
       }
     }
     tried.clear();
@@ -1735,8 +1993,8 @@ class Flut5TextCache._() {
 
   /// Memoized single-character strings keyed by code point, so layout never
   /// allocates the same one-char string twice.
-  late final Flut5ExpiringCache<int, String> _charStrings = Flut5ExpiringCache(
-    () => _frame,
+  final Flut5ExpiringCache<int, String> _charStrings = Flut5ExpiringCache(
+    null,
   );
 
   String _charString(int codePoint) =>
@@ -1942,6 +2200,33 @@ class Flut5TextCache._() {
     _cache[key] = cachedText;
     cachedText._entry = _cache.entryOf(key);
     _cacheBytes += cachedText.bytes;
+    if (maxWidth == null &&
+        maxHeight == null &&
+        textLeading == null &&
+        letterSpacing == null &&
+        align == TextAlign.left &&
+        paintingStyle == 0 &&
+        strokeWidth == 0.0 &&
+        subpixelPhase == 0 &&
+        rasterScale == 1.0 &&
+        text.length == 1) {
+      final code = text.codeUnitAt(0);
+      if (code < 128) {
+        final bucket = _findStyleFastCache(
+          fontFamily,
+          fontSize,
+          fontWeight,
+          fontStyle,
+          fontVariationKey,
+        );
+        if (bucket != null) {
+          bucket.asciiWidthSource[code] = 2;
+          bucket.asciiWidths[code] = cachedText.width;
+          bucket.asciiWidthTexEntries[code] = cachedText._entry;
+          bucket.asciiWidthCacheEntries[code] = null;
+        }
+      }
+    }
     _enforceTextureLimits();
 
     return cachedText;
@@ -2094,6 +2379,7 @@ class Flut5TextCache._() {
       (a, b) => a._lastUsedTick.compareTo(b._lastUsedTick),
       _releaseTexture,
     );
+    _styleFastCaches.clear();
   }
 
   void _warnTextureGrowth(int previous) {
@@ -2149,6 +2435,41 @@ class Flut5TextCache._() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) {
+    _StyleFastCache? asciiBucket;
+    var asciiCode = -1;
+    if (text.length == 1) {
+      final code = text.codeUnitAt(0);
+      if (code < 128) {
+        asciiCode = code;
+        asciiBucket = _styleFastCacheFor(
+          fontFamily,
+          fontSize,
+          fontWeight,
+          fontStyle,
+          fontVariationKey,
+        );
+        final source = asciiBucket.asciiWidthSource[code];
+        if (source == 1) {
+          final entry = asciiBucket.asciiWidthCacheEntries[code];
+          if (entry != null && entry.list != null) {
+            if (entry.lastUsedFrame != _frame) _widthCache.touch(entry);
+            return asciiBucket.asciiWidths[code];
+          }
+          asciiBucket.asciiWidthSource[code] = 0;
+          asciiBucket.asciiWidthCacheEntries[code] = null;
+        } else if (source == 2) {
+          final texEntry = asciiBucket.asciiWidthTexEntries[code];
+          if (texEntry != null && texEntry.list != null) {
+            if (texEntry.lastUsedFrame != _frame) _cache.touch(texEntry);
+            texEntry.value._lastUsedTick = ++_accessTick;
+            return asciiBucket.asciiWidths[code];
+          }
+          asciiBucket.asciiWidthSource[code] = 0;
+          asciiBucket.asciiWidthTexEntries[code] = null;
+        }
+      }
+    }
+
     // Reuse an existing rasterized entry's width if one exists — free win.
     _lookupKey._set(
       text,
@@ -2170,6 +2491,11 @@ class Flut5TextCache._() {
     final existing = _cache[_lookupKey];
     if (existing != null) {
       existing._lastUsedTick = ++_accessTick;
+      if (asciiBucket != null) {
+        asciiBucket.asciiWidthSource[asciiCode] = 2;
+        asciiBucket.asciiWidths[asciiCode] = existing.width;
+        asciiBucket.asciiWidthTexEntries[asciiCode] = existing._entry;
+      }
       return existing.width;
     }
 
@@ -2182,7 +2508,16 @@ class Flut5TextCache._() {
       fontVariationKey,
     );
     final cached = _widthCache[key];
-    if (cached != null) return cached;
+    if (cached != null) {
+      if (asciiBucket != null) {
+        asciiBucket.asciiWidthSource[asciiCode] = 1;
+        asciiBucket.asciiWidths[asciiCode] = cached;
+        asciiBucket.asciiWidthCacheEntries[asciiCode] = _widthCache.entryOf(
+          key,
+        );
+      }
+      return cached;
+    }
 
     final painter = TextPainter(
       text: TextSpan(
@@ -2202,6 +2537,11 @@ class Flut5TextCache._() {
     painter.dispose();
 
     _widthCache[key] = width;
+    if (asciiBucket != null) {
+      asciiBucket.asciiWidthSource[asciiCode] = 1;
+      asciiBucket.asciiWidths[asciiCode] = width;
+      asciiBucket.asciiWidthCacheEntries[asciiCode] = _widthCache.entryOf(key);
+    }
     return width;
   }
 
@@ -2278,9 +2618,26 @@ class Flut5TextCache._() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) {
+    final bucket = _styleFastCacheFor(
+      fontFamily,
+      fontSize,
+      fontWeight,
+      fontStyle,
+      fontVariationKey,
+    );
+    final fastEntry = bucket.lineHeightEntry;
+    if (fastEntry != null && fastEntry.list != null) {
+      if (fastEntry.lastUsedFrame != _frame) _lineHeightCache.touch(fastEntry);
+      return bucket.lineHeight;
+    }
+
     final key = (fontFamily, fontSize, fontWeight, fontStyle, fontVariationKey);
     final cached = _lineHeightCache[key];
-    if (cached != null) return cached;
+    if (cached != null) {
+      bucket.lineHeight = cached;
+      bucket.lineHeightEntry = _lineHeightCache.entryOf(key);
+      return cached;
+    }
 
     final painter = TextPainter(
       text: TextSpan(
@@ -2300,6 +2657,8 @@ class Flut5TextCache._() {
     painter.dispose();
 
     _lineHeightCache[key] = height;
+    bucket.lineHeight = height;
+    bucket.lineHeightEntry = _lineHeightCache.entryOf(key);
     return height;
   }
 
@@ -2361,6 +2720,31 @@ class Flut5TextCache._() {
     bool? allowLigatures,
   }) {
     final useLigatures = allowLigatures ?? (letterSpacing == 0.0);
+    HashMap<String, Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>>? fastMap;
+    if (maxWidth == null && letterSpacing == 0.0) {
+      final bucket = _styleFastCacheFor(
+        fontFamily,
+        fontSize,
+        fontWeight,
+        fontStyle,
+        fontVariationKey,
+      );
+      fastMap = useLigatures
+          ? bucket.unwrappedLayoutsLig
+          : bucket.unwrappedLayoutsNoLig;
+      final fastEntry = fastMap[text];
+      if (fastEntry != null) {
+        if (fastEntry.list != null) {
+          if (fastEntry.lastUsedFrame != _frame) _layoutCache.touch(fastEntry);
+          final existing = fastEntry.value;
+          existing._lastUsedTick = ++_accessTick;
+          if (existing._createdFrame != _frame) existing._usedAgain = true;
+          return existing;
+        }
+        fastMap.remove(text);
+      }
+    }
+
     final key = (
       text,
       fontFamily,
@@ -2376,6 +2760,10 @@ class Flut5TextCache._() {
     if (existing != null) {
       existing._lastUsedTick = ++_accessTick;
       if (existing._createdFrame != _frame) existing._usedAgain = true;
+      if (fastMap != null) {
+        final entry = _layoutCache.entryOf(key);
+        if (entry != null) fastMap[text] = entry;
+      }
       return existing;
     }
 
@@ -2395,6 +2783,10 @@ class Flut5TextCache._() {
     layout._createdFrame = _frame;
     _layoutCache[key] = layout;
     _newLayouts[_frame % _newLayoutTrialFrames].add((key, layout));
+    if (fastMap != null) {
+      final entry = _layoutCache.entryOf(key);
+      if (entry != null) fastMap[text] = entry;
+    }
 
     _enforceLayoutLimits();
 
@@ -2450,6 +2842,7 @@ class Flut5TextCache._() {
       (a, b) => a._lastUsedTick.compareTo(b._lastUsedTick),
       (_) {},
     );
+    _clearFastUnwrappedLayouts();
   }
 
   _TokenizedText _getOrCreateTokenized(
@@ -2825,6 +3218,38 @@ class Flut5TextCache._() {
     String fontVariationKey = '',
     bool allowLigatures = true,
   }) {
+    HashMap<
+      int,
+      Flut5ExpiringEntry<_PairKey, ({double kern, double secondWidth})>
+    >?
+    fastMap;
+    var pairKey = -1;
+    if (a.length == 1 && b.length == 1) {
+      final ca = a.codeUnitAt(0);
+      final cb = b.codeUnitAt(0);
+      if (ca < 128 && cb < 128) {
+        pairKey = (ca << 7) | cb;
+        final bucket = _styleFastCacheFor(
+          fontFamily,
+          fontSize,
+          fontWeight,
+          fontStyle,
+          fontVariationKey,
+        );
+        fastMap = allowLigatures
+            ? bucket.asciiPairsLig
+            : bucket.asciiPairsNoLig;
+        final fastEntry = fastMap[pairKey];
+        if (fastEntry != null) {
+          if (fastEntry.list != null) {
+            if (fastEntry.lastUsedFrame != _frame) _pairCache.touch(fastEntry);
+            return fastEntry.value;
+          }
+          fastMap.remove(pairKey);
+        }
+      }
+    }
+
     final key = (
       a,
       b,
@@ -2837,7 +3262,13 @@ class Flut5TextCache._() {
     );
 
     final cached = _pairCache[key];
-    if (cached != null) return cached;
+    if (cached != null) {
+      if (fastMap != null) {
+        final entry = _pairCache.entryOf(key);
+        if (entry != null) fastMap[pairKey] = entry;
+      }
+      return cached;
+    }
 
     // Measure the pair as a single string
     final painter = TextPainter(
@@ -2895,6 +3326,10 @@ class Flut5TextCache._() {
       secondWidth: secondWidth,
     );
     _pairCache[key] = metrics;
+    if (fastMap != null) {
+      final entry = _pairCache.entryOf(key);
+      if (entry != null) fastMap[pairKey] = entry;
+    }
     return metrics;
   }
 
@@ -2935,6 +3370,7 @@ class Flut5TextCache._() {
     _ascentDescentCache.clear();
     _layoutCache.clear();
     _charStrings.clear();
+    _styleFastCaches.clear();
     _lookupKey.text = '';
     _lookupKey.fontFamily = '';
     _textureLimitWarned = false;
