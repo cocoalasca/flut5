@@ -347,16 +347,13 @@ class _Flut5ContainerFrame({
   /// scope and therefore positioned by it. `endContainer()` uses it to advance
   /// the enclosing layout's cursor.
   required final bool layoutManaged,
-  required final Flut5ContainerContext Function() _buildContext,
+
+  /// Whether this container opened a single `push()` scope around its content
+  /// (drawing its background rect directly at `(x, y)` before pushing) rather
+  /// than separate outer and inner `push()` scopes.
+  required final bool singleScope,
 }) {
   Flut5ContainerContext? _context;
-
-  /// Context snapshot exposed via [Flut5ContainerMixin.containerContext]
-  /// while this container is the innermost open one. Built lazily on first
-  /// access so containers that never read the context pay nothing; pointer
-  /// state is frame-stable during `draw()`, so access timing doesn't change
-  /// the values.
-  Flut5ContainerContext get context => _context ??= _buildContext();
 }
 
 /// Provides the [beginContainer] / [endContainer] drawing scope for the
@@ -714,11 +711,15 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     Flut5ContainerOverscroll mode,
   ) {
     final activeTouches = touches;
-    final currentIds = <int>{for (final t in activeTouches) t.id};
-
-    // Drop ids that were released since last frame so a new gesture with a
-    // reused id can be evaluated fresh.
-    state.seenPointerIds.retainWhere(currentIds.contains);
+    Set<int>? currentIds;
+    if (activeTouches.isEmpty) {
+      if (state.seenPointerIds.isNotEmpty) state.seenPointerIds.clear();
+    } else {
+      currentIds = <int>{for (final t in activeTouches) t.id};
+      // Drop ids that were released since last frame so a new gesture with a
+      // reused id can be evaluated fresh.
+      state.seenPointerIds.retainWhere(currentIds.contains);
+    }
 
     final bounded = mode != Flut5ContainerOverscroll.free;
 
@@ -854,7 +855,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
       }
     }
 
-    state.seenPointerIds.addAll(currentIds);
+    if (currentIds != null) state.seenPointerIds.addAll(currentIds);
   }
 
   /// Applies a drag delta with rubber-band resistance: movement inside
@@ -1251,8 +1252,16 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   /// nested container's context; after that container's [endContainer] it goes
   /// back to the parent's; after the outermost [endContainer] it is `null`.
   /// The snapshot is taken when the container is opened.
-  Flut5ContainerContext? get containerContext =>
-      _containerStack.isEmpty ? null : _containerStack.last.context;
+  Flut5ContainerContext? get containerContext {
+    if (_containerStack.isEmpty) return null;
+    final frame = _containerStack.last;
+    return frame._context ??= _buildContainerContext(
+      frame.x,
+      frame.y,
+      frame.w,
+      frame.h,
+    );
+  }
 
   /// Returns [containerContext] — the innermost open container's context, or
   /// `null` outside any container. Handy for stashing the context in a local
@@ -1402,15 +1411,30 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     final double radius = (radiusArg is num) ? radiusArg.toDouble() : 0.0;
     final bool rounded = radius > 0;
 
-    push();
+    final bool alignedLayout = layoutManaged && _layoutStack.last.aligned;
+    final bool singleScope =
+        !alignedLayout &&
+        fillGradient == null &&
+        strokeGradient == null &&
+        !renderQueue.hasLinearTransform;
 
-    // In an aligned layout, reserve a placeholder translate inside the outer
-    // scope: once the container's line completes, _finalizeLayoutLine patches
-    // it in place with the align/justify shift. The whole container (background
-    // rect included) moves with it, and the outer pop() contains it.
-    if (layoutManaged) {
-      final parent = _layoutStack.last;
-      if (parent.aligned) {
+    if (singleScope) {
+      if (rounded) {
+        rect(x, y, w, h, radius, radius, radius, radius);
+      } else {
+        rect(x, y, w, h);
+      }
+      push();
+      translate(x, y);
+    } else {
+      push();
+
+      // In an aligned layout, reserve a placeholder translate inside the outer
+      // scope: once the container's line completes, _finalizeLayoutLine patches
+      // it in place with the align/justify shift. The whole container (background
+      // rect included) moves with it, and the outer pop() contains it.
+      if (alignedLayout) {
+        final parent = _layoutStack.last;
         renderQueue.enqueue(TransformRenderItem.translate(0, 0));
         final parentHorizontal =
             parent.direction == Flut5LayoutDirection.horizontal;
@@ -1420,19 +1444,19 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
           cross: parentHorizontal ? h : w,
         ));
       }
+
+      translate(x, y);
+
+      if (rounded) {
+        rect(0, 0, w, h, radius, radius, radius, radius);
+      } else {
+        rect(0, 0, w, h);
+      }
+
+      // Inner scope so the clip, optional scroll translate, and any unbalanced
+      // state inside the container stay contained.
+      push();
     }
-
-    translate(x, y);
-
-    if (rounded) {
-      rect(0, 0, w, h, radius, radius, radius, radius);
-    } else {
-      rect(0, 0, w, h);
-    }
-
-    // Inner scope so the clip, optional scroll translate, and any unbalanced
-    // state inside the container stay contained.
-    push();
 
     final overflow = _containerOverflow;
     if (overflow != Flut5ContainerOverflow.visible) {
@@ -1444,14 +1468,15 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     String? scrollId;
     if (overflow == Flut5ContainerOverflow.scroll) {
       // The scroll translate has to precede the content but its value isn't
-      // known until the content's bounds are measured, so we remember the
-      // slot here, let the content record unshifted, then endContainer()
-      // measures and back-fills the translate.
+      // known until the content's bounds are measured, so we reserve a
+      // placeholder translate here, let the content record unshifted, then
+      // endContainer() measures and patches it in O(1) via replaceAt.
       final idArg = args?['id'];
       scrollId = idArg is String ? idArg : null;
 
       renderQueue.flushPending();
       slot = renderQueue.itemCount;
+      renderQueue.enqueue(TransformRenderItem.translate(0, 0));
       renderQueue.beginScrollContent(w, h);
     }
 
@@ -1467,7 +1492,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
         slot: slot,
         scrollId: scrollId,
         layoutManaged: layoutManaged,
-        buildContext: () => _buildContainerContext(x, y, w, h),
+        singleScope: singleScope,
       ),
     );
 
@@ -1542,9 +1567,10 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     if (frame.overflow == Flut5ContainerOverflow.scroll) {
       renderQueue.flushPending();
       renderQueue.endScrollContent();
+      final contentStart = frame.slot + 1;
       final contentBounds = frame.overscroll == Flut5ContainerOverscroll.free
           ? null
-          : renderQueue.contentBoundsFrom(frame.slot);
+          : renderQueue.contentBoundsFrom(contentStart);
       final scrollId = frame.scrollId;
       final state = scrollId != null
           ? _containerScrollStates.putIfAbsent(
@@ -1564,17 +1590,17 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
 
       // The offset is final now, so what it leaves outside the clip can go.
       renderQueue.cullOutside(
-        frame.slot,
+        contentStart,
         Rect.fromLTWH(-state.offsetX, -state.offsetY, frame.w, frame.h),
       );
-      renderQueue.insertAt(
+      renderQueue.replaceAt(
         frame.slot,
         TransformRenderItem.translate(state.offsetX, state.offsetY),
       );
     }
 
-    pop(); // balance the inner push() (also removes the clip)
-    pop(); // balance the outer push()
+    pop(); // balance the container push() (also removes the clip)
+    if (!frame.singleScope) pop(); // balance the outer push()
 
     // Dispatch buffered pointer events to the per-container callbacks. Done
     // after drawing and outside the transform scope: these are state-setting

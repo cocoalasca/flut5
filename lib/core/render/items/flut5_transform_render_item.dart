@@ -47,7 +47,8 @@ class TransformRenderItem._(
         canvas.restore();
         break;
       case .translate:
-        canvas.translate(dx!, dy!);
+        final tx = dx!, ty = dy!;
+        if (tx != 0.0 || ty != 0.0) canvas.translate(tx, ty);
         break;
       case .scale:
         canvas.scale(scaleX!, scaleY ?? scaleX!);

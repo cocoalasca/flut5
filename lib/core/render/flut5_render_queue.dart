@@ -694,6 +694,10 @@ class Flut5RenderQueue() {
   ]);
 
   bool get _foldHasLinear => _foldA != 1.0 || _foldB != 0.0;
+
+  /// Whether any rotation, scale, or matrix transform is currently active
+  /// (either folded into queue state or materialized onto the canvas).
+  bool get hasLinearTransform => _foldHasLinear || _canvasLinear;
   bool get _foldIsIdentity =>
       _foldA == 1.0 && _foldB == 0.0 && _foldDx == 0.0 && _foldDy == 0.0;
   bool get _hasFoldOffset => _foldDx != 0.0 || _foldDy != 0.0;
