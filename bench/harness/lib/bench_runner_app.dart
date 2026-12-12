@@ -9,7 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'counting_canvas.dart';
-import 'exit_helper_stub.dart' if (dart.library.io) 'exit_helper_io.dart';
+import 'native_host_stub.dart' if (dart.library.io) 'native_host_io.dart';
 import 'scenarios.dart';
 
 /// How trails are captured while reference images are taken.
@@ -23,7 +23,7 @@ enum TrailPass() {
   live,
 }
 
-/// Query/environment configuration for [BenchRunnerApp].
+/// What to run and how, from the page's address or the native runner.
 class BenchConfig({
   required final String mode,
   required final List<String> scenarios,
@@ -50,11 +50,10 @@ class BenchConfig({
   required final double frameRateCap,
 }) {
   factory BenchConfig.fromEnvironment() {
-    final qp = kIsWeb ? Uri.base.queryParameters : const <String, String>{};
+    final settings = kIsWeb ? Uri.base.queryParameters : readNativeSettings();
     String readStr(String key, String fallback) {
-      final fromUri = qp[key];
-      if (fromUri != null && fromUri.isNotEmpty) return fromUri;
-      return fallback;
+      final value = settings[key];
+      return value == null || value.isEmpty ? fallback : value;
     }
 
     int readInt(String key, int fallback) =>
@@ -63,14 +62,8 @@ class BenchConfig({
     double readDouble(String key, double fallback) =>
         double.tryParse(readStr(key, '$fallback')) ?? fallback;
 
-    final mode = readStr(
-      'mode',
-      const String.fromEnvironment('BENCH_MODE', defaultValue: 'bench'),
-    );
-    final rawScenarios = readStr(
-      'scenario',
-      const String.fromEnvironment('BENCH_SCENARIOS', defaultValue: ''),
-    );
+    final mode = readStr('mode', 'bench');
+    final rawScenarios = readStr('scenario', '');
     final scenarios = rawScenarios.isEmpty
         ? benchScenarioCatalog.map((s) => s.id).toList()
         : rawScenarios
@@ -82,39 +75,15 @@ class BenchConfig({
     return BenchConfig(
       mode: mode,
       scenarios: scenarios,
-      warmupFrames: readInt(
-        'warmup',
-        const int.fromEnvironment('BENCH_WARMUP', defaultValue: 30),
-      ),
-      measuredFrames: readInt(
-        'measured',
-        const int.fromEnvironment('BENCH_MEASURED', defaultValue: 120),
-      ),
-      maxWarmupMs: readInt(
-        'maxWarmupMs',
-        const int.fromEnvironment('BENCH_MAX_WARMUP_MS', defaultValue: 4000),
-      ),
-      maxMeasuredMs: readInt(
-        'maxMeasuredMs',
-        const int.fromEnvironment('BENCH_MAX_MEASURED_MS', defaultValue: 12000),
-      ),
-      minMeasuredFrames: readInt(
-        'minMeasured',
-        const int.fromEnvironment('BENCH_MIN_MEASURED', defaultValue: 10),
-      ),
-      refFrames: readInt(
-        'refFrames',
-        const int.fromEnvironment('BENCH_REF_FRAMES', defaultValue: 20),
-      ),
-      refPixelRatio: readDouble(
-        'refDpr',
-        const int.fromEnvironment('BENCH_REF_DPR_X10', defaultValue: 20) / 10.0,
-      ),
+      warmupFrames: readInt('warmup', 30),
+      measuredFrames: readInt('measured', 120),
+      maxWarmupMs: readInt('maxWarmupMs', 4000),
+      maxMeasuredMs: readInt('maxMeasuredMs', 12000),
+      minMeasuredFrames: readInt('minMeasured', 10),
+      refFrames: readInt('refFrames', 20),
+      refPixelRatio: readDouble('refDpr', 2),
       trailPass: TrailPass.values.byName(readStr('trailPass', 'exact')),
-      captureMode: readStr(
-        'capture',
-        const String.fromEnvironment('BENCH_CAPTURE_MODE', defaultValue: 'boundary'),
-      ),
+      captureMode: readStr('capture', 'boundary'),
       trailBatch: readInt('trailBatch', 0),
       trailFactor: readDouble('trailFactor', 0),
       glyphShift: readInt('glyphShift', 0),
@@ -201,10 +170,7 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
       _done = true;
       // ignore: avoid_print
       print('BENCH_ALL_DONE');
-      if (!kIsWeb &&
-          const bool.fromEnvironment('BENCH_AUTO_EXIT', defaultValue: false)) {
-        Timer(const Duration(milliseconds: 100), () => exitProcessIfNative(0));
-      }
+      if (!kIsWeb) Timer(const Duration(milliseconds: 100), exitNativeApp);
       return;
     }
     final id = widget.config.scenarios[_scenarioIndex];
@@ -448,6 +414,7 @@ class _BenchHostSketch({
       byteData.offsetInBytes,
       byteData.lengthInBytes,
     );
+    if (writeNativeResult('$name.png', pngBytes)) return;
     final b64 = base64Encode(pngBytes);
     // ignore: avoid_print
     print('BENCH_REF_START:$name:$pw:$ph:${pngBytes.length}');
@@ -635,8 +602,11 @@ class _BenchHostSketch({
         'dropped_count': flut5.frameSnapshotDroppedCount,
       },
     };
-    // ignore: avoid_print
-    print('BENCH_JSON:${jsonEncode(payload)}');
+    final json = jsonEncode(payload);
+    if (!writeNativeResult('${spec.id}.json', utf8.encode(json))) {
+      // ignore: avoid_print
+      print('BENCH_JSON:$json');
+    }
     onFinished();
   }
 

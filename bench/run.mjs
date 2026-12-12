@@ -729,26 +729,8 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
     } catch (_) {}
 
     if (action === 'reference' || action === 'diff') {
-      const refDir = opts.refDir || path.join(__dirname, 'references', backendTag);
-      fs.mkdirSync(refDir, { recursive: true });
-      const outputs = {};
-      for (const [name, { pw, ph, buf }] of completedRefs.entries()) {
-        const refPath = path.join(refDir, `${name}.png`);
-        if (action === 'reference') {
-          fs.writeFileSync(refPath, buf);
-          outputs[name] = { width: pw, height: ph, bytes: buf.length, path: path.relative(REPO_ROOT, refPath) };
-        } else {
-          const against = opts.againstExact ? refPath.replace('_live', '_exact') : refPath;
-          if (!fs.existsSync(against)) {
-            throw new Error(`Missing baseline reference image: ${against}`);
-          }
-          outputs[name] = diffPngBuffers(buf, fs.readFileSync(against));
-          if (opts.diffDir && outputs[name].differing_pixels > 0) {
-            fs.mkdirSync(opts.diffDir, { recursive: true });
-            fs.writeFileSync(path.join(opts.diffDir, `${name}.png`), buf);
-          }
-        }
-      }
+      const images = new Map([...completedRefs].map(([name, { buf }]) => [name, buf]));
+      const outputs = saveOrCompareImages(images, backendTag, opts);
       return { scenario: scenarioId, browserEnv, outputs, consoleErrors };
     }
 
@@ -827,15 +809,62 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   }
 }
 
+/** Keeps captured images as references, or compares them with those kept. */
+function saveOrCompareImages(images, backendTag, opts) {
+  const refDir = opts.refDir || path.join(__dirname, 'references', backendTag);
+  fs.mkdirSync(refDir, { recursive: true });
+  const outputs = {};
+  for (const [name, png] of images) {
+    const refPath = path.join(refDir, `${name}.png`);
+    if (opts.action === 'reference') {
+      fs.writeFileSync(refPath, png);
+      outputs[name] = { bytes: png.length, path: path.relative(REPO_ROOT, refPath) };
+      continue;
+    }
+    const against = opts.againstExact ? refPath.replace('_live', '_exact') : refPath;
+    if (!fs.existsSync(against)) {
+      throw new Error(`Missing baseline reference image: ${against}`);
+    }
+    outputs[name] = diffPngBuffers(png, fs.readFileSync(against));
+    if (opts.diffDir && outputs[name].differing_pixels > 0) {
+      fs.mkdirSync(opts.diffDir, { recursive: true });
+      fs.writeFileSync(path.join(opts.diffDir, `${name}.png`), png);
+    }
+  }
+  return outputs;
+}
+
+function logImages(outputs, opts) {
+  for (const [name, v] of Object.entries(outputs)) {
+    if (opts.action === 'reference') {
+      console.log(`  captured ${name} (${v.bytes} bytes)`);
+    } else {
+      console.log(`  diff ${name}: differing_pixels=${v.differing_pixels} max_diff=${v.max_channel_diff}/255 mae=${v.mean_abs_error} psnr=${v.psnr_db ?? 'inf'}`);
+    }
+  }
+}
+
+/** The run in the middle, with every run's throughput beside it. */
+function medianRun(runs) {
+  const sorted = [...runs].sort((a, b) => a.fps.avg_fps - b.fps.avg_fps);
+  const median = sorted[(sorted.length - 1) >> 1];
+  if (runs.length > 1) median.fps.runs = runs.map((run) => run.fps.avg_fps);
+  return median;
+}
+
+function scenariosFor(opts) {
+  if (opts.scenarios) return opts.scenarios;
+  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS];
+  const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
+  return comparesPixels ? [...scenes, ...FIDELITY_SCENARIOS] : scenes;
+}
+
 async function runWebMode(mode, opts) {
   const isDebug = mode === 'web_debug';
   const isWasm = mode === 'web_profile_skwasm';
   const backendTag = isWasm ? 'web_skwasm' : 'web_canvaskit';
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
-  const scenarios = opts.scenarios ||
-    (comparesPixels
-      ? [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...FIDELITY_SCENARIOS]
-      : [...ALL_SCENARIOS, ...FEATURE_SCENARIOS]);
+  const scenarios = scenariosFor(opts);
 
   const webPort = await getFreePort();
   let debugProc = null;
@@ -960,13 +989,7 @@ async function runWebMode(mode, opts) {
       if (opts.action === 'reference' || opts.action === 'diff') {
         results[scenarioId] = res.outputs;
         for (const error of new Set(res.consoleErrors)) console.warn(`  [page] ${error.slice(0, 300)}`);
-        for (const [k, v] of Object.entries(res.outputs)) {
-          if (opts.action === 'reference') {
-            console.log(`  captured ${k}: ${v.width}x${v.height} (${v.bytes} bytes)`);
-          } else {
-            console.log(`  diff ${k}: differing_pixels=${v.differing_pixels} max_diff=${v.max_channel_diff}/255 mae=${v.mean_abs_error} psnr=${v.psnr_db ?? 'inf'}`);
-          }
-        }
+        logImages(res.outputs, opts);
       } else {
         if (oomNote && res.benchResult) {
           res.benchResult.baseline_oom_on_full_run = true;
@@ -975,13 +998,9 @@ async function runWebMode(mode, opts) {
         results[scenarioId] = res.benchResult;
         const r = res.benchResult;
         if (r && repeats > 1) {
-          // Keep the median run, with every run's throughput beside it.
           const runs = (runsOf[scenarioId] ||= []);
           runs.push(r);
-          const sorted = [...runs].sort((a, b) => a.fps.avg_fps - b.fps.avg_fps);
-          const median = sorted[(sorted.length - 1) >> 1];
-          median.fps.runs = runs.map((x) => x.fps.avg_fps);
-          results[scenarioId] = median;
+          results[scenarioId] = medianRun(runs);
         }
         if (r) {
           console.log(
@@ -1046,54 +1065,98 @@ async function runWebMode(mode, opts) {
   }
 }
 
-async function runMacosProfile(opts) {
-  const scenarios = opts.scenarios || ALL_SCENARIOS;
-  if (!fs.existsSync(path.join(APP_DIR, 'macos'))) {
-    // Platform scaffolding is not checked in.
-    spawnSync('flutter', ['create', '--platforms=macos', '--project-name=flut5_bench', '.'], { cwd: APP_DIR, stdio: 'inherit' });
-  }
-  const args = [
-    'build',
-    'macos',
-    '--profile',
-    '-t',
-    'lib/main.dart',
-    '--dart-define=BENCH_MODE=bench',
-    '--dart-define=BENCH_AUTO_EXIT=true',
-    `--dart-define=BENCH_SCENARIOS=${scenarios.join(',')}`,
-  ];
-  if (opts.warmup != null) args.push(`--dart-define=BENCH_WARMUP=${opts.warmup}`);
-  if (opts.measured != null) args.push(`--dart-define=BENCH_MEASURED=${opts.measured}`);
-  console.log(`[macos_profile] flutter ${args.join(' ')}`);
-  const buildRes = spawnSync('flutter', args, { cwd: APP_DIR, stdio: 'inherit' });
-  if (buildRes.status !== 0) {
-    throw new Error(`flutter build macos --profile failed (${buildRes.status})`);
-  }
-  const appBin = path.join(
+function macosAppBinary() {
+  return path.join(
     APP_DIR,
     'build/macos/Build/Products/Profile/flut5_bench.app/Contents/MacOS/flut5_bench',
   );
-  console.log(`[macos_profile] running ${appBin}...`);
-  const runRes = spawnSync(appBin, [], {
-    cwd: APP_DIR,
-    encoding: 'utf8',
-    timeout: 300_000,
-  });
-  if (runRes.status !== 0) {
-    throw new Error(`macos_profile binary failed (${runRes.status}):\n${runRes.stderr}\n${runRes.stdout}`);
+}
+
+function buildMacosApp() {
+  const project = path.join(APP_DIR, 'macos');
+  const flutter = (cwd, ...args) => {
+    const result = spawnSync('flutter', args, { cwd, stdio: 'inherit' });
+    if (result.status !== 0) throw new Error(`flutter ${args[0]} failed (${result.status})`);
+  };
+  if (!fs.existsSync(project)) {
+    // Made elsewhere, as only its platform folder is wanted.
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'flut5-bench-app-'));
+    flutter(temp, 'create', '--platforms=macos', '--no-pub', 'flut5_bench');
+    fs.cpSync(path.join(temp, 'flut5_bench', 'macos'), project, { recursive: true });
+    fs.rmSync(temp, { recursive: true, force: true });
   }
-  const results = {};
-  for (const line of (runRes.stdout || '').split('\n')) {
-    const idx = line.indexOf('BENCH_JSON:');
-    if (idx >= 0) {
-      const obj = JSON.parse(line.slice(idx + 'BENCH_JSON:'.length));
-      results[obj.scenario] = obj;
-      console.log(
-        `  [macos_profile] ${obj.scenario}: fps=${obj.fps.avg_fps} ` +
-        `build=${obj.timings_ms.build.avg}/${obj.timings_ms.build.p95}ms ` +
-        `raster=${obj.timings_ms.raster.avg}/${obj.timings_ms.raster.p95}ms ` +
-        `draws=${obj.draw_calls.total_draw_calls}`,
+  const ours = path.join(__dirname, 'macos_runner');
+  for (const file of fs.readdirSync(ours)) {
+    fs.copyFileSync(path.join(ours, file), path.join(project, 'Runner', file));
+  }
+  flutter(APP_DIR, 'build', 'macos', '--profile', '-t', 'lib/main.dart');
+}
+
+/** Runs one scene in a fresh native app and returns the files it wrote. */
+function runSceneInMacosApp(scenarioId, opts) {
+  const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
+  const settings = new URLSearchParams({
+    ...opts.params,
+    mode: comparesPixels ? 'reference' : 'bench',
+    scenario: scenarioId,
+    refFrames: opts.refFrames,
+  });
+  if (opts.warmup != null) settings.set('warmup', opts.warmup);
+  if (opts.measured != null) settings.set('measured', opts.measured);
+  if (opts.minMeasured != null) settings.set('minMeasured', opts.minMeasured);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'flut5-bench-native-'));
+  return new Promise((resolve, reject) => {
+    const app = spawn(macosAppBinary(), [], {
+      env: { ...process.env, BENCH_SETTINGS: settings.toString(), BENCH_RESULTS: folder },
+    });
+    let output = '';
+    app.stdout.on('data', (data) => (output += data));
+    app.stderr.on('data', (data) => (output += data));
+    const timer = setTimeout(() => app.kill('SIGKILL'), 120_000);
+    app.on('exit', (code) => {
+      clearTimeout(timer);
+      const files = new Map(
+        fs.readdirSync(folder).map((name) => [name, fs.readFileSync(path.join(folder, name))]),
       );
+      fs.rmSync(folder, { recursive: true, force: true });
+      if (code === 0 && files.size > 0) resolve(files);
+      else reject(new Error(`the app ended with ${code}: ${output.slice(-1500)}`));
+    });
+  });
+}
+
+async function runMacosMode(opts) {
+  if (!opts.skipBuild) buildMacosApp();
+  const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
+  const results = {};
+  for (const scenarioId of scenariosFor(opts)) {
+    console.log(`[macos_profile:${opts.action}] running ${scenarioId}...`);
+    try {
+      if (comparesPixels) {
+        const images = new Map();
+        for (const [file, png] of await runSceneInMacosApp(scenarioId, opts)) {
+          images.set(path.basename(file, '.png'), png);
+        }
+        results[scenarioId] = saveOrCompareImages(images, 'macos', opts);
+        logImages(results[scenarioId], opts);
+        continue;
+      }
+      const runs = [];
+      for (let i = 0; i < opts.repeat; i++) {
+        const files = await runSceneInMacosApp(scenarioId, opts);
+        const r = JSON.parse(files.get(`${scenarioId}.json`));
+        runs.push(r);
+        console.log(
+          `  fps=${r.fps.avg_fps} (theo=${r.fps.theoretical_fps}) ` +
+          `build=${r.timings_ms.build.avg}/${r.timings_ms.build.p95}ms ` +
+          `raster=${r.timings_ms.raster.avg}/${r.timings_ms.raster.p95}ms ` +
+          `draw=${r.timings_ms.draw.avg}ms draws=${r.draw_calls.total_draw_calls}`,
+        );
+      }
+      results[scenarioId] = medianRun(runs);
+    } catch (err) {
+      console.error(`  FAILED ${scenarioId}: ${err.message.slice(0, 1500)}`);
+      results[scenarioId] = { scenario: scenarioId, status: 'failed', error: err.message.slice(0, 2000) };
     }
   }
   return { results };
@@ -1126,17 +1189,7 @@ async function main() {
   if (opts.note) meta.note = opts.note;
 
   for (const mode of modes) {
-    if (mode === 'macos_profile') {
-      const mac = await runMacosProfile(opts);
-      mergeJsonOut(opts.out, (doc) => {
-        doc.meta = meta;
-        doc.modes = doc.modes || {};
-        doc.modes.macos_profile = { scenarios: mac.results };
-      });
-      continue;
-    }
-
-    const out = await runWebMode(mode, opts);
+    const out = mode === 'macos_profile' ? await runMacosMode(opts) : await runWebMode(mode, opts);
 
     if (opts.action === 'bench') {
       mergeJsonOut(opts.out, (doc) => {
