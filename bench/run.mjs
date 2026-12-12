@@ -47,6 +47,15 @@ const ALL_SCENARIOS = [
   'scroll_container_2000',
 ];
 
+// The parts of the library the scenes above barely touch.
+const FEATURE_SCENARIOS = [
+  'blur_filters_900',
+  'pixelate_filters_1500',
+  'physics_particles_2000',
+  'physics_bodies_200',
+  'text_outlines',
+];
+
 // Seeded random sketches, only ever compared pixel by pixel.
 const FIDELITY_SCENARIOS = ['shapes', 'text', 'images', 'everything', 'containers']
   .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`));
@@ -226,8 +235,14 @@ function startFlutterWebDebugServer(port) {
   });
 }
 
+// CanvasKit and skwasm builds live side by side, so either can be run again
+// with --skip-build.
+function webBuildDir(wasm) {
+  return path.join(APP_DIR, 'build', wasm ? 'web_skwasm' : 'web_canvaskit');
+}
+
 function buildFlutterWeb({ wasm }) {
-  const args = ['build', 'web', '--profile', '-t', 'lib/main.dart'];
+  const args = ['build', 'web', '--profile', '-t', 'lib/main.dart', `--output=${webBuildDir(wasm)}`];
   if (wasm) args.push('--wasm');
   console.log(`[build] flutter ${args.join(' ')}`);
   const res = spawnSync('flutter', args, {
@@ -266,17 +281,17 @@ class CdpClient {
       } else if (msg.method) {
         const fns = this.listeners.get(msg.method);
         if (fns) {
-          for (const fn of [...fns]) fn(msg.params);
+          for (const fn of [...fns]) fn(msg.params, msg.sessionId);
         }
       }
     });
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, sessionId = undefined) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      this.ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
   }
 
@@ -335,6 +350,13 @@ async function launchChrome(cdpPort, { headless = false } = {}) {
     throw new Error('Failed to connect to Chrome DevTools Protocol');
   }
   return { proc, userDataDir, wsUrl: target.webSocketDebuggerUrl };
+}
+
+async function killChrome({ proc, userDataDir }) {
+  try { proc.kill('SIGTERM'); } catch (_) {}
+  await sleep(300);
+  try { proc.kill('SIGKILL'); } catch (_) {}
+  fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 function metricsArrayToMap(metrics) {
@@ -605,8 +627,14 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   };
 
   let oomTriggered = false;
-  const onException = (p) => {
+  const onException = (p, sessionId) => {
     const desc = p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || 'uncaught exception';
+    if (sessionId) {
+      // skwasm's render worker: once it has thrown, nothing is drawn anymore,
+      // and the page never hears of it.
+      if (consoleErrors.length < 20) consoleErrors.push(`WORKER_EXCEPTION: ${desc.split('\n')[0]}`);
+      return;
+    }
     if (!oomTriggered && (desc.includes('memory access out of bounds') || desc.includes('Out of memory'))) {
       oomTriggered = true;
       consoleErrors.push(`PAGE_EXCEPTION: ${desc}`);
@@ -621,7 +649,7 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   cdp.on('Tracing.dataCollected', onTraceData);
   cdp.on('Tracing.tracingComplete', onTraceComplete);
 
-  const timeoutMs = isDebug ? 300_000 : (action === 'reference' || action === 'diff' ? 90_000 : 120_000);
+  const timeoutMs = isDebug ? 300_000 : (action === 'reference' || action === 'diff' ? 90_000 : 45_000);
   const timer = setTimeout(() => {
     doneReject(new Error(`Timeout (${timeoutMs}ms) running ${scenarioId} (${action}); errors: ${consoleErrors.join('; ')}`));
   }, timeoutMs);
@@ -750,12 +778,10 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
     cdp.off('Runtime.exceptionThrown', onException);
     cdp.off('Tracing.dataCollected', onTraceData);
     cdp.off('Tracing.tracingComplete', onTraceComplete);
-    if (profilerActive) {
-      try { await cdp.send('Profiler.stop'); } catch (_) {}
-    }
-    if (tracingActive) {
-      try { await cdp.send('Tracing.end'); } catch (_) {}
-    }
+    // A page that hangs never answers.
+    const answered = (message) => Promise.race([cdp.send(message).catch(() => {}), sleep(2000)]);
+    if (profilerActive) await answered('Profiler.stop');
+    if (tracingActive) await answered('Tracing.end');
   }
 }
 
@@ -765,10 +791,11 @@ async function runWebMode(mode, opts) {
   const backendTag = isWasm ? 'web_skwasm' : 'web_canvaskit';
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
   const scenarios = opts.scenarios ||
-    (comparesPixels ? [...ALL_SCENARIOS, ...FIDELITY_SCENARIOS] : ALL_SCENARIOS);
+    (comparesPixels
+      ? [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...FIDELITY_SCENARIOS]
+      : [...ALL_SCENARIOS, ...FEATURE_SCENARIOS]);
 
   const webPort = await getFreePort();
-  const cdpPort = await getFreePort();
   let debugProc = null;
   let staticServer = null;
   let chrome = null;
@@ -782,22 +809,37 @@ async function runWebMode(mode, opts) {
       if (!opts.skipBuild) {
         buildFlutterWeb({ wasm: isWasm });
       }
-      const webDir = path.join(APP_DIR, 'build', 'web');
+      const webDir = webBuildDir(isWasm);
       const useCoi = isWasm && !opts.noCoi;
       staticServer = await startStaticServer(webDir, webPort, { crossOriginIsolated: useCoi });
       console.log(`[${mode}] serving ${webDir} on 127.0.0.1:${webPort} (COOP/COEP=${useCoi})`);
     }
 
-    chrome = await launchChrome(cdpPort, { headless: opts.headless });
-    cdp = new CdpClient(chrome.wsUrl);
-    await cdp.connect();
-    await cdp.send('Page.enable');
-    await cdp.send('Runtime.enable');
-    await cdp.send('Performance.enable');
-    if (opts.action === 'profile') {
-      await cdp.send('Profiler.enable');
-      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
-    }
+    const closeBrowser = async () => {
+      cdp?.close();
+      cdp = null;
+      if (!chrome) return;
+      await killChrome(chrome);
+      chrome = null;
+    };
+    const openBrowser = async () => {
+      await closeBrowser();
+      chrome = await launchChrome(await getFreePort(), { headless: opts.headless });
+      cdp = new CdpClient(chrome.wsUrl);
+      await cdp.connect();
+      await cdp.send('Page.enable');
+      await cdp.send('Runtime.enable');
+      await cdp.send('Performance.enable');
+      cdp.on('Target.attachedToTarget', ({ sessionId }) => {
+        cdp.send('Runtime.enable', {}, sessionId).catch(() => {});
+      });
+      await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+      if (opts.action === 'profile') {
+        await cdp.send('Profiler.enable');
+        await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+      }
+    };
+    await openBrowser();
 
     const baseUrl = `http://127.0.0.1:${webPort}`;
     const results = {};
@@ -806,7 +848,12 @@ async function runWebMode(mode, opts) {
 
     const repeats = opts.action === 'bench' ? opts.repeat : 1;
     const runsOf = {};
+    let browserIsFresh = true;
     for (const scenarioId of scenarios.flatMap((id) => Array(repeats).fill(id))) {
+      // skwasm rasterizes in a worker that may still be busy with the last
+      // scene, and a failed scene can leave the GPU process that way.
+      if (!browserIsFresh && !comparesPixels) await openBrowser();
+      browserIsFresh = !isWasm;
       console.log(`[${mode}:${opts.action}] running ${scenarioId}...`);
       let res;
       let oomNote = null;
@@ -850,15 +897,13 @@ async function runWebMode(mode, opts) {
             await sleep(300);
             continue;
           }
-        } else if (comparesPixels) {
+        } else {
           // A scene that breaks must not hide the ones after it.
           console.error(`  FAILED ${scenarioId}: ${err.message.slice(0, 400)}`);
-          results[scenarioId] = { error: err.message.slice(0, 2000) };
-          await cdp.send('Page.navigate', { url: 'about:blank' });
-          await sleep(300);
+          results[scenarioId] ??= { scenario: scenarioId, status: 'failed', error: err.message.slice(0, 2000) };
+          await openBrowser();
+          browserIsFresh = true;
           continue;
-        } else {
-          throw err;
         }
       }
       if (res.browserEnv && !browserInfo) {
@@ -893,13 +938,14 @@ async function runWebMode(mode, opts) {
         }
         if (r) {
           console.log(
-            `  fps=${r.fps.avg_fps} (theo=${r.fps.theoretical_fps}) ` +
+            `  fps=${r.fps.avg_fps} (theo=${r.fps.theoretical_fps}${r.fps.ui_fps === undefined ? '' : ` ui=${r.fps.ui_fps}`}) ` +
             `build=${r.timings_ms.build.avg}/${r.timings_ms.build.p95}ms ` +
             `raster=${r.timings_ms.raster.avg}/${r.timings_ms.raster.p95}ms ` +
             `draw=${r.timings_ms.draw.avg}ms ` +
             `draws=${r.draw_calls.total_draw_calls} items=${r.draw_calls.queue_items} ` +
             `gc=${r.memory_gc.gc_count}(${r.memory_gc.gc_total_ms}ms) alloc=${((r.memory_gc.js_allocated_per_frame_bytes || 0) / 1024).toFixed(0)}KB/f` +
-            (oomNote ? ' [SHORT_WINDOW_AFTER_OOM]' : ''),
+            (oomNote ? ' [SHORT_WINDOW_AFTER_OOM]' : '') +
+            (res.consoleErrors.some((e) => e.startsWith('WORKER_EXCEPTION')) ? ' [RENDER_WORKER_CRASHED]' : ''),
           );
           // Validate expected build mode flags.
           if (isDebug && !r.env.kDebugMode) {
@@ -939,12 +985,7 @@ async function runWebMode(mode, opts) {
     return { browser: browserInfo, results, profileSummaries };
   } finally {
     cdp?.close();
-    if (chrome) {
-      try { chrome.proc.kill('SIGTERM'); } catch (_) {}
-      await sleep(300);
-      try { chrome.proc.kill('SIGKILL'); } catch (_) {}
-      fs.rmSync(chrome.userDataDir, { recursive: true, force: true });
-    }
+    if (chrome) await killChrome(chrome);
     if (staticServer) {
       await new Promise((r) => staticServer.close(r));
     }

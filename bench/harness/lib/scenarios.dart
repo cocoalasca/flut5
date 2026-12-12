@@ -5,6 +5,7 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 
+import 'feature_scenarios.dart';
 import 'fidelity_scenarios.dart';
 import 'procedural_assets.dart';
 
@@ -208,7 +209,10 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
 ];
 
 BenchScenarioSpec? findBenchScenario(String id) {
-  for (final spec in benchScenarioCatalog.followedBy(fidelityScenarioCatalog)) {
+  final catalog = benchScenarioCatalog
+      .followedBy(featureScenarioCatalog)
+      .followedBy(fidelityScenarioCatalog);
+  for (final spec in catalog) {
     if (spec.id == id) return spec;
   }
   return null;

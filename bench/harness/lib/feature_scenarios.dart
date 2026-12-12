@@ -1,0 +1,543 @@
+import 'dart:math' as math;
+
+import 'package:flut5/flut5.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'scenarios.dart';
+
+/// Frames kept from the scenes whose picture builds up over time.
+const List<int> _movingCaptureSteps = [0, 12, 30];
+
+/// Scenes for the parts of the library the main ones barely touch: the blur
+/// and pixelate filters, the physics engine, and text turned into points and
+/// grids.
+final List<BenchScenarioSpec> featureScenarioCatalog = [
+  BenchScenarioSpec(
+    id: 'blur_filters_900',
+    title: 'Blur: 300 plain shapes, 60 layered draws, a group of 540',
+    category: 'feature',
+    seed: 21,
+    elementCount: 900,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => BlurBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'pixelate_filters_1500',
+    title: 'Pixelate: 1,000 averaged shapes and text, 500 on a palette',
+    category: 'feature',
+    seed: 22,
+    elementCount: 1500,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => PixelateBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'physics_particles_2000',
+    title: 'Physics: 2,000 colliding particles and 400 springs',
+    category: 'feature',
+    seed: 23,
+    elementCount: 2000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => PhysicsParticlesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'physics_bodies_200',
+    title: 'Physics: 160 polygons, 12 soft bodies, 200 loose particles',
+    category: 'feature',
+    seed: 24,
+    elementCount: 372,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => PhysicsBodiesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'text_outlines',
+    title: 'Text to points every frame, steered grid dots, re-sampled grids',
+    category: 'feature',
+    seed: 25,
+    elementCount: 14,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => TextOutlinesBenchScenario(),
+  ),
+];
+
+/// Blur by each of its routes: a mask filter for shapes with only a plain
+/// fill, a layer per draw for everything else, and one layer for a group.
+class BlurBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _plainShapes = 300;
+  static const int _layeredDraws = 60;
+  static const int _groupedShapes = 540;
+  static const List<double> _radii = [2, 4, 6, 10];
+
+  late List<Offset> _spots;
+  late List<Color> _colors;
+
+  @override
+  String get id => 'blur_filters_900';
+
+  @override
+  int get seed => 21;
+
+  @override
+  int get elementCount => _plainShapes + _layeredDraws + _groupedShapes;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble(), rng.nextDouble()),
+    );
+    _colors = List.generate(
+      12,
+      (_) => Color.fromARGB(
+        120 + rng.nextInt(136),
+        rng.nextInt(256),
+        rng.nextInt(256),
+        rng.nextInt(256),
+      ),
+    );
+  }
+
+  double _xOf(int i, int step) =>
+      _spots[i].dx * width + math.sin(step * 0.05 + i) * 6;
+  double _yOf(int i) => _spots[i].dy * height;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF101820));
+
+    noStroke();
+    for (var i = 0; i < _plainShapes; i++) {
+      blur(_radii[i % _radii.length]);
+      fill(_colors[i % _colors.length]);
+      final x = _xOf(i, step), y = _yOf(i);
+      if (i.isEven) {
+        circle(x, y, 18 + (i % 5) * 8);
+      } else {
+        rect(x, y, 30, 18 + (i % 4) * 6, 4);
+      }
+    }
+
+    for (var i = _plainShapes; i < _plainShapes + _layeredDraws; i++) {
+      blur(_radii[i % _radii.length]);
+      final x = _xOf(i, step), y = _yOf(i);
+      switch (i % 3) {
+        case 0:
+          fill(_colors[i % _colors.length]);
+          stroke(const Color(0xFFFFFFFF));
+          strokeWeight(3);
+          rect(x, y, 48, 32);
+        case 1:
+          stroke(_colors[i % _colors.length]);
+          strokeWeight(5);
+          line(x, y, x + 60, y + 24);
+        default:
+          noStroke();
+          fill(const Color(0xFFFFE08A));
+          textSize(22);
+          text('Blur $i', x, y);
+      }
+    }
+    noBlur();
+
+    beginBlur(5);
+    noStroke();
+    for (var i = _plainShapes + _layeredDraws; i < elementCount; i++) {
+      fill(_colors[i % 4]);
+      circle(_xOf(i, step), _yOf(i), 12);
+    }
+    endBlur();
+  }
+}
+
+/// Pixelate scopes with and without a palette, over the whole canvas.
+class PixelateBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _averagedShapes = 1000;
+  static const int _palettedShapes = 500;
+
+  late List<Offset> _spots;
+  late List<Color> _colors;
+  late List<Color> _blockPalette;
+
+  @override
+  String get id => 'pixelate_filters_1500';
+
+  @override
+  int get seed => 22;
+
+  @override
+  int get elementCount => _averagedShapes + _palettedShapes;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    Color randomColor(int alpha) => Color.fromARGB(
+      alpha,
+      rng.nextInt(256),
+      rng.nextInt(256),
+      rng.nextInt(256),
+    );
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble(), rng.nextDouble()),
+    );
+    _colors = List.generate(16, (i) => randomColor(i.isEven ? 255 : 160));
+    _blockPalette = List.generate(16, (_) => randomColor(255));
+  }
+
+  double _xOf(int i, int step) =>
+      _spots[i].dx * width + math.cos(step * 0.04 + i) * 10;
+  double _yOf(int i, int step) =>
+      _spots[i].dy * height + math.sin(step * 0.04 + i) * 10;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFF3EEE3));
+
+    beginPixelate(8);
+    noStroke();
+    for (var i = 0; i < _averagedShapes; i++) {
+      fill(_colors[i % _colors.length]);
+      final x = _xOf(i, step), y = _yOf(i, step);
+      if (i % 3 == 0) {
+        rect(x, y, 26, 18);
+      } else {
+        circle(x, y, 14 + (i % 4) * 6);
+      }
+    }
+    fill(const Color(0xFF1B1B1B));
+    textSize(64);
+    text('pixels ${step % 10}', width * 0.1, height * 0.4);
+    endPixelate();
+
+    beginPixelate(5, _blockPalette);
+    for (var i = _averagedShapes; i < elementCount; i++) {
+      fill(_colors[i % _colors.length]);
+      circle(_xOf(i, step), _yOf(i, step), 30);
+    }
+    endPixelate();
+  }
+}
+
+/// A closed box of particles that bounce off each other, some on springs.
+///
+/// Steps the engine itself, so a frame is one step whatever the frame rate.
+class PhysicsParticlesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _particles = 2000;
+  static const int _springs = 400;
+  static const List<Color> _colors = [
+    Color(0xFFEF476F),
+    Color(0xFFFFD166),
+    Color(0xFF06D6A0),
+    Color(0xFF118AB2),
+  ];
+
+  final Stopwatch _physicsTime = Stopwatch();
+
+  @override
+  String get id => 'physics_particles_2000';
+
+  @override
+  int get seed => 23;
+
+  @override
+  int get elementCount => _particles;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    physicsEngine
+      ..clear()
+      ..updateTiming = PhysicsUpdateTiming.manual
+      ..setGravity(0.12)
+      ..particleCollision()
+      ..particleRestitution = 0.6
+      ..windowBoundsRestitution = 0.7
+      ..windowBoundsCollision();
+    for (var i = 0; i < _particles; i++) {
+      final particle =
+          physicsEngine.createParticle(
+              20 + rng.nextDouble() * (width - 40),
+              20 + rng.nextDouble() * (height - 40),
+            )
+            ..radius = 3.0 + rng.nextInt(4)
+            ..damping = 0.998;
+      particle.mass = particle.radius * particle.radius;
+      particle.velocity.setValues(
+        rng.nextDouble() * 4 - 2,
+        rng.nextDouble() * 4 - 2,
+        0,
+      );
+    }
+    for (var i = 0; i < _springs; i++) {
+      physicsEngine.createSpring(
+        physicsEngine.particles[i * 2],
+        physicsEngine.particles[i * 2 + 1],
+      );
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    _physicsTime
+      ..reset()
+      ..start();
+    physicsEngine.update();
+    _physicsTime.stop();
+    lastSubTimingsMs = {
+      'physics_update_ms': _physicsTime.elapsedMicroseconds / 1000.0,
+    };
+
+    background(const Color(0xFF0B132B));
+    noStroke();
+    final particles = physicsEngine.particles;
+    for (var i = 0; i < particles.length; i++) {
+      final particle = particles[i];
+      fill(_colors[i & 3]);
+      circle(particle.x, particle.y, particle.radius * 2);
+    }
+  }
+
+  @override
+  void disposeScenario() => physicsEngine.clear();
+}
+
+/// Polygons, soft bodies and loose particles piling up on the floor.
+class PhysicsBodiesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _polygons = 160;
+  static const int _softBodies = 12;
+  static const int _looseParticles = 200;
+
+  final Stopwatch _physicsTime = Stopwatch();
+
+  @override
+  String get id => 'physics_bodies_200';
+
+  @override
+  int get seed => 24;
+
+  @override
+  int get elementCount => _polygons + _softBodies + _looseParticles;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    physicsEngine
+      ..clear()
+      ..updateTiming = PhysicsUpdateTiming.manual
+      ..rotationMode = PhysicsRotationMode.physical
+      ..setGravity(0.15)
+      ..particleCollision()
+      ..particleRestitution = 0.3
+      ..polygonRestitution = 0.2
+      ..windowBoundsRestitution = 0.3
+      ..windowBoundsCollision();
+    double randomX() => 60 + rng.nextDouble() * (width - 120);
+    double randomY() => 60 + rng.nextDouble() * (height - 120);
+    for (var i = 0; i < _polygons; i++) {
+      if (i % 3 == 0) {
+        physicsEngine.createRect(
+          randomX(),
+          randomY(),
+          20.0 + rng.nextInt(30),
+          14.0 + rng.nextInt(20),
+        );
+        continue;
+      }
+      final corners = 3 + rng.nextInt(5);
+      final radius = 12.0 + rng.nextInt(14);
+      physicsEngine.createPolygon(randomX(), randomY(), [
+        for (var corner = 0; corner < corners; corner++)
+          Flut5Vector.fromAngle(corner * 2 * math.pi / corners, radius),
+      ]);
+    }
+    for (var i = 0; i < _softBodies; i++) {
+      if (i.isEven) {
+        physicsEngine.createSoftRect(randomX(), randomY(), 80, 56);
+      } else {
+        physicsEngine.createSoftCircle(randomX(), randomY(), 36);
+      }
+    }
+    for (var i = 0; i < _looseParticles; i++) {
+      physicsEngine.createParticle(randomX(), randomY()).radius =
+          4.0 + rng.nextInt(5);
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    _physicsTime
+      ..reset()
+      ..start();
+    physicsEngine.update();
+    _physicsTime.stop();
+    lastSubTimingsMs = {
+      'physics_update_ms': _physicsTime.elapsedMicroseconds / 1000.0,
+    };
+
+    background(const Color(0xFFFDF6E3));
+    stroke(const Color(0xFF073642));
+    strokeWeight(1.5);
+    for (final polygon in physicsEngine.polygons) {
+      fill(const Color(0xFF2AA198));
+      beginShape();
+      for (final corner in polygon.corners) {
+        vertex(corner.x, corner.y);
+      }
+      endShape(close: true);
+    }
+    noStroke();
+    for (final particle in physicsEngine.particles) {
+      fill(
+        particle.softBody == null
+            ? const Color(0xFFCB4B16)
+            : const Color(0xFF6C71C4),
+      );
+      circle(particle.x, particle.y, particle.radius * 2);
+    }
+  }
+
+  @override
+  void disposeScenario() => physicsEngine.clear();
+}
+
+/// One dot of a sampled character, steering home and away from a point.
+class _GridDot(final Flut5Vector home) {
+  final Flut5Vector position = home.copy();
+  final Flut5Vector velocity = Flut5Vector.zero();
+  final Flut5Vector _away = Flut5Vector.zero();
+
+  void update(Flut5Vector pointer) {
+    _away
+      ..setFrom(home)
+      ..sub(position)
+      ..mult(0.02);
+    velocity.add(_away);
+    final distance = position.dist(pointer);
+    if (distance < 70 && distance > 0) {
+      _away
+        ..setFrom(position)
+        ..sub(pointer)
+        ..setMag((70 - distance) * 0.05);
+      velocity.add(_away);
+    }
+    velocity
+      ..mult(0.92)
+      ..limit(6);
+    position.add(velocity);
+  }
+}
+
+/// Text as geometry, the three ways sketches use it: outline points sampled
+/// every frame, dots steered around the cells of a sampled grid, and grids
+/// sampled again as the text changes.
+///
+/// The "text" is a row of Material icons: their font ships with every
+/// harness build, and naming the icons here keeps them in it.
+class TextOutlinesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _sampledLines = 14;
+  static const int _framesPerText = 10;
+  static const String _family = 'MaterialIcons';
+  static const List<IconData> _icons = [
+    Icons.favorite,
+    Icons.star,
+    Icons.settings,
+    Icons.pets,
+    Icons.palette,
+    Icons.brush,
+    Icons.extension,
+    Icons.ac_unit,
+    Icons.anchor,
+    Icons.cloud,
+    Icons.bolt,
+    Icons.cake,
+  ];
+
+  static String _iconText(int start, int count) => String.fromCharCodes([
+    for (var i = 0; i < count; i++)
+      _icons[(start + i) % _icons.length].codePoint,
+  ]);
+
+  final List<_GridDot> _dots = [];
+  final Flut5Vector _pointer = Flut5Vector.zero();
+
+  @override
+  String get id => 'text_outlines';
+
+  @override
+  int get seed => 25;
+
+  @override
+  int get elementCount => _sampledLines;
+
+  @override
+  Future<void> setupScenario() async {
+    textFont(_family);
+    _dots.clear();
+    final grids = textToCharGrids(
+      _iconText(0, 5),
+      width * 0.08,
+      height * 0.55,
+      args: {Flut5TextArg.fontSize: 220.0, Flut5TextArg.cellSize: 5.0},
+    );
+    for (final grid in grids) {
+      for (final cell in grid.filledCells) {
+        _dots.add(_GridDot(cell.position));
+      }
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFFFF5C9));
+    textFont(_family);
+
+    noFill();
+    stroke(const Color(0xFF1D3557));
+    strokeWeight(1);
+    for (var i = 0; i < _sampledLines; i++) {
+      final points = textToPoints(
+        _iconText(i, 10),
+        20 + (i.isOdd ? width / 2 : 0),
+        height * 0.6 + (i ~/ 2) * 42 + math.sin(step * 0.05 + i) * 4,
+        args: {Flut5TextArg.fontSize: 38.0, Flut5TextArg.sampleFactor: 0.7},
+      );
+      for (final p in points) {
+        point(p.x, p.y);
+      }
+    }
+
+    _pointer.setValues(
+      width * (0.5 + 0.4 * math.sin(step * 0.03)),
+      height * 0.4,
+      0,
+    );
+    stroke(const Color(0xFF940C2E));
+    strokeWeight(3);
+    for (final dot in _dots) {
+      dot.update(_pointer);
+      point(dot.position.x, dot.position.y);
+    }
+
+    // A text that changes now and then, so sampling is paid again.
+    final grid = textToGrid(
+      _iconText(step ~/ _framesPerText, 4),
+      width * 0.6,
+      height * 0.2,
+      args: {Flut5TextArg.fontSize: 120.0, Flut5TextArg.cellSize: 4.0},
+    );
+    noStroke();
+    for (final cell in grid.filledCells) {
+      fill(
+        cell.state == Flut5CellState.edge
+            ? const Color(0xFFE63946)
+            : const Color(0xFF457B9D),
+      );
+      square(cell.anchorX, cell.anchorY, cell.size - 1);
+    }
+  }
+}

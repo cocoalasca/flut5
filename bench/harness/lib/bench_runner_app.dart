@@ -45,6 +45,9 @@ class BenchConfig({
 
   /// See [BenchScenario.glyphShift].
   required final int glyphShift,
+
+  /// Frame rate to hold a benchmark at, or `0` to let it run as fast as it can.
+  required final double frameRateCap,
 }) {
   factory BenchConfig.fromEnvironment() {
     final qp = kIsWeb ? Uri.base.queryParameters : const <String, String>{};
@@ -115,6 +118,7 @@ class BenchConfig({
       trailBatch: readInt('trailBatch', 0),
       trailFactor: readDouble('trailFactor', 0),
       glyphShift: readInt('glyphShift', 0),
+      frameRateCap: readDouble('cap', 0),
     );
   }
 }
@@ -159,6 +163,9 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
   final List<double> _buildMs = [];
   final List<double> _rasterMs = [];
   final List<double> _totalSpanMs = [];
+
+  /// When each measured frame was done on the raster side, in microseconds.
+  final List<int> _rasterFinishUs = [];
   late final TimingsCallback _timingsCallback;
 
   @override
@@ -185,6 +192,7 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
       _buildMs.add(t.buildDuration.inMicroseconds / 1000.0);
       _rasterMs.add(t.rasterDuration.inMicroseconds / 1000.0);
       _totalSpanMs.add(t.totalSpan.inMicroseconds / 1000.0);
+      _rasterFinishUs.add(t.timestampInMicroseconds(ui.FramePhase.rasterFinish));
     }
   }
 
@@ -213,6 +221,7 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
     _buildMs.clear();
     _rasterMs.clear();
     _totalSpanMs.clear();
+    _rasterFinishUs.clear();
 
     _activeSketch = _BenchHostSketch(
       spec: spec,
@@ -232,7 +241,9 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
         build: List<double>.from(_buildMs),
         raster: List<double>.from(_rasterMs),
         totalSpan: List<double>.from(_totalSpanMs),
+        rasterFinishUs: List<int>.from(_rasterFinishUs),
       ),
+      countFinishedFrames: () => _rasterFinishUs.length,
       onFinished: () {
         if (!mounted) return;
         setState(() {
@@ -286,9 +297,13 @@ class _BenchHostSketch({
     List<double> build,
     List<double> raster,
     List<double> totalSpan,
+    List<int> rasterFinishUs,
   })
   Function()
   readTimings,
+
+  /// How many frames of the measured window the raster side has finished.
+  required final int Function() countFinishedFrames,
   required final VoidCallback onFinished,
 }) extends Flut5Sketch {
   late BenchScenario _scenario;
@@ -326,7 +341,7 @@ class _BenchHostSketch({
       _startRefDriver();
     } else {
       // Uncapped frame rate so benchmarks measure real throughput.
-      flut5.frameRateCap = null;
+      flut5.frameRateCap = config.frameRateCap > 0 ? config.frameRateCap : null;
       _pinTrailSettings();
       _warmupWall.start();
     }
@@ -486,7 +501,12 @@ class _BenchHostSketch({
       _measuredCount++;
       _step++;
 
-      final reachedCount = _measuredCount >= config.measuredFrames;
+      // With skwasm this thread runs ahead of the worker that rasterizes, and
+      // the engine drops the frames that worker has no time for. Only the
+      // finished ones say how fast a scene is.
+      final reachedCount =
+          (kIsWasm ? countFinishedFrames() : _measuredCount) >=
+          config.measuredFrames;
       final reachedTime =
           _measuredCount >= config.minMeasuredFrames &&
           _measureWall.elapsedMilliseconds >= config.maxMeasuredMs;
@@ -543,7 +563,10 @@ class _BenchHostSketch({
       timings = readTimings();
     }
     final elapsedSec = _measureWall.elapsedMicroseconds / 1e6;
-    final avgFps = elapsedSec > 0 ? _measuredCount / elapsedSec : 0.0;
+    final uiFps = elapsedSec > 0 ? _measuredCount / elapsedSec : 0.0;
+    final avgFps = kIsWasm
+        ? _finishedFramesPerSecond(timings.rasterFinishUs)
+        : uiFps;
     final buildStats = _stats(timings.build);
     final rasterStats = _stats(timings.raster);
     final totalStats = _stats(timings.totalSpan);
@@ -551,7 +574,7 @@ class _BenchHostSketch({
 
     final avgBuild = (buildStats['avg'] as double);
     final avgRaster = (rasterStats['avg'] as double);
-    final avgFrameWork = kIsWeb
+    final avgFrameWork = kIsWeb && !kIsWasm
         ? (avgBuild + avgRaster)
         : (avgBuild > avgRaster ? avgBuild : avgRaster);
     final theoreticalFps = avgFrameWork > 0 ? 1000.0 / avgFrameWork : 0.0;
@@ -584,6 +607,7 @@ class _BenchHostSketch({
       },
       'fps': {
         'avg_fps': double.parse(avgFps.toStringAsFixed(2)),
+        if (kIsWasm) 'ui_fps': double.parse(uiFps.toStringAsFixed(2)),
         'theoretical_fps': double.parse(theoreticalFps.toStringAsFixed(2)),
       },
       'timings_ms': {
@@ -614,6 +638,12 @@ class _BenchHostSketch({
     // ignore: avoid_print
     print('BENCH_JSON:${jsonEncode(payload)}');
     onFinished();
+  }
+
+  static double _finishedFramesPerSecond(List<int> rasterFinishUs) {
+    if (rasterFinishUs.length < 2) return 0;
+    final spanUs = rasterFinishUs.last - rasterFinishUs.first;
+    return spanUs > 0 ? (rasterFinishUs.length - 1) * 1e6 / spanUs : 0;
   }
 
   @override
