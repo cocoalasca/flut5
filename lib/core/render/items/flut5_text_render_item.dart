@@ -4,9 +4,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
 import 'package:flut5/text/flut5_text_shaping.dart';
 
-import '../flut5_render_item.dart';
 import '../../flut5_shadow.dart';
-import 'flut5_text_dynamic_batch_render_item.dart';
+import '../flut5_glyph_grid.dart';
+import '../flut5_paint_bounds.dart';
+import '../flut5_render_item.dart';
 
 class TextRenderItem({
   required final String text,

@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../../text/flut5_text_cache.dart';
+import '../flut5_shadow.dart';
 import 'flut5_render_item.dart';
 import 'items/flut5_arc_render_item.dart';
 import 'items/flut5_circle_render_item.dart';
@@ -99,3 +101,23 @@ double flut5StrokeReach(Paint stroke, double width) =>
     (stroke.strokeJoin == StrokeJoin.miter
         ? math.max(stroke.strokeMiterLimit, math.sqrt2)
         : math.sqrt2);
+
+/// Everything a block of text can paint, in the coordinates of its layout
+/// [box]: glyphs reaching past their line, a stroke, and a shadow's halo.
+Rect flut5TextInkBox(
+  Rect box,
+  double fontSize,
+  double strokeWidth,
+  Flut5ShadowSpec? shadow,
+) {
+  final ink = box.inflate(
+    fontSize * Flut5TextCache.verticalInkReach + strokeWidth * 2 + 2,
+  );
+  if (shadow == null) return ink;
+  final halo = shadow.blur > 0
+      ? 3 * Shadow.convertRadiusToSigma(shadow.blur)
+      : 0.0;
+  return ink.expandToInclude(
+    ink.shift(shadow.offset).inflate(shadow.spread + halo),
+  );
+}

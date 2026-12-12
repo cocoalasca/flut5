@@ -8,9 +8,8 @@ import '../text/flut5_text_cache.dart';
 import 'flut5_color_resolver.dart';
 import 'flut5_console.dart';
 import 'flut5_engine_colors.dart';
+import 'render/flut5_glyph_grid.dart';
 import 'render/flut5_render_queue.dart';
-import 'render/items/flut5_text_dynamic_batch_render_item.dart'
-    show Flut5GlyphGrid;
 
 /// Immutable descriptor of an active drop shadow.
 ///

@@ -5,8 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../../flut5_console.dart';
+import '../flut5_glyph_grid.dart';
 import '../flut5_render_item.dart';
-import 'flut5_text_dynamic_batch_render_item.dart' show Flut5GlyphGrid;
 
 /// One entry of [ImageAtlasRenderItem]'s padded-copy cache.
 final class _PaddedCopy(

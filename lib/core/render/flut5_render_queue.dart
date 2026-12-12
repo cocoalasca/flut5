@@ -12,6 +12,7 @@ import '../../text/flut5_font.dart';
 import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_dash.dart';
+import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
 import 'flut5_rect_outline.dart';
@@ -58,8 +59,7 @@ export 'items/flut5_multi_line_render_item.dart';
 export 'items/flut5_multi_point_render_item.dart';
 export 'items/flut5_point_render_item.dart';
 export 'items/flut5_rect_render_item.dart';
-export 'items/flut5_text_dynamic_batch_render_item.dart'
-    hide Flut5GlyphGrid, flut5TextInkBox;
+export 'items/flut5_text_dynamic_batch_render_item.dart';
 export 'items/flut5_text_dynamic_render_item.dart';
 export 'items/flut5_text_render_item.dart';
 export 'items/flut5_transform_render_item.dart';
@@ -3285,8 +3285,6 @@ class Flut5RenderQueue() {
     if (text.isEmpty) return;
     _trailReplayCost += _activeShadow != null ? 2 : 1;
 
-    final singlePassStroke = strokePaint != null && fillPaint == null;
-    final dualPass = fillPaint != null && strokePaint != null;
     final canBatch =
         (fillPaint != null || strokePaint != null) &&
         _blurLayer == null &&
@@ -3295,6 +3293,44 @@ class Flut5RenderQueue() {
         strokeGradient == null &&
         (fillPaint == null || _plainPaint(fillPaint)) &&
         (strokePaint == null || _plainPaint(strokePaint));
+
+    final font = Flut5GlyphFont(
+      family: fontFamily,
+      size: fontSize,
+      weight: fontWeight,
+      style: fontStyle,
+      variations: fontVariations,
+      variationKey: fontVariationKey,
+    );
+    Flut5TextDynamicEntry entryAt(
+      double x,
+      double y, {
+      double foldA = 1,
+      double foldB = 0,
+      double foldDx = 0,
+      double foldDy = 0,
+      double foldScale = 1,
+    }) => Flut5TextDynamicEntry(
+      text,
+      x,
+      y,
+      font,
+      textAlign,
+      maxWidth,
+      textLeading,
+      letterSpacing,
+      fillPaint,
+      strokePaint,
+      fillPaint?.color.toARGB32() ?? 0,
+      strokePaint?.color.toARGB32() ?? 0,
+      strokePaint?.strokeWidth ?? 0,
+      _activeShadow,
+      foldA,
+      foldB,
+      foldDx,
+      foldDy,
+      foldScale,
+    );
 
     if (canBatch) {
       _flushPoints();
@@ -3306,32 +3342,14 @@ class Flut5RenderQueue() {
         _flushShapes();
       }
       _pendingTextEntries.add(
-        Flut5TextDynamicEntry(
-          text: text,
-          x: x,
-          y: y,
-          maxWidth: maxWidth,
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          textAlign: textAlign,
-          textLeading: textLeading,
-          letterSpacing: letterSpacing,
-          color: singlePassStroke ? strokePaint.color : fillPaint!.color,
-          paintingStyle: singlePassStroke ? 1 : 0,
-          strokeWidth: (singlePassStroke || dualPass)
-              ? strokePaint.strokeWidth
-              : 0.0,
-          strokeColor: dualPass ? strokePaint.color : null,
+        entryAt(
+          x,
+          y,
           foldA: _foldA,
           foldB: _foldB,
           foldDx: _foldDx,
           foldDy: _foldDy,
           foldScale: _foldScale,
-          shadow: _activeShadow,
-          fontVariations: fontVariations,
-          fontVariationKey: fontVariationKey,
         ),
       );
       return;
@@ -3339,55 +3357,19 @@ class Flut5RenderQueue() {
 
     final hasCanvasShader =
         fillPaint?.shader != null || strokePaint?.shader != null;
+    final Flut5TextDynamicEntry entry;
     if (!_foldHasLinear && !hasCanvasShader) {
-      _addItem(
-        TextDynamicRenderItem(
-          text: text,
-          x: x + _foldDx,
-          y: y + _foldDy,
-          maxWidth: maxWidth,
-          maxHeight: maxHeight,
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          textAlign: textAlign,
-          textLeading: textLeading,
-          letterSpacing: letterSpacing,
-          fillPaint: fillPaint,
-          strokePaint: strokePaint,
-          fillGradient: fillGradient,
-          strokeGradient: strokeGradient,
-          shadow: _activeShadow,
-          fontVariations: fontVariations,
-          fontVariationKey: fontVariationKey,
-        ),
-      );
-      return;
+      entry = entryAt(x + _foldDx, y + _foldDy);
+    } else {
+      _materializeTransforms();
+      entry = entryAt(x, y);
     }
-
-    _materializeTransforms();
     _addItem(
-      TextDynamicRenderItem(
-        text: text,
-        x: x,
-        y: y,
-        maxWidth: maxWidth,
+      TextDynamicRenderItem.of(
+        entry,
         maxHeight: maxHeight,
-        fontFamily: fontFamily,
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        fontStyle: fontStyle,
-        textAlign: textAlign,
-        textLeading: textLeading,
-        letterSpacing: letterSpacing,
-        fillPaint: fillPaint,
-        strokePaint: strokePaint,
         fillGradient: fillGradient,
         strokeGradient: strokeGradient,
-        shadow: _activeShadow,
-        fontVariations: fontVariations,
-        fontVariationKey: fontVariationKey,
       ),
     );
   }
@@ -3533,91 +3515,17 @@ class Flut5RenderQueue() {
     );
   }
 
-  // The paints of the last label queued on its own. Queued paints are never
-  // changed, so labels in one colour can share them — and, by sharing them, the
-  // tint built from them.
-  Paint? _lonePaint;
-  Color? _lonePaintColor;
-  int _lonePaintStyle = 0;
-  double _lonePaintStrokeWidth = 0;
-  Paint? _loneStrokePaint;
-  Color? _loneStrokeColor;
-  double _loneStrokeWidth = 0;
-
-  Paint _lonePaintFor(Flut5TextDynamicEntry entry) {
-    final kept = _lonePaint;
-    if (kept != null &&
-        entry.paintingStyle == _lonePaintStyle &&
-        entry.strokeWidth == _lonePaintStrokeWidth &&
-        entry.color == _lonePaintColor) {
-      return kept;
-    }
-    _lonePaintColor = entry.color;
-    _lonePaintStyle = entry.paintingStyle;
-    _lonePaintStrokeWidth = entry.strokeWidth;
-    return _lonePaint = Paint()
-      ..color = entry.color
-      ..style = entry.paintingStyle == 1
-          ? PaintingStyle.stroke
-          : PaintingStyle.fill
-      ..strokeWidth = entry.strokeWidth;
-  }
-
-  Paint _loneStrokePaintFor(Color color, double strokeWidth) {
-    final kept = _loneStrokePaint;
-    if (kept != null &&
-        strokeWidth == _loneStrokeWidth &&
-        color == _loneStrokeColor) {
-      return kept;
-    }
-    _loneStrokeColor = color;
-    _loneStrokeWidth = strokeWidth;
-    return _loneStrokePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-  }
-
   void _flushText() {
     if (_pendingTextEntries.isEmpty) return;
     _pendingTextBoxes.clear();
     _textBoxesFiled = 0;
     if (_pendingTextEntries.length == 1) {
-      final e = _pendingTextEntries.removeLast();
-      if (e.foldA == 1.0 && e.foldB == 0.0) {
-        final Paint? fillPaint;
-        final Paint? strokePaint;
-        if (e.strokeColor != null) {
-          fillPaint = _lonePaintFor(e);
-          strokePaint = _loneStrokePaintFor(e.strokeColor!, e.strokeWidth);
-        } else {
-          final paint = _lonePaintFor(e);
-          fillPaint = e.paintingStyle == 0 ? paint : null;
-          strokePaint = e.paintingStyle == 1 ? paint : null;
-        }
-        _items.add(
-          TextDynamicRenderItem(
-            text: e.text,
-            x: e.x + e.foldDx,
-            y: e.y + e.foldDy,
-            maxWidth: e.maxWidth,
-            fontFamily: e.fontFamily,
-            fontSize: e.fontSize,
-            fontWeight: e.fontWeight,
-            fontStyle: e.fontStyle,
-            textAlign: e.textAlign,
-            textLeading: e.textLeading,
-            letterSpacing: e.letterSpacing,
-            fillPaint: fillPaint,
-            strokePaint: strokePaint,
-            shadow: e.shadow,
-            fontVariations: e.fontVariations,
-            fontVariationKey: e.fontVariationKey,
-          ),
-        );
-        return;
-      }
-      _items.add(TextDynamicBatchRenderItem(<Flut5TextDynamicEntry>[e]));
+      final entry = _pendingTextEntries.removeLast();
+      _items.add(
+        entry.foldA == 1.0 && entry.foldB == 0.0
+            ? TextDynamicRenderItem.of(entry)
+            : TextDynamicBatchRenderItem([entry]),
+      );
       return;
     }
     _items.add(

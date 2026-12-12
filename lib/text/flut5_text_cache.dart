@@ -11,9 +11,19 @@ import 'flut5_expiring_cache.dart';
 import 'flut5_text_shaping.dart';
 
 import '../core/flut5_console.dart';
+import '../core/flut5_shadow.dart';
+import '../core/render/flut5_glyph_grid.dart';
+import '../core/render/flut5_overlap_index.dart';
+import '../core/render/flut5_paint_bounds.dart';
 import '../core/render/flut5_picture_images.dart';
 
+part 'flut5_glyph_blitter.dart';
 part 'flut5_glyph_font.dart';
+part 'flut5_text_dynamic_entry.dart';
+
+// The fields read for every glyph of every frame are private, with a public
+// getter for other libraries. Debug builds read a private field directly, and
+// a public one through a getter that checks it is set.
 
 /// One laid-out line of dynamic text.
 ///
@@ -22,16 +32,9 @@ part 'flut5_glyph_font.dart';
 /// line is a flat loop with no measurement work. Whitespace still contributes
 /// to [width] and to the offsets of the glyphs that follow it.
 class Flut5TextLine._(
-  /// Drawable glyphs in draw order. Whitespace is excluded (never blitted).
-  /// A glyph is one character, or several the font shapes into one, like an
-  /// "fi" ligature.
-  final List<String> glyphs,
-
-  /// Pen x-offset of each glyph in [glyphs], relative to the line start.
-  final Float64List offsets,
-
-  /// Full advance width of the line, including whitespace.
-  final double width,
+  final List<String> _glyphs,
+  final Float64List _offsets,
+  final double _width,
 
   /// Whether the source line had any characters at all. `false` only for
   /// truly empty lines (e.g. between consecutive `\n`), which still advance
@@ -52,25 +55,39 @@ class Flut5TextLine._(
   ) : this._(glyphs, offsets, width, hasChars, null, 0, null);
 
   // The rasters of [glyphs] as drawn, for the fill pass and the stroke pass
-  // — see [Flut5TextCache.linePass].
-  Flut5LineRasters? _fillRasters;
-  Flut5LineRasters? _strokeRasters;
+  // — see [Flut5TextCache._rastersOf].
+  _LineRasters? _fillRasters;
+  _LineRasters? _strokeRasters;
 
-  /// Whether any glyph is an emoji with colours of its own, which a fill
-  /// must leave alone.
-  final bool hasColorEmoji = glyphs.any(flut5HasColorEmoji);
+  /// Which glyphs are emoji with colours of their own, which a fill must
+  /// leave alone. `null` when none is.
+  final List<bool>? _colorEmoji = _glyphs.any(flut5HasColorEmoji)
+      ? [for (final glyph in _glyphs) flut5HasColorEmoji(glyph)]
+      : null;
+
+  /// Drawable glyphs in draw order. Whitespace is excluded (never blitted).
+  /// A glyph is one character, or several the font shapes into one, like an
+  /// "fi" ligature.
+  List<String> get glyphs => _glyphs;
+
+  /// Pen x-offset of each glyph in [glyphs], relative to the line start.
+  Float64List get offsets => _offsets;
+
+  /// Full advance width of the line, including whitespace.
+  double get width => _width;
 
   /// Internal: width after adding composition-time spacing to this layout.
   double widthWithSpacing(double spacing) => spacing == 0 || _spacingGaps == 0
-      ? width
-      : width + _spacingGaps * spacing;
+      ? _width
+      : _width + _spacingGaps * spacing;
 
   /// Internal: glyph offset after adding composition-time spacing.
   @pragma('vm:prefer-inline')
   double offsetWithSpacing(int index, double spacing) {
-    if (spacing == 0) return offsets[index];
+    final offset = _offsets[index];
+    if (spacing == 0) return offset;
     final position = _spacingIndices?[index] ?? 0;
-    return position == 0 ? offsets[index] : offsets[index] + position * spacing;
+    return position == 0 ? offset : offset + position * spacing;
   }
 
   /// The line's characters in order, whitespace included.
@@ -87,10 +104,9 @@ class Flut5TextLine._(
   }
 }
 
-/// A line's glyph rasters for one pass and density: one slot per glyph and
-/// subpixel phase. Taken with [Flut5TextCache.linePass] and read with
-/// [Flut5TextCache.keptGlyph].
-final class Flut5LineRasters._(
+/// A line's glyph rasters for one pass and density: one place per glyph and
+/// subpixel phase. A raster found here still has to be in the cache.
+final class _LineRasters(
   int glyphCount,
   final double _strokeWidth,
   final double _rasterScale,
@@ -165,14 +181,8 @@ class Flut5CachedText(
   final double blitWidth,
   final double blitHeight, {
 
-  /// How far left of the text's pen origin the raster starts, in logical
-  /// pixels: a whole number of device pixels, so the raster stays on the
-  /// pixel grid when the origin is.
-  final double rasterLeft = 0,
-
-  /// How far above the top of the text's line box the raster starts, for
-  /// the ink that reaches past it: accents, swashes, a thick outline.
-  final double rasterTop = 0,
+  final double _rasterLeft = 0,
+  final double _rasterTop = 0,
 
   /// Pixels of [image] per logical pixel of text.
   final double pixelsPerUnit = 1,
@@ -184,6 +194,17 @@ class Flut5CachedText(
   // advance width used for character spacing
   // image logical width; wider than width when glyphs overhang right
   // shift (logical px) to apply when drawing; non-zero for left overhang
+
+  /// How far left of the text's pen origin the raster starts, in logical
+  /// pixels: a whole number of device pixels, so the raster stays on the
+  /// pixel grid when the origin is.
+  double get rasterLeft => _rasterLeft;
+
+  /// How far above the top of the text's line box the raster starts, for
+  /// the ink that reaches past it: accents, swashes, a thick outline.
+  double get rasterTop => _rasterTop;
+
+  final double _unitsPerPixel = 1 / pixelsPerUnit;
 
   /// This raster's entry in the texture cache, so a caller already holding
   /// the raster can count a use of it without looking it up.
@@ -216,10 +237,18 @@ class Flut5CachedText(
   /// [Flut5TextCache.bakedShadow]. They live and die with the entry.
   Map<Object, Flut5ShadowRaster>? _shadows;
 
-  /// One-entry hot shadow lookup memo (identity-keyed against
-  /// [Flut5ShadowSpec]'s stable bake key) to avoid per-character map hashing.
+  /// The silhouette last asked for, with its key in [_shadows] and the shadow
+  /// it was for: the same object while a sketch leaves its shadow alone, so
+  /// telling it is the same one again takes no hashing.
   Object? _lastShadowKey;
+  Flut5ShadowSpec? _lastShadow;
   Flut5ShadowRaster? _lastShadowRaster;
+
+  void _keepLastShadow(Object? key, Flut5ShadowRaster? raster) {
+    _lastShadowKey = key;
+    _lastShadowRaster = raster;
+    _lastShadow = null;
+  }
 
   /// Shelf-packed glyph atlas slot for batched [Canvas.drawRawAtlas] blits,
   /// or `null` until packed (or if oversized). Managed by [Flut5TextCache].
@@ -251,8 +280,7 @@ class Flut5CachedText(
   void dispose() {
     _disposed = true;
     _atlasSlot = null;
-    _lastShadowKey = null;
-    _lastShadowRaster = null;
+    _keepLastShadow(null, null);
     image.dispose();
     final shadows = _shadows;
     if (shadows == null) return;
@@ -275,7 +303,7 @@ final class _AtlasShelf(
 /// Packs single-glyph white rasters with a transparent [gutter] between slots
 /// so bilinear sampling never bleeds across neighbours. Owned and disposed by
 /// [Flut5TextCache].
-class Flut5GlyphAtlasPage(final int generation) {
+class Flut5GlyphAtlasPage() {
   static const int compactExtent = 1024;
   static const int maxExtent = 4096;
   static const int maxGlyphExtent = 512;
@@ -292,7 +320,6 @@ class Flut5GlyphAtlasPage(final int generation) {
   int _rightStripY = gutter;
   int _compactDoneY = compactExtent;
   int _bottomStripY = compactExtent + gutter;
-  bool _retired = false;
   int _maxUsedX = gutter;
   int _maxUsedY = gutter;
   int _usedPixels = 0;
@@ -312,21 +339,33 @@ class Flut5GlyphAtlasPage(final int generation) {
 
 /// Placement of a [Flut5CachedText] inside a [Flut5GlyphAtlasPage].
 class Flut5GlyphAtlasSlot(
-  final Flut5GlyphAtlasPage page,
-  final double left,
-  final double top,
-  final double right,
-  final double bottom,
-  final int generation, {
+  final Flut5GlyphAtlasPage _page,
+  final double _left,
+  final double _top,
+  final double _right,
+  final double _bottom,
+
+  /// The generation of the atlas it is on. Clearing the atlas starts another,
+  /// which ends every slot there was.
+  final int _generation, {
 
   /// The image the slot's pixels come from, and the part of it they are.
   required final ui.Image raster,
   required final double rasterLeft,
   required final double rasterTop,
-  final double cropLeft = 0.0,
-  final double cropTop = 0.0,
+
+  /// How much was cropped off the left and top of the raster, in logical
+  /// pixels.
+  final double _cropLeft = 0.0,
+  final double _cropTop = 0.0,
 }) {
-  bool get isValid => page.generation == generation && !page._retired;
+  Flut5GlyphAtlasPage get page => _page;
+  double get left => _left;
+  double get top => _top;
+  double get right => _right;
+  double get bottom => _bottom;
+
+  bool get isValid => _generation == Flut5TextCache.instance._atlasGeneration;
 
   /// Whether the page's image holds this slot's pixels. Until it does, the
   /// sprite is drawn from [raster], where the same pixels start at
@@ -373,8 +412,7 @@ class Flut5ShadowRaster(
   /// The silhouette, white, padded on every side of the raster by [pad].
   final ui.Image image,
 
-  /// Logical pixels added on each side of the raster's draw rect.
-  final double pad,
+  final double _pad,
 
   /// Logical size of [image], padding included.
   final Size size, {
@@ -382,6 +420,9 @@ class Flut5ShadowRaster(
   /// Pixels of [image] per logical pixel, matching the source glyph raster.
   final double pixelsPerUnit = 1.0,
 }) {
+  /// Logical pixels added on each side of the raster's draw rect.
+  double get pad => _pad;
+
   late final Rect srcRect = Rect.fromLTWH(
     0,
     0,
@@ -809,10 +850,10 @@ class Flut5TextCache._() {
   void _markDeadSlot(Flut5GlyphAtlasSlot? slot) {
     if (slot == null) return;
     slot._isDead = true;
-    if (slot.generation == _atlasGeneration) {
-      final page = slot.page;
-      page._deadPixels += ((slot.right - slot.left) * (slot.bottom - slot.top))
-          .round();
+    if (slot._generation == _atlasGeneration) {
+      final page = slot._page;
+      page._deadPixels +=
+          ((slot._right - slot._left) * (slot._bottom - slot._top)).round();
       if (page._usedPixels > 0 && page._deadPixels * 2 > page._usedPixels) {
         _atlasNeedsCompaction = true;
       }
@@ -941,7 +982,6 @@ class Flut5TextCache._() {
     for (final page in _atlasPages) {
       page.image?.dispose();
       page.image = null;
-      page._retired = true;
       page._waitingSlots.clear();
       page._drawnSlots.clear();
     }
@@ -1246,7 +1286,7 @@ class Flut5TextCache._() {
 
     Flut5GlyphAtlasPage page;
     if (_atlasPages.isEmpty) {
-      page = Flut5GlyphAtlasPage(_atlasGeneration);
+      page = Flut5GlyphAtlasPage();
       _atlasPages.add(page);
     } else {
       page = _atlasPages.last;
@@ -1300,7 +1340,7 @@ class Flut5TextCache._() {
         _atlasFilledThisFrame = true;
         return null;
       }
-      page = Flut5GlyphAtlasPage(_atlasGeneration)
+      page = Flut5GlyphAtlasPage()
         .._expanded = true
         .._compactDoneY = gutter
         .._rightStripY = gutter
@@ -1366,12 +1406,12 @@ class Flut5TextCache._() {
   static void _drawSlots(Canvas canvas, List<Flut5GlyphAtlasSlot> slots) {
     for (final slot in slots) {
       if (slot._isDead) continue;
-      final width = slot.right - slot.left;
-      final height = slot.bottom - slot.top;
+      final width = slot._right - slot._left;
+      final height = slot._bottom - slot._top;
       canvas.drawImageRect(
         slot.raster,
         Rect.fromLTWH(slot.rasterLeft, slot.rasterTop, width, height),
-        Rect.fromLTWH(slot.left, slot.top, width, height),
+        Rect.fromLTWH(slot._left, slot._top, width, height),
         _atlasCopyPaint,
       );
       slot._isOnPage = true;
@@ -1383,9 +1423,8 @@ class Flut5TextCache._() {
   /// each lands exactly where the engine's own glyph would.
   static const int subpixelPhases = 4;
 
-  /// The rasters [line] keeps for one pass at one density, to read glyph by
-  /// glyph with [keptGlyph].
-  Flut5LineRasters linePass(
+  /// The rasters [line] keeps for one pass at one density.
+  _LineRasters _rastersOf(
     Flut5TextLine line,
     int paintingStyle,
     double strokeWidth,
@@ -1398,28 +1437,13 @@ class Flut5TextCache._() {
         (isFill || kept._strokeWidth == strokeWidth)) {
       return kept;
     }
-    final fresh = Flut5LineRasters._(
-      line.glyphs.length,
-      strokeWidth,
-      rasterScale,
-    );
+    final fresh = _LineRasters(line._glyphs.length, strokeWidth, rasterScale);
     if (isFill) {
       line._fillRasters = fresh;
     } else {
       line._strokeRasters = fresh;
     }
     return fresh;
-  }
-
-  /// The raster [pass] holds for glyph [index] at [phase], counted as used.
-  /// `null` when it hasn't been made yet or has left the cache: then ask
-  /// [lineGlyph].
-  @pragma('vm:prefer-inline')
-  Flut5CachedText? keptGlyph(Flut5LineRasters pass, int index, int phase) {
-    final raster = pass._rasters[index * subpixelPhases + phase];
-    if (raster == null || raster._hasLeftCache) return null;
-    _countUse(raster);
-    return raster;
   }
 
   @pragma('vm:prefer-inline')
@@ -1430,35 +1454,62 @@ class Flut5TextCache._() {
     _cache.touch(raster._entry!);
   }
 
+  /// The raster of [glyph] on its own, as [getOrCreate] makes it.
+  Flut5CachedText _rasterOf(
+    String glyph,
+    Flut5GlyphFont font,
+    int paintingStyle,
+    double strokeWidth,
+    int phase,
+    double rasterScale,
+  ) => getOrCreate(
+    text: glyph,
+    fontFamily: font.family,
+    fontSize: font.size,
+    fontWeight: font.weight,
+    fontStyle: font.style,
+    textLeading: null,
+    align: TextAlign.left,
+    paintingStyle: paintingStyle,
+    strokeWidth: strokeWidth,
+    fontVariations: font.variations,
+    fontVariationKey: font.variationKey,
+    subpixelPhase: phase,
+    rasterScale: rasterScale,
+  );
+
   /// The raster of glyph [index] of [line] for [phase] and [rasterScale],
   /// counted as used. Kept with the line, so a glyph drawn again costs no
   /// key hash.
   Flut5CachedText lineGlyph(
     Flut5TextLine line,
     int index,
-    Flut5GlyphFont font, {
-    required int paintingStyle,
-    required double strokeWidth,
-    required int phase,
-    required double rasterScale,
-  }) {
-    final pass = linePass(line, paintingStyle, strokeWidth, rasterScale);
-    return keptGlyph(pass, index, phase) ??
-        (pass._rasters[index * subpixelPhases + phase] = getOrCreate(
-          text: line.glyphs[index],
-          fontFamily: font.family,
-          fontSize: font.size,
-          fontWeight: font.weight,
-          fontStyle: font.style,
-          textLeading: null,
-          align: TextAlign.left,
-          paintingStyle: paintingStyle,
-          strokeWidth: strokeWidth,
-          fontVariations: font.variations,
-          fontVariationKey: font.variationKey,
-          subpixelPhase: phase,
-          rasterScale: rasterScale,
-        ));
+    Flut5GlyphFont font,
+    int paintingStyle,
+    double strokeWidth,
+    int phase,
+    double rasterScale,
+  ) {
+    final rasters = _rastersOf(
+      line,
+      paintingStyle,
+      strokeWidth,
+      rasterScale,
+    )._rasters;
+    final place = index * subpixelPhases + phase;
+    final kept = rasters[place];
+    if (kept != null && !kept._hasLeftCache) {
+      _countUse(kept);
+      return kept;
+    }
+    return rasters[place] = _rasterOf(
+      line._glyphs[index],
+      font,
+      paintingStyle,
+      strokeWidth,
+      phase,
+      rasterScale,
+    );
   }
 
   /// The rasters [line] last drew for the fill pass ([paintingStyle] `0`) or
@@ -2074,8 +2125,7 @@ class Flut5TextCache._() {
     final shadows = text._shadows ??= <Object, Flut5ShadowRaster>{};
     final hit = shadows[key];
     if (hit != null) {
-      text._lastShadowKey = key;
-      text._lastShadowRaster = hit;
+      text._keepLastShadow(key, hit);
       return hit;
     }
 
@@ -2108,16 +2158,14 @@ class Flut5TextCache._() {
       final oldestKey = shadows.keys.first;
       final oldest = shadows.remove(oldestKey)!;
       if (identical(oldestKey, text._lastShadowKey)) {
-        text._lastShadowKey = null;
-        text._lastShadowRaster = null;
+        text._keepLastShadow(null, null);
       }
       text._shadowBytes -= oldest.bytes;
       _cacheBytes -= oldest.bytes;
       _droppedShadows.add(oldest);
     }
     shadows[key] = raster;
-    text._lastShadowKey = key;
-    text._lastShadowRaster = raster;
+    text._keepLastShadow(key, raster);
     text._shadowBytes += raster.bytes;
     _cacheBytes += raster.bytes;
     // Newest, so a byte overflow evicts other entries first — this one is

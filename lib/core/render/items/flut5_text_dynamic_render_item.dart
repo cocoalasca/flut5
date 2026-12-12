@@ -1,27 +1,19 @@
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
 
-import '../flut5_render_item.dart';
 import '../../flut5_shadow.dart';
-import 'flut5_text_dynamic_batch_render_item.dart';
+import '../flut5_paint_bounds.dart';
+import '../flut5_render_item.dart';
 
-class TextDynamicRenderItem({
-  required final String text,
-  required final double x,
-  required final double y,
-  final double? maxWidth,
+/// Dynamic text in an item of its own: a label with no other text around it,
+/// or text a batch can't take because of a gradient, a box to clip it to or a
+/// paint an atlas can't apply.
+class TextDynamicRenderItem.of(
+  final Flut5TextDynamicEntry _entry, {
   final double? maxHeight,
-  required final String fontFamily,
-  required final double fontSize,
-  required final FontWeight fontWeight,
-  required final FontStyle fontStyle,
-  required final TextAlign textAlign,
-  required final double? textLeading,
-  final double? letterSpacing,
-  final Paint? fillPaint,
-  final Paint? strokePaint,
 
   /// When non-null, the shader is built against the full text block bounds at
   /// draw time rather than using the pre-baked shader in [fillPaint].
@@ -30,26 +22,142 @@ class TextDynamicRenderItem({
   /// When non-null, the shader is built against the full text block bounds at
   /// draw time rather than using the pre-baked shader in [strokePaint].
   final Gradient? strokeGradient,
+}) extends Flut5RenderItem {
+  TextDynamicRenderItem({
+    required String text,
+    required double x,
+    required double y,
+    double? maxWidth,
+    double? maxHeight,
+    required String fontFamily,
+    required double fontSize,
+    required FontWeight fontWeight,
+    required FontStyle fontStyle,
+    required TextAlign textAlign,
+    required double? textLeading,
+    double? letterSpacing,
+    Paint? fillPaint,
+    Paint? strokePaint,
+    Gradient? fillGradient,
+    Gradient? strokeGradient,
+    Flut5ShadowSpec? shadow,
+    List<FontVariation>? fontVariations,
+    String fontVariationKey = '',
+  }) : this.of(
+         Flut5TextDynamicEntry(
+           text,
+           x,
+           y,
+           Flut5GlyphFont(
+             family: fontFamily,
+             size: fontSize,
+             weight: fontWeight,
+             style: fontStyle,
+             variations: fontVariations,
+             variationKey: fontVariationKey,
+           ),
+           textAlign,
+           maxWidth,
+           textLeading,
+           letterSpacing,
+           fillPaint,
+           strokePaint,
+           fillPaint?.color.toARGB32() ?? 0,
+           strokePaint?.color.toARGB32() ?? 0,
+           strokePaint?.strokeWidth ?? 0,
+           shadow,
+           1,
+           0,
+           0,
+           0,
+           1,
+         ),
+         maxHeight: maxHeight,
+         fillGradient: fillGradient,
+         strokeGradient: strokeGradient,
+       );
 
-  /// Drop shadow drawn beneath the text, or `null` for none.
-  final Flut5ShadowSpec? shadow,
+  String get text => _entry.text;
+  double get x => _entry.x + _entry.foldDx;
+  double get y => _entry.y + _entry.foldDy;
+  double? get maxWidth => _entry.maxWidth;
+  String get fontFamily => _entry.font.family;
+  double get fontSize => _entry.font.size;
+  FontWeight get fontWeight => _entry.font.weight;
+  FontStyle get fontStyle => _entry.font.style;
 
   /// Active variable-font axes for rasterization, or `null` when default.
-  final List<FontVariation>? fontVariations,
+  List<FontVariation>? get fontVariations => _entry.fontVariations;
 
   /// Canonical cache-key string for [fontVariations] (`''` when unused).
-  final String fontVariationKey = '',
-}) extends Flut5RenderItem {
-  /// GPU tint paints for the stroke and fill passes, rebuilt only when the
-  /// source paint changes — see [_GlyphTint].
-  static final _strokeTint = _GlyphTint();
-  static final _fillTint = _GlyphTint();
+  String get fontVariationKey => _entry.fontVariationKey;
+  TextAlign get textAlign => _entry.textAlign;
+  double? get textLeading => _entry.textLeading;
+  double? get letterSpacing => _entry.letterSpacing;
+  Paint? get fillPaint => _entry.fillPaint;
+  Paint? get strokePaint => _entry.strokePaint;
 
-  /// Untinted blit paint used inside a gradient layer — white glyph pixels
-  /// land on the offscreen as-is to act as the srcIn mask. `filterQuality`
-  /// is stamped from [Flut5TextCache.textBlitQuality] in [execute].
-  static final Paint _maskPaint = Paint();
+  /// Drop shadow drawn beneath the text, or `null` for none.
+  Flut5ShadowSpec? get shadow => _entry.shadow;
 
+  /// Whether nothing but solid colours and a shadow is asked for, as a batch
+  /// draws it too.
+  bool get _isPlain =>
+      maxHeight == null &&
+      fillGradient == null &&
+      strokeGradient == null &&
+      (fillPaint == null || Flut5GlyphAtlasBlitter.isPlainPaint(fillPaint!)) &&
+      (strokePaint == null ||
+          Flut5GlyphAtlasBlitter.isPlainPaint(strokePaint!));
+
+  /// The laid-out text block, as sizes a scroll-mode container. Memoized —
+  /// items are immutable once queued. See [Flut5RenderItem.bounds].
+  @override
+  late final Rect? bounds = _computeBounds();
+
+  Rect _computeBounds() {
+    final block = _entry.layoutBounds();
+    final height = maxHeight;
+    if (height == null) return block;
+    return Rect.fromLTRB(
+      block.left,
+      block.top,
+      block.right,
+      block.top + height,
+    );
+  }
+
+  /// Everything this text can paint: its block grown by what glyphs reach
+  /// past it, its stroke, and its shadow.
+  @override
+  late final Rect? inkBounds = flut5TextInkBox(
+    bounds!,
+    fontSize,
+    _entry.strokeWidth,
+    shadow,
+  );
+
+  @override
+  bool get keepsCanvasTransform => true;
+
+  @override
+  void execute(Canvas canvas) {
+    if (text.isEmpty) return;
+    if (_isPlain) {
+      Flut5GlyphAtlasBlitter.instance.drawEntry(canvas, _entry);
+    } else {
+      _LineByLinePainter(canvas, this, _entry).paint();
+    }
+  }
+}
+
+/// Draws an item's text one line at a time, with the layers, the clip and the
+/// paints of its own that it needs in between.
+final class _LineByLinePainter(
+  final Canvas _canvas,
+  final TextDynamicRenderItem _item,
+  final Flut5TextDynamicEntry _entry,
+) {
   /// Gradient overlay paint. Its `shader` and `blendMode` are set per draw.
   static final Paint _gradientOverlayPaint = Paint();
 
@@ -71,683 +179,240 @@ class TextDynamicRenderItem({
     return _shaderCache[key] = gradient.createShader(bounds);
   }
 
-  /// The last paint [_canAtlasPaint] said yes to. Queued paints are immutable
-  /// snapshots, so its identity stands for its content.
-  static Paint? _lastAtlasPaint;
+  final Flut5GlyphAtlasBlitter _blitter = Flut5GlyphAtlasBlitter.instance;
+  final List<Flut5TextLine> _lines = _entry.lines;
+  final double _lineHeight = _entry.lineHeight;
+  late final double _rasterScale;
 
-  static bool _canAtlasPaint(Paint paint) {
-    if (identical(paint, _lastAtlasPaint)) return true;
-    final canAtlas =
-        paint.blendMode == ui.BlendMode.srcOver &&
-        paint.shader == null &&
-        paint.maskFilter == null &&
-        paint.colorFilter == null &&
-        paint.imageFilter == null;
-    if (canAtlas) _lastAtlasPaint = paint;
-    return canAtlas;
+  /// What is painted of each line, from the bottom up.
+  late final List<_TextPass> _passes = [
+    if (_item.strokePaint case final paint?)
+      _TextPass(1, paint.strokeWidth, paint, _item.strokeGradient),
+    if (_item.fillPaint case final paint?)
+      _TextPass(0, 0, paint, _item.fillGradient),
+  ];
+
+  // The box a gradient without one of its own spans: that of the text's ink.
+  // Only its size goes into the shader, so text that moves keeps it.
+  Rect? _gradientBounds;
+  double _gradientLeft = 0;
+
+  /// The top of each line, added up line by line as in every other text
+  /// route, so that they all round to the same pixels.
+  late final Float64List _tops = _addUpTops();
+
+  Float64List _addUpTops() {
+    final tops = Float64List(_lines.length);
+    var top = _item.y;
+    for (var l = 0; l < tops.length; l++) {
+      tops[l] = top;
+      top += _lineHeight;
+    }
+    return tops;
   }
 
-  static Paint _maskPaintForGlyphs() => _maskPaint;
+  void paint() {
+    if (_lines.isEmpty) return;
+    _rasterScale = _blitter.beginLines(_canvas, _entry.font, _entry.spacing);
+    final maxHeight = _item.maxHeight;
+    if (_item.fillGradient != null || _item.strokeGradient != null) {
+      _measureGradient();
+    } else if (maxHeight == null && _entry.shadow == null) {
+      _blitter.countStyles(_entry);
+    }
+    if (maxHeight != null) {
+      _canvas.save();
+      _canvas.clipRect(
+        Rect.fromLTWH(
+          _item.x,
+          _item.y,
+          _item.maxWidth ?? double.infinity,
+          maxHeight,
+        ),
+      );
+    }
+    final lineCount = _linesThatFit();
+    _queueShadows(lineCount);
+    if (_passes.length == 1 && _passes.single.isGradient) {
+      // With nothing painted between its lines, one layer holds them all.
+      _drawGradient(_passes.single, 0, lineCount);
+    } else {
+      _drawPasses(lineCount);
+    }
+    _blitter.flush(_canvas);
+    if (maxHeight != null) _canvas.restore();
+  }
 
-  // With no wrapping, spacing changes offsets and alignment but never line
-  // breaks. Reuse the zero-spacing layout and keep the exact animated value
-  // in composition. Wrapped text retains the spacing-dependent layout path.
-  double get _compositionSpacing => maxWidth == null ? letterSpacing ?? 0 : 0;
+  /// How many lines fit into the item's `maxHeight`.
+  int _linesThatFit() {
+    final maxHeight = _item.maxHeight;
+    if (maxHeight == null) return _lines.length;
+    final top = _item.y;
+    for (var l = 0; l < _lines.length; l++) {
+      if (_tops[l] - top + _lineHeight > maxHeight) return l;
+    }
+    return _lines.length;
+  }
 
-  double _lineWidth(Flut5TextLine line) =>
-      line.widthWithSpacing(_compositionSpacing);
+  /// Queues the shadow of every line. They go beneath all of the text, so a
+  /// lower line's blurred shadow can never land on top of the previous line,
+  /// as in static text and CSS. An outline on its own casts an outlined one.
+  void _queueShadows(int lineCount) {
+    final shadow = _entry.shadow;
+    if (shadow == null) return;
+    final isOutline = _entry.fillPaint == null && _entry.strokePaint != null;
+    final style = isOutline ? 1 : 0;
+    final strokeWidth = isOutline ? _entry.strokeWidth : 0.0;
+    for (var l = 0; l < lineCount; l++) {
+      final line = _lines[l];
+      final x = _startOf(line), y = _tops[l];
+      _blitter.drawShadow(_canvas, line, x, y, style, strokeWidth, shadow);
+    }
+  }
 
-  late final Flut5GlyphFont _font = Flut5GlyphFont(
-    family: fontFamily,
-    size: fontSize,
-    weight: fontWeight,
-    style: fontStyle,
-    variations: fontVariations,
-    variationKey: fontVariationKey,
-  );
+  /// Draws each line's outline and then its letters, line after line, so
+  /// lines that overlap stack the way they are read.
+  void _drawPasses(int lineCount) {
+    for (var l = 0; l < lineCount; l++) {
+      final line = _lines[l];
+      for (final pass in _passes) {
+        if (pass.isGradient) {
+          _drawGradient(pass, l, l + 1);
+        } else {
+          _blitter.drawLine(
+            _canvas,
+            line,
+            _startOf(line),
+            _tops[l],
+            pass.style,
+            pass.strokeWidth,
+            pass.paint,
+          );
+        }
+      }
+    }
+  }
 
-  Rect _lineInkBounds(
-    Flut5TextCache cache,
-    Flut5TextLine line,
-    double lineHeight,
-    int paintingStyle,
-    double strokeWidth,
-    double rasterScale,
-  ) {
-    double left = 0.0;
-    final lineWidth = _lineWidth(line);
-    final spacing = _compositionSpacing;
-    double right = lineWidth;
-    var hasInk = false;
+  /// Draws lines [start] up to [end] of [pass] in a layer: their glyphs as a
+  /// mask, then the gradient into it.
+  void _drawGradient(_TextPass pass, int start, int end) {
+    Rect? ink;
+    for (var l = start; l < end; l++) {
+      final line = _lines[l];
+      if (line.glyphs.isEmpty) continue;
+      final box = _inkOf(
+        line,
+        pass.style,
+        pass.strokeWidth,
+      ).shift(Offset(_startOf(line), _tops[l]));
+      ink = ink == null ? box : ink.expandToInclude(box);
+    }
+    if (ink == null) return;
 
-    for (int i = 0; i < line.glyphs.length; i++) {
-      final cached = cache.lineGlyph(
+    _blitter.flush(_canvas);
+    final paint = pass.paint;
+    final layer = ink.inflate(_layerPad);
+    _layerPaint
+      ..colorFilter = null
+      ..blendMode = paint.blendMode
+      ..maskFilter = paint.maskFilter
+      ..imageFilter = paint.imageFilter;
+    _canvas.saveLayer(layer, _layerPaint);
+    for (var l = start; l < end; l++) {
+      final line = _lines[l];
+      final x = _startOf(line), y = _tops[l];
+      _blitter.drawMask(_canvas, line, x, y, pass.style, pass.strokeWidth);
+    }
+    _blitter.flush(_canvas);
+
+    final gradient = pass.gradient;
+    _gradientOverlayPaint.blendMode = ui.BlendMode.srcIn;
+    if (gradient != null) {
+      _gradientOverlayPaint.shader = _shaderFor(gradient, _gradientBounds!);
+      _canvas.save();
+      _canvas.translate(_gradientLeft, _item.y);
+      _canvas.drawRect(
+        layer.shift(Offset(-_gradientLeft, -_item.y)),
+        _gradientOverlayPaint,
+      );
+      _canvas.restore();
+    } else {
+      _gradientOverlayPaint.shader = paint.shader;
+      _canvas.drawRect(layer, _gradientOverlayPaint);
+    }
+    _canvas.restore();
+  }
+
+  /// How far a layer has to reach past the text's box for its ink.
+  late final double _layerPad =
+      _entry.font.size * Flut5TextCache.verticalInkReach +
+      (_entry.strokePaint?.strokeWidth ?? 0) * 2 +
+      2;
+
+  double _startOf(Flut5TextLine line) => _entry.startXOf(line) + _entry.foldDx;
+
+  void _measureGradient() {
+    Rect? box;
+    for (final line in _lines) {
+      if (!line.hasChars) continue;
+      Rect? ink;
+      if (_item.fillGradient != null) ink = _inkOf(line, 0, 0);
+      final strokePaint = _item.strokePaint;
+      if (_item.strokeGradient != null && strokePaint != null) {
+        final outline = _inkOf(line, 1, strokePaint.strokeWidth);
+        ink = ink == null ? outline : ink.expandToInclude(outline);
+      }
+      ink ??= Rect.fromLTWH(0, 0, _widthOf(line), _lineHeight);
+      ink = ink.shift(Offset(_startOf(line), 0));
+      box = box == null ? ink : box.expandToInclude(ink);
+    }
+    if (box == null) return;
+    _gradientLeft = box.left;
+    _gradientBounds = Rect.fromLTWH(
+      0,
+      0,
+      box.width,
+      _lineHeight * _lines.length,
+    );
+  }
+
+  double _widthOf(Flut5TextLine line) => line.widthWithSpacing(_entry.spacing);
+
+  /// The box of [line] from its pen's start, grown by the glyphs that reach
+  /// past its sides.
+  Rect _inkOf(Flut5TextLine line, int style, double strokeWidth) {
+    final cache = Flut5TextCache.instance;
+    final font = _entry.font;
+    final spacing = _entry.spacing;
+    var left = 0.0;
+    var right = _widthOf(line);
+    for (var i = 0; i < line.glyphs.length; i++) {
+      final raster = cache.lineGlyph(
         line,
         i,
-        _font,
-        paintingStyle: paintingStyle,
-        strokeWidth: strokeWidth,
-        phase: 0,
-        rasterScale: rasterScale,
+        font,
+        style,
+        strokeWidth,
+        0,
+        _rasterScale,
       );
-      final glyphLeft = line.offsetWithSpacing(i, spacing) - cached.leftPad;
-      final glyphRight = glyphLeft + cached.drawWidth;
-      if (!hasInk) {
-        left = glyphLeft < 0.0 ? glyphLeft : 0.0;
-        right = glyphRight > lineWidth ? glyphRight : lineWidth;
-        hasInk = true;
-      } else {
-        if (glyphLeft < left) left = glyphLeft;
-        if (glyphRight > right) right = glyphRight;
-      }
+      final glyphLeft = line.offsetWithSpacing(i, spacing) - raster.leftPad;
+      final glyphRight = glyphLeft + raster.drawWidth;
+      if (glyphLeft < left) left = glyphLeft;
+      if (glyphRight > right) right = glyphRight;
     }
-
-    return Rect.fromLTWH(left, 0, right - left, lineHeight);
-  }
-
-  double _alignedX(double originalX, double lineWidth) {
-    if (textAlign == TextAlign.center) return originalX - lineWidth / 2;
-    if (textAlign == TextAlign.right || textAlign == TextAlign.end) {
-      return originalX - lineWidth;
-    }
-    return originalX;
-  }
-
-  List<Flut5TextLine> get _layoutLines =>
-      Flut5TextCache.instance.linesOf(_font, text, letterSpacing, maxWidth);
-
-  // Composition-time: [textLeading] when set, else the font's own line height
-  // from the metrics cache, as fetching a texture would take a slot per size.
-  double get _lineHeight => textLeading != null
-      ? fontSize * textLeading!
-      : Flut5TextCache.instance.lineHeightOf(_font);
-
-  /// The laid-out text block, as sizes a scroll-mode container. Memoized —
-  /// items are immutable once queued. See [Flut5RenderItem.bounds].
-  @override
-  late final Rect? bounds = _computeBounds();
-
-  Rect _computeBounds() {
-    final lines = _layoutLines;
-    var left = double.infinity, right = double.negativeInfinity;
-    for (final line in lines) {
-      final width = _lineWidth(line);
-      final start = _alignedX(x, width);
-      if (start < left) left = start;
-      if (start + width > right) right = start + width;
-    }
-    if (left > right) left = right = x;
-    final height = maxHeight ?? lines.length * _lineHeight;
-    return Rect.fromLTRB(left, y, right, y + height);
-  }
-
-  /// Everything this text can paint: its block grown by what glyphs reach
-  /// past it, its stroke, and its shadow.
-  @override
-  late final Rect? inkBounds = flut5TextInkBox(
-    bounds!,
-    fontSize,
-    strokePaint?.strokeWidth ?? 0,
-    shadow,
-  );
-
-  /// Whether this draw has no shadow, gradient or box to clip it to, as the
-  /// platform's text renderer needs, before looking at its paints.
-  bool get _mayDrawNatively =>
-      maxHeight == null &&
-      shadow == null &&
-      fillGradient == null &&
-      strokeGradient == null;
-
-  /// Whether the paints are solid colours, as the platform's text renderer
-  /// needs too.
-  bool get _hasPlainPaints =>
-      (fillPaint == null || _canAtlasPaint(fillPaint!)) &&
-      (strokePaint == null || _canAtlasPaint(strokePaint!));
-
-  /// Draws every line through the platform's text renderer, each line's
-  /// stroke beneath its fill, as the cached route layers them.
-  void _paintNatively(Canvas canvas) {
-    final spacing = _compositionSpacing;
-    final strokeForeground = strokePaint == null
-        ? null
-        : (Paint()
-            ..color = strokePaint!.color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = strokePaint!.strokeWidth);
-    final fillForeground = fillPaint == null
-        ? null
-        : (Paint()..color = fillPaint!.color);
-    if (maxWidth == null) {
-      Flut5GlyphAtlasBlitter.paintUnwrappedNatively(
-        canvas,
-        text,
-        _font,
-        foregrounds: [?strokeForeground, ?fillForeground],
-        x: x,
-        y: y,
-        spacing: spacing,
-        align: textAlign,
-        lineHeight: () => _lineHeight,
-      );
-      return;
-    }
-    final lines = _layoutLines;
-    final lineHeight = _lineHeight;
-    var cursorY = y;
-    for (final line in lines) {
-      if (line.glyphs.isNotEmpty) {
-        final startX = _alignedX(x, _lineWidth(line));
-        for (final foreground in [strokeForeground, fillForeground]) {
-          if (foreground == null) continue;
-          Flut5GlyphAtlasBlitter.paintLineNatively(
-            canvas,
-            line,
-            _font,
-            foreground: foreground,
-            startX: startX,
-            y: cursorY,
-            spacing: letterSpacing ?? 0,
-          );
-        }
-      }
-      cursorY += lineHeight;
-    }
-  }
-
-  /// Queues and draws one laid-out line: a plain colour or gradient mask goes
-  /// through the glyph atlas, a shadow through its own pass, and paints an
-  /// atlas can't apply glyph by glyph with [paint].
-  void _drawGlyphs(
-    Canvas canvas,
-    Flut5TextCache cache,
-    Flut5GlyphGrid grid,
-    double rasterScale,
-    Flut5TextLine line,
-    double startX,
-    double y,
-    Paint Function()? paint,
-    int paintingStyle,
-    double strokeWidth, {
-    Flut5ShadowSpec? shadow,
-    Paint? sourcePaint,
-    bool isMask = false,
-  }) {
-    if (line.glyphs.isEmpty) return;
-    final spacing = _compositionSpacing;
-    if (shadow != null) {
-      Flut5GlyphAtlasBlitter.drawShadowLine(
-        canvas,
-        cache,
-        line,
-        _font,
-        grid,
-        shadow: shadow,
-        paintingStyle: paintingStyle,
-        strokeWidth: strokeWidth,
-        rasterScale: rasterScale,
-        startX: startX,
-        y: y,
-        spacing: spacing,
-      );
-    } else {
-      Flut5GlyphAtlasBlitter.drawLine(
-        canvas,
-        cache,
-        line,
-        _font,
-        grid,
-        paintingStyle: paintingStyle,
-        strokeWidth: strokeWidth,
-        rasterScale: rasterScale,
-        startX: startX,
-        y: y,
-        spacing: spacing,
-        spriteColor: isMask ? null : sourcePaint?.color.toARGB32(),
-        directPaint: paint!,
-        useAtlas:
-            isMask || (sourcePaint != null && _canAtlasPaint(sourcePaint)),
-      );
-    }
-    Flut5GlyphAtlasBlitter.flush(canvas);
-  }
-
-  @override
-  bool get keepsCanvasTransform => true;
-
-  @override
-  void execute(Canvas canvas) {
-    if (text.isEmpty) return;
-
-    final cache = Flut5TextCache.instance;
-    final FilterQuality glyphQuality = cache.textBlitQuality;
-    _maskPaint.filterQuality = glyphQuality;
-
-    final grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
-    final requestedScale = grid.canvasScale;
-    final rasterScale = cache.rasterScaleOf(_font, requestedScale);
-    Flut5GlyphAtlasBlitter.setQuality(glyphQuality);
-
-    // Decided before any layout: text that goes native doesn't need one.
-    if (_mayDrawNatively) {
-      // Both passes are asked, so each counts as seen this frame.
-      final fillGoesNative =
-          fillPaint != null &&
-          cache.drawsNatively(_font, 0, 0, rasterScale, requestedScale);
-      final strokeGoesNative =
-          strokePaint != null &&
-          cache.drawsNatively(
-            _font,
-            1,
-            strokePaint!.strokeWidth,
-            rasterScale,
-            requestedScale,
-          );
-      if ((fillGoesNative || strokeGoesNative) && _hasPlainPaints) {
-        _paintNatively(canvas);
-        return;
-      }
-    }
-
-    final lineHeight = _lineHeight;
-
-    // Unwrapped layouts exclude animated spacing from the cache key (split on
-    // ligature-bearing runs when spacing is non-zero). Wrapped layouts still
-    // bake spacing in because it determines line breaks.
-    final lines = _layoutLines;
-
-    if (lines.isEmpty) return;
-
-    // How far a pass's layer has to reach past the layout box for its ink.
-    final layerPad =
-        fontSize * Flut5TextCache.verticalInkReach +
-        (strokePaint?.strokeWidth ?? 0) * 2 +
-        2;
-
-    // When auto-bounds gradients are active, compute a size-only rect so the
-    // cache key is position-independent. gradientOriginX tracks where that
-    // (0,0) local space sits on the canvas for the translate below.
-    Rect? gradientBounds;
-    double gradientOriginX = 0;
-    // Keep only measurements, never texture references: drawing may evict
-    // glyph images under a small cache budget. These lists live for one draw
-    // and are allocated only when auto-bounds gradients need a first pass.
-    final fillInkBounds = fillGradient == null
-        ? null
-        : List<Rect?>.filled(lines.length, null);
-    final strokeInkBounds = strokeGradient == null
-        ? null
-        : List<Rect?>.filled(lines.length, null);
-    if (fillGradient != null || strokeGradient != null) {
-      Rect? visualBounds;
-      for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-        final line = lines[lineIndex];
-        if (!line.hasChars) continue;
-        final lineStartX = _alignedX(x, _lineWidth(line));
-        Rect? localBounds;
-        if (fillInkBounds != null) {
-          final ink = _lineInkBounds(
-            cache,
-            line,
-            lineHeight,
-            0,
-            0,
-            rasterScale,
-          );
-          fillInkBounds[lineIndex] = ink;
-          localBounds = ink;
-        }
-        if (strokeInkBounds != null && strokePaint != null) {
-          final ink = _lineInkBounds(
-            cache,
-            line,
-            lineHeight,
-            1,
-            strokePaint!.strokeWidth,
-            rasterScale,
-          );
-          strokeInkBounds[lineIndex] = ink;
-          localBounds = localBounds == null
-              ? ink
-              : localBounds.expandToInclude(ink);
-        }
-        final lineBounds =
-            (localBounds ?? Rect.fromLTWH(0, 0, _lineWidth(line), lineHeight))
-                .shift(Offset(lineStartX, 0));
-        visualBounds = visualBounds == null
-            ? lineBounds
-            : visualBounds.expandToInclude(lineBounds);
-      }
-      if (visualBounds != null) {
-        gradientOriginX = visualBounds.left;
-        gradientBounds = Rect.fromLTWH(
-          0,
-          0,
-          visualBounds.width,
-          lineHeight * lines.length,
-        );
-      }
-    }
-
-    // ── Phase 2: Render ────────────────────────────────────────────────
-
-    final bool clip = maxHeight != null;
-    if (clip) {
-      canvas.save();
-      canvas.clipRect(
-        Rect.fromLTWH(x, y, maxWidth ?? double.infinity, maxHeight!),
-      );
-    }
-
-    double cursorY = y;
-
-    // ── Shadow pass (under every line) ──
-    // All line shadows draw before any glyphs, so a lower line's blurred
-    // shadow can never land on top of the previous line's text — matching the
-    // static TextRenderItem (whole block shadowed beneath everything) and CSS.
-    // Re-blits each line's glyphs recolored to the shadow color and blurred,
-    // reusing the raster the text itself draws (fill when filled, else
-    // stroke), so no new cache entry is created — a blurred shadow bakes its
-    // silhouette onto that entry — and an outline-only text casts an outline
-    // shadow.
-    final shadowSpec = shadow;
-    if (shadowSpec != null) {
-      final bool shadowStroke = fillPaint == null && strokePaint != null;
-      for (final line in lines) {
-        if (maxHeight != null && (cursorY - y + lineHeight) > maxHeight!) break;
-        if (line.glyphs.isEmpty) {
-          cursorY += lineHeight;
-          continue;
-        }
-        _drawGlyphs(
-          canvas,
-          cache,
-          grid,
-          rasterScale,
-          line,
-          _alignedX(x, _lineWidth(line)),
-          cursorY,
-          null,
-          shadowStroke ? 1 : 0,
-          shadowStroke ? strokePaint!.strokeWidth : 0.0,
-          shadow: shadowSpec,
-        );
-        cursorY += lineHeight;
-      }
-      cursorY = y;
-    }
-
-    // Collapse single-pass gradient text across all visible lines into ONE
-    // saveLayer instead of one saveLayer per line. When both stroke and fill
-    // are active we keep per-line stroke-under-fill ordering when lines could
-    // vertically overlap, preserving exact overlap fidelity.
-    final bool strokeIsGradient =
-        strokePaint != null &&
-        (strokePaint!.shader != null || strokeGradient != null);
-    final bool fillIsGradient =
-        fillPaint != null &&
-        (fillPaint!.shader != null || fillGradient != null);
-
-    if ((strokeIsGradient && fillPaint == null) ||
-        (fillIsGradient && strokePaint == null)) {
-      final bool isStroke = strokeIsGradient;
-      final Paint activePaint = isStroke ? strokePaint! : fillPaint!;
-      final Gradient? activeGradient = isStroke ? strokeGradient : fillGradient;
-      final List<Rect?>? precomputedInk = isStroke
-          ? strokeInkBounds
-          : fillInkBounds;
-      final int style = isStroke ? 1 : 0;
-      final double sw = isStroke ? strokePaint!.strokeWidth : 0.0;
-
-      Rect? unionBounds;
-      double cy = y;
-      for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-        final line = lines[lineIndex];
-        if (maxHeight != null && (cy - y + lineHeight) > maxHeight!) break;
-        if (line.glyphs.isNotEmpty) {
-          final lineStartX = _alignedX(x, _lineWidth(line));
-          final localInk =
-              precomputedInk?[lineIndex] ??
-              _lineInkBounds(cache, line, lineHeight, style, sw, rasterScale);
-          final lb = localInk.shift(Offset(lineStartX, cy));
-          unionBounds = unionBounds == null
-              ? lb
-              : unionBounds.expandToInclude(lb);
-        }
-        cy += lineHeight;
-      }
-
-      if (unionBounds != null) {
-        final layerBounds = unionBounds.inflate(layerPad);
-        _layerPaint
-          ..colorFilter = null
-          ..blendMode = activePaint.blendMode
-          ..maskFilter = activePaint.maskFilter
-          ..imageFilter = activePaint.imageFilter;
-        canvas.saveLayer(layerBounds, _layerPaint);
-
-        cy = y;
-        for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-          final line = lines[lineIndex];
-          if (maxHeight != null && (cy - y + lineHeight) > maxHeight!) break;
-          if (line.glyphs.isNotEmpty) {
-            final lineStartX = _alignedX(x, _lineWidth(line));
-            _drawGlyphs(
-              canvas,
-              cache,
-              grid,
-              rasterScale,
-              line,
-              lineStartX,
-              cy,
-              _maskPaintForGlyphs,
-              style,
-              sw,
-              isMask: true,
-            );
-          }
-          cy += lineHeight;
-        }
-
-        if (activeGradient != null) {
-          _gradientOverlayPaint
-            ..shader = _shaderFor(activeGradient, gradientBounds!)
-            ..blendMode = ui.BlendMode.srcIn;
-          canvas.save();
-          canvas.translate(gradientOriginX, y);
-          canvas.drawRect(
-            layerBounds.shift(Offset(-gradientOriginX, -y)),
-            _gradientOverlayPaint,
-          );
-          canvas.restore();
-        } else {
-          _gradientOverlayPaint
-            ..shader = activePaint.shader
-            ..blendMode = ui.BlendMode.srcIn;
-          canvas.drawRect(layerBounds, _gradientOverlayPaint);
-        }
-        canvas.restore();
-      }
-      if (clip) canvas.restore();
-      return;
-    }
-
-    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-      final line = lines[lineIndex];
-      if (maxHeight != null && (cursorY - y + lineHeight) > maxHeight!) break;
-      if (line.glyphs.isEmpty) {
-        // Empty or whitespace-only line — nothing to blit, just advance.
-        cursorY += lineHeight;
-        continue;
-      }
-
-      final double lineStartX = _alignedX(x, _lineWidth(line));
-
-      // ── Stroke pass (bottom) ──
-      if (strokePaint != null) {
-        if (strokePaint!.shader != null || strokeGradient != null) {
-          final localInkBounds =
-              strokeInkBounds?[lineIndex] ??
-              _lineInkBounds(
-                cache,
-                line,
-                lineHeight,
-                1,
-                strokePaint!.strokeWidth,
-                rasterScale,
-              );
-          final lineBounds = localInkBounds
-              .shift(Offset(lineStartX, cursorY))
-              .inflate(layerPad);
-          _layerPaint
-            ..colorFilter = null
-            ..blendMode = strokePaint!.blendMode
-            ..maskFilter = strokePaint!.maskFilter
-            ..imageFilter = strokePaint!.imageFilter;
-          canvas.saveLayer(lineBounds, _layerPaint);
-
-          _drawGlyphs(
-            canvas,
-            cache,
-            grid,
-            rasterScale,
-            line,
-            lineStartX,
-            cursorY,
-            _maskPaintForGlyphs,
-            1,
-            strokePaint!.strokeWidth,
-            isMask: true,
-          );
-
-          if (strokeGradient != null) {
-            _gradientOverlayPaint
-              ..shader = _shaderFor(strokeGradient!, gradientBounds!)
-              ..blendMode = ui.BlendMode.srcIn;
-            canvas.save();
-            canvas.translate(gradientOriginX, y);
-            canvas.drawRect(
-              lineBounds.shift(Offset(-gradientOriginX, -y)),
-              _gradientOverlayPaint,
-            );
-            canvas.restore();
-          } else {
-            _gradientOverlayPaint
-              ..shader = strokePaint!.shader
-              ..blendMode = ui.BlendMode.srcIn;
-            canvas.drawRect(lineBounds, _gradientOverlayPaint);
-          }
-          canvas.restore();
-        } else {
-          _drawGlyphs(
-            canvas,
-            cache,
-            grid,
-            rasterScale,
-            line,
-            lineStartX,
-            cursorY,
-            () => _strokeTint.of(strokePaint!, glyphQuality),
-            1,
-            strokePaint!.strokeWidth,
-            sourcePaint: strokePaint,
-          );
-        }
-      }
-
-      // ── Fill pass (top) ──
-      if (fillPaint != null) {
-        if (fillPaint!.shader != null || fillGradient != null) {
-          final localInkBounds =
-              fillInkBounds?[lineIndex] ??
-              _lineInkBounds(cache, line, lineHeight, 0, 0.0, rasterScale);
-          final lineBounds = localInkBounds
-              .shift(Offset(lineStartX, cursorY))
-              .inflate(layerPad);
-          _layerPaint
-            ..colorFilter = null
-            ..blendMode = fillPaint!.blendMode
-            ..maskFilter = fillPaint!.maskFilter
-            ..imageFilter = fillPaint!.imageFilter;
-          canvas.saveLayer(lineBounds, _layerPaint);
-
-          _drawGlyphs(
-            canvas,
-            cache,
-            grid,
-            rasterScale,
-            line,
-            lineStartX,
-            cursorY,
-            _maskPaintForGlyphs,
-            0,
-            0.0,
-            isMask: true,
-          );
-
-          if (fillGradient != null) {
-            _gradientOverlayPaint
-              ..shader = _shaderFor(fillGradient!, gradientBounds!)
-              ..blendMode = ui.BlendMode.srcIn;
-            canvas.save();
-            canvas.translate(gradientOriginX, y);
-            canvas.drawRect(
-              lineBounds.shift(Offset(-gradientOriginX, -y)),
-              _gradientOverlayPaint,
-            );
-            canvas.restore();
-          } else {
-            _gradientOverlayPaint
-              ..shader = fillPaint!.shader
-              ..blendMode = ui.BlendMode.srcIn;
-            canvas.drawRect(lineBounds, _gradientOverlayPaint);
-          }
-          canvas.restore();
-        } else {
-          _drawGlyphs(
-            canvas,
-            cache,
-            grid,
-            rasterScale,
-            line,
-            lineStartX,
-            cursorY,
-            () => _fillTint.of(fillPaint!, glyphQuality),
-            0,
-            0.0,
-            sourcePaint: fillPaint,
-          );
-        }
-      }
-
-      cursorY += lineHeight;
-    }
-
-    if (clip) {
-      canvas.restore();
-    }
+    return Rect.fromLTWH(left, 0, right - left, _lineHeight);
   }
 }
 
-/// The tint paint for one text pass: [of]'s source colour applied to the
-/// white glyph raster, with its blend mode and filters. Rebuilt only when
-/// the source paint or the glyph quality changes — queued paints are
-/// immutable snapshots, so identity stands for content, and the colour
-/// filter is a native object not worth rebuilding on every draw.
-class _GlyphTint() {
-  Paint? _source;
-  FilterQuality? _quality;
-  final Paint _paint = Paint();
+/// The letters of a text, or their outline, and what colours them.
+final class _TextPass(
+  final int style,
+  final double strokeWidth,
+  final Paint paint,
 
-  Paint of(Paint source, FilterQuality quality) {
-    if (identical(source, _source) && quality == _quality) return _paint;
-    _source = source;
-    _quality = quality;
-    return _paint
-      ..colorFilter = ColorFilter.mode(source.color, ui.BlendMode.srcIn)
-      ..blendMode = source.blendMode
-      ..maskFilter = source.maskFilter
-      ..imageFilter = source.imageFilter
-      ..filterQuality = quality;
-  }
+  /// The gradient to fit to the text, when [paint] has no shader for it.
+  final Gradient? gradient,
+) {
+  bool get isGradient => paint.shader != null || gradient != null;
 }

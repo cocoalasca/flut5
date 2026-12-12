@@ -1,0 +1,972 @@
+part of 'flut5_text_cache.dart';
+
+/// Draws text from cached glyph rasters, as sprites of the shared atlas
+/// pages: one `Canvas.drawRawAtlas` call for each run on the same page.
+///
+/// Glyphs are queued in the order they are painted and leave together with
+/// [flush]. Skia and Impeller copy the arrays they are given, so one blitter
+/// and its buffers serve every draw.
+///
+/// Part of the text cache's library because its loops run for every glyph of
+/// every frame. What they read there are private fields, which debug builds
+/// read directly; the public ones go through a checked getter.
+final class Flut5GlyphAtlasBlitter._() {
+  /// The one blitter all text draws through.
+  static final Flut5GlyphAtlasBlitter instance = Flut5GlyphAtlasBlitter._();
+
+  final Flut5TextCache _cache = Flut5TextCache.instance;
+
+  // ── Queued sprites ────────────────────────────────────────────────────
+
+  Float32List _transforms = Float32List(128 * 4);
+  Float32List _rects = Float32List(128 * 4);
+  Int32List _colors = Int32List(128);
+  int _queued = 0;
+  Flut5GlyphAtlasPage? _page;
+
+  /// Whether the queued sprites are tinted to their colours. Off, they stay
+  /// white, as a mask for a gradient.
+  bool _isTinted = true;
+
+  // The queued sprites the page's image doesn't hold yet: their places in
+  // the queue, and their slots.
+  final List<int> _waitingSprites = [];
+  final List<Flut5GlyphAtlasSlot> _waitingSlots = [];
+
+  final Paint _atlasPaint = Paint();
+
+  /// Draws the queued sprites.
+  void flush(Canvas canvas) {
+    final page = _page;
+    if (_queued > 0 && page != null) {
+      if (_waitingSprites.isEmpty) {
+        _drawSprites(canvas, page.image!, 0, _queued);
+      } else {
+        if (_cache.commitPageFor(page, _waitingSprites.length)) {
+          _drawSprites(canvas, page.image!, 0, _queued);
+        } else {
+          _drawAroundWaitingSprites(canvas, page);
+        }
+        _waitingSprites.clear();
+        _waitingSlots.clear();
+      }
+    }
+    _queued = 0;
+    _page = null;
+  }
+
+  /// Draws the queued sprites from [start] up to [end] out of [image].
+  void _drawSprites(Canvas canvas, ui.Image image, int start, int end) {
+    canvas.drawRawAtlas(
+      image,
+      Float32List.sublistView(_transforms, start * 4, end * 4),
+      Float32List.sublistView(_rects, start * 4, end * 4),
+      _isTinted ? Int32List.sublistView(_colors, start, end) : null,
+      _isTinted ? BlendMode.modulate : null,
+      null,
+      _atlasPaint,
+    );
+  }
+
+  /// Draws the queued sprites in order, those still waiting for their page
+  /// from the raster their pixels come from.
+  void _drawAroundWaitingSprites(Canvas canvas, Flut5GlyphAtlasPage page) {
+    var drawn = 0;
+    for (var i = 0; i < _waitingSprites.length; i++) {
+      final slot = _waitingSlots[i];
+      // The page may have been redrawn since, to free rasters.
+      if (slot._isOnPage) continue;
+      final sprite = _waitingSprites[i];
+      if (sprite > drawn) _drawSprites(canvas, page.image!, drawn, sprite);
+      final offset = sprite * 4;
+      _rects[offset] = slot.rasterLeft;
+      _rects[offset + 1] = slot.rasterTop;
+      _rects[offset + 2] = slot.rasterLeft + slot._right - slot._left;
+      _rects[offset + 3] = slot.rasterTop + slot._bottom - slot._top;
+      _drawSprites(canvas, slot.raster, sprite, sprite + 1);
+      drawn = sprite + 1;
+    }
+    if (drawn < _queued) _drawSprites(canvas, page.image!, drawn, _queued);
+  }
+
+  /// Makes room for [sprites] more, so a loop that queues them needn't look.
+  void _reserveSprites(int sprites) {
+    final needed = _queued + sprites;
+    if (needed <= _colors.length) return;
+    var capacity = _colors.length * 2;
+    while (capacity < needed) {
+      capacity *= 2;
+    }
+    _transforms = Float32List(capacity * 4)
+      ..setRange(0, _queued * 4, _transforms);
+    _rects = Float32List(capacity * 4)..setRange(0, _queued * 4, _rects);
+    _colors = Int32List(capacity)..setRange(0, _queued, _colors);
+  }
+
+  /// Queues the pixels of [slot], each [unitsPerPixel] large, with their top
+  /// left corner at ([x], [y]) on the canvas.
+  void _queueSprite(
+    Canvas canvas,
+    Flut5GlyphAtlasSlot slot,
+    double unitsPerPixel,
+    double x,
+    double y,
+    int color,
+  ) {
+    final page = slot._page;
+    if (!identical(page, _page)) {
+      if (_queued > 0) flush(canvas);
+      _page = page;
+    }
+    final sprite = _queued++;
+    if (!slot._isOnPage) {
+      _waitingSprites.add(sprite);
+      _waitingSlots.add(slot);
+    }
+    final offset = sprite * 4;
+    final transforms = _transforms;
+    transforms[offset] = _foldA * unitsPerPixel;
+    transforms[offset + 1] = _foldB * unitsPerPixel;
+    transforms[offset + 2] = x;
+    transforms[offset + 3] = y;
+    final rects = _rects;
+    rects[offset] = slot._left;
+    rects[offset + 1] = slot._top;
+    rects[offset + 2] = slot._right;
+    rects[offset + 3] = slot._bottom;
+    _colors[sprite] = color;
+  }
+
+  // ── Where the text being queued goes ──────────────────────────────────
+  // Set for each block of text and read for each of its glyphs.
+
+  late Flut5GlyphGrid _grid;
+  late Flut5GlyphFont _font;
+
+  /// The part of the transform that isn't on the canvas: a rotation and
+  /// scale, then a move.
+  double _foldA = 1;
+  double _foldB = 0;
+  double _foldDx = 0;
+  double _foldDy = 0;
+
+  double _spacing = 0;
+  double _requestedScale = 1;
+  double _rasterScale = 1;
+
+  /// Whether glyphs land upright on the device's pixels, and so are placed
+  /// on whole ones.
+  bool _isAligned = false;
+
+  /// Reads how [canvas] stands, before text is drawn on it.
+  void _begin(Canvas canvas) {
+    final cache = _cache;
+    _grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
+    _atlasPaint.filterQuality = cache.textBlitQuality;
+  }
+
+  void _place(
+    Flut5GlyphFont font,
+    double spacing,
+    double foldA,
+    double foldB,
+    double foldDx,
+    double foldDy,
+    double foldScale,
+  ) {
+    final grid = _grid;
+    _font = font;
+    _spacing = spacing;
+    _foldA = foldA;
+    _foldB = foldB;
+    _foldDx = foldDx;
+    _foldDy = foldDy;
+    _requestedScale = foldScale * grid.canvasScale;
+    _rasterScale = _cache.rasterScaleOf(font, _requestedScale);
+    _isAligned = grid.isAligned(foldA, foldB);
+  }
+
+  void _placeEntry(Flut5TextDynamicEntry entry) => _place(
+    entry._font,
+    entry.spacing,
+    entry._foldA,
+    entry._foldB,
+    entry._foldDx,
+    entry._foldDy,
+    entry._foldScale,
+  );
+
+  // ── Whole blocks of text ──────────────────────────────────────────────
+
+  final Flut5OverlapIndex _groupBoxes = Flut5OverlapIndex();
+
+  /// Draws [entries] one over the other.
+  void drawBatch(Canvas canvas, List<Flut5TextDynamicEntry> entries) {
+    _begin(canvas);
+    if (_cache._atlasPages.length > 1 && _anyIsLayered(entries)) {
+      _queueGrouped(canvas, entries);
+    } else {
+      for (var e = 0; e < entries.length; e++) {
+        _queueEntry(canvas, entries[e]);
+      }
+    }
+    flush(canvas);
+  }
+
+  /// Draws [entry] on its own.
+  void drawEntry(Canvas canvas, Flut5TextDynamicEntry entry) {
+    _begin(canvas);
+    _queueEntry(canvas, entry);
+    flush(canvas);
+  }
+
+  static bool _anyIsLayered(List<Flut5TextDynamicEntry> entries) {
+    for (var e = 0; e < entries.length; e++) {
+      if (entries[e]._isLayered) return true;
+    }
+    return false;
+  }
+
+  /// Queues [entry] in the order it is painted: its shadow, then each line's
+  /// outline and letters.
+  void _queueEntry(Canvas canvas, Flut5TextDynamicEntry entry) {
+    _placeEntry(entry);
+    final shadow = entry._shadow;
+    if (shadow == null) {
+      if (_goesNative(entry)) {
+        flush(canvas);
+        _paintNatively(canvas, entry);
+        return;
+      }
+    } else {
+      _queueShadow(canvas, entry, shadow);
+    }
+    _queueGlyphs(canvas, entry, entry._strokePaint, entry._fillPaint);
+  }
+
+  /// Queues [entries] so that those not touching each other are drawn layer
+  /// by layer: all their shadows, all their outlines, all their letters. The
+  /// layers tend to sit on atlas pages of their own, and every change of page
+  /// is another call.
+  void _queueGrouped(Canvas canvas, List<Flut5TextDynamicEntry> entries) {
+    var start = 0;
+    final boxes = _groupBoxes..clear();
+    for (var e = 0; e < entries.length; e++) {
+      final entry = entries[e];
+      if (entry._shadow == null) {
+        // Asked before the entry's box is: text that is drawn natively
+        // doesn't need the layout that takes.
+        _placeEntry(entry);
+        if (_goesNative(entry)) {
+          _queueGroup(canvas, entries, start, e);
+          flush(canvas);
+          _placeEntry(entry);
+          _paintNatively(canvas, entry);
+          start = e + 1;
+          boxes.clear();
+          continue;
+        }
+      }
+      final box = entry.inkBounds();
+      if (boxes.overlaps(box.left, box.top, box.right, box.bottom)) {
+        _queueGroup(canvas, entries, start, e);
+        start = e;
+        boxes.clear();
+      }
+      boxes.add(box.left, box.top, box.right, box.bottom);
+    }
+    _queueGroup(canvas, entries, start, entries.length);
+    boxes.clear();
+  }
+
+  void _queueGroup(
+    Canvas canvas,
+    List<Flut5TextDynamicEntry> entries,
+    int start,
+    int end,
+  ) {
+    for (var e = start; e < end; e++) {
+      final entry = entries[e];
+      final shadow = entry._shadow;
+      if (shadow == null) continue;
+      _placeEntry(entry);
+      _queueShadow(canvas, entry, shadow);
+    }
+    for (var e = start; e < end; e++) {
+      final entry = entries[e];
+      if (!_hasOutlineApart(entry)) continue;
+      _placeEntry(entry);
+      _queueGlyphs(canvas, entry, entry._strokePaint, null);
+    }
+    for (var e = start; e < end; e++) {
+      final entry = entries[e];
+      _placeEntry(entry);
+      final stroke = _hasOutlineApart(entry) ? null : entry._strokePaint;
+      _queueGlyphs(canvas, entry, stroke, entry._fillPaint);
+    }
+  }
+
+  /// Whether the outline of [entry] can be drawn ahead of its letters. Not
+  /// with several lines, where a line's outline goes over the letters of the
+  /// line before.
+  static bool _hasOutlineApart(Flut5TextDynamicEntry entry) =>
+      entry._strokePaint != null &&
+      entry._fillPaint != null &&
+      entry.lines.length == 1;
+
+  /// Queues the glyphs of [entry], each line first in [stroke] and then in
+  /// [fill], whichever are given.
+  void _queueGlyphs(
+    Canvas canvas,
+    Flut5TextDynamicEntry entry,
+    Paint? stroke,
+    Paint? fill,
+  ) {
+    final lines = entry.lines;
+    var y = entry._y;
+    for (var l = 0; l < lines.length; l++) {
+      if (l > 0) y += entry.lineHeight;
+      final line = lines[l];
+      final x = entry.startXOf(line);
+      if (stroke != null) {
+        final width = entry._strokeWidth, color = entry._strokeArgb;
+        _queueLine(canvas, line, x, y, 1, width, color, stroke, null);
+      }
+      if (fill != null) {
+        _queueLine(canvas, line, x, y, 0, 0, entry._fillArgb, fill, null);
+      }
+    }
+  }
+
+  /// Queues [shadow] under all lines of [entry]: that of its letters, or of
+  /// its outline when it is only that.
+  void _queueShadow(
+    Canvas canvas,
+    Flut5TextDynamicEntry entry,
+    Flut5ShadowSpec shadow,
+  ) {
+    final style = entry._fillPaint == null ? 1 : 0;
+    final strokeWidth = style == 0 ? 0.0 : entry._strokeWidth;
+    final lines = entry.lines;
+    var y = entry._y;
+    for (var l = 0; l < lines.length; l++) {
+      if (l > 0) y += entry.lineHeight;
+      final line = lines[l];
+      final x = entry.startXOf(line);
+      _queueShadowLine(canvas, line, x, y, style, strokeWidth, shadow);
+    }
+  }
+
+  // ── Single lines ──────────────────────────────────────────────────────
+
+  /// Starts text that is drawn line by line because it needs layers, a clip
+  /// or a paint of its own in between. Returns the density its glyphs are
+  /// rasterized at. The caller ends with [flush], and calls it before
+  /// anything else is drawn.
+  double beginLines(Canvas canvas, Flut5GlyphFont font, double spacing) {
+    _begin(canvas);
+    _place(font, spacing, 1, 0, 0, 0, 1);
+    return _rasterScale;
+  }
+
+  /// Has the styles of [entry] count as seen this frame, without being asked
+  /// to draw them natively: its paint wouldn't allow that.
+  void countStyles(Flut5TextDynamicEntry entry) => _goesNative(entry);
+
+  /// Queues [line] with its pen starting at ([x], [y]), as [paint] colours
+  /// it. A paint an atlas can't apply is drawn with glyph by glyph.
+  void drawLine(
+    Canvas canvas,
+    Flut5TextLine line,
+    double x,
+    double y,
+    int paintingStyle,
+    double strokeWidth,
+    Paint paint,
+  ) {
+    _setTinted(canvas, true);
+    if (isPlainPaint(paint)) {
+      final color = paint.color.toARGB32();
+      _queueLine(
+        canvas,
+        line,
+        x,
+        y,
+        paintingStyle,
+        strokeWidth,
+        color,
+        paint,
+        null,
+      );
+    } else {
+      _drawLineAlone(canvas, line, x, y, paintingStyle, strokeWidth, paint);
+    }
+  }
+
+  /// Queues [line] in white, for a layer to mask a gradient with.
+  void drawMask(
+    Canvas canvas,
+    Flut5TextLine line,
+    double x,
+    double y,
+    int paintingStyle,
+    double strokeWidth,
+  ) {
+    _setTinted(canvas, false);
+    _queueLine(
+      canvas,
+      line,
+      x,
+      y,
+      paintingStyle,
+      strokeWidth,
+      0xFFFFFFFF,
+      null,
+      null,
+    );
+  }
+
+  /// Queues the shadow of [line].
+  void drawShadow(
+    Canvas canvas,
+    Flut5TextLine line,
+    double x,
+    double y,
+    int paintingStyle,
+    double strokeWidth,
+    Flut5ShadowSpec shadow,
+  ) {
+    _setTinted(canvas, true);
+    _queueShadowLine(canvas, line, x, y, paintingStyle, strokeWidth, shadow);
+  }
+
+  void _setTinted(Canvas canvas, bool isTinted) {
+    if (isTinted == _isTinted) return;
+    flush(canvas);
+    _isTinted = isTinted;
+  }
+
+  /// Queues the glyphs of [line] with its pen starting at ([startX], [y]),
+  /// tinted to [color].
+  ///
+  /// [paint] or [shadow] is where the colour comes from, for the glyphs the
+  /// atlas can't take.
+  void _queueLine(
+    Canvas canvas,
+    Flut5TextLine line,
+    double startX,
+    double y,
+    int paintingStyle,
+    double strokeWidth,
+    int color,
+    Paint? paint,
+    Flut5ShadowSpec? shadow,
+  ) {
+    final glyphCount = line._glyphs.length;
+    if (glyphCount == 0) return;
+    _reserveSprites(glyphCount);
+    final cache = _cache;
+    final rasters = cache
+        ._rastersOf(line, paintingStyle, strokeWidth, _rasterScale)
+        ._rasters;
+    final atlasGeneration = cache._atlasGeneration;
+    final offsets = line._offsets;
+    final spacing = _spacing;
+    final foldA = _foldA, foldB = _foldB;
+    final foldDx = _foldDx, foldDy = _foldDy;
+    final grid = _grid;
+    final isAligned = _isAligned;
+    final snappedY = isAligned ? grid.snapY(foldA * y + foldDy) : 0.0;
+    final colorEmoji = paintingStyle == 0 && paint != null
+        ? line._colorEmoji
+        : null;
+    for (var i = 0; i < glyphCount; i++) {
+      final offset = spacing == 0
+          ? offsets[i]
+          : line.offsetWithSpacing(i, spacing);
+      final penX = startX + offset;
+      var snappedX = 0.0;
+      var phase = 0;
+      if (isAligned) {
+        snappedX = grid.snapX(foldA * penX + foldDx);
+        phase = grid.phase;
+      }
+      final place = i * Flut5TextCache.subpixelPhases + phase;
+      var raster = rasters[place];
+      if (raster == null || raster._hasLeftCache) {
+        raster = rasters[place] = cache._rasterOf(
+          line._glyphs[i],
+          _font,
+          paintingStyle,
+          strokeWidth,
+          phase,
+          _rasterScale,
+        );
+      } else {
+        cache._countUse(raster);
+      }
+      var slot = raster._atlasSlot;
+      if (slot == null || slot._generation != atlasGeneration) {
+        slot = cache.atlasSlotFor(raster);
+      }
+      final keepsColors = colorEmoji != null && colorEmoji[i];
+      if (slot == null) {
+        final own = keepsColors
+            ? _emojiPaint(color)
+            : _tintPaint(paintingStyle, paint, shadow);
+        _drawAlone(canvas, raster, penX, y, snappedX, snappedY, own);
+        continue;
+      }
+      final double x, top;
+      if (isAligned) {
+        x = snappedX - foldA * (raster._rasterLeft - slot._cropLeft);
+        top = snappedY - foldA * (raster._rasterTop - slot._cropTop);
+      } else {
+        final glyphX = penX - raster._rasterLeft + slot._cropLeft;
+        final glyphY = y - raster._rasterTop + slot._cropTop;
+        x = foldA * glyphX - foldB * glyphY + foldDx;
+        top = foldB * glyphX + foldA * glyphY + foldDy;
+      }
+      _queueSprite(
+        canvas,
+        slot,
+        raster._unitsPerPixel,
+        x,
+        top,
+        keepsColors ? color | 0x00FFFFFF : color,
+      );
+    }
+  }
+
+  /// Queues the shadow of [line]. A hard shadow is a recoloured copy of the
+  /// glyphs and lands on the pixel grid as they do. A soft one blits its
+  /// baked silhouette where it falls: blurred, it has no edge to keep sharp.
+  void _queueShadowLine(
+    Canvas canvas,
+    Flut5TextLine line,
+    double startX,
+    double y,
+    int paintingStyle,
+    double strokeWidth,
+    Flut5ShadowSpec shadow,
+  ) {
+    _readShadow(shadow);
+    final offsetX = _shadowX, offsetY = _shadowY, color = _shadowColor;
+    if (!_shadowIsSoft) {
+      _queueLine(
+        canvas,
+        line,
+        startX + offsetX,
+        y + offsetY,
+        paintingStyle,
+        strokeWidth,
+        color,
+        null,
+        shadow,
+      );
+      return;
+    }
+    final glyphCount = line._glyphs.length;
+    if (glyphCount == 0) return;
+    _reserveSprites(glyphCount);
+    final cache = _cache;
+    final rasters = cache
+        ._rastersOf(line, paintingStyle, strokeWidth, _rasterScale)
+        ._rasters;
+    final atlasGeneration = cache._atlasGeneration;
+    final offsets = line._offsets;
+    final spacing = _spacing;
+    final foldA = _foldA, foldB = _foldB;
+    final foldDx = _foldDx, foldDy = _foldDy;
+    for (var i = 0; i < glyphCount; i++) {
+      final offset = spacing == 0
+          ? offsets[i]
+          : line.offsetWithSpacing(i, spacing);
+      final place = i * Flut5TextCache.subpixelPhases;
+      var raster = rasters[place];
+      if (raster == null || raster._hasLeftCache) {
+        raster = rasters[place] = cache._rasterOf(
+          line._glyphs[i],
+          _font,
+          paintingStyle,
+          strokeWidth,
+          0,
+          _rasterScale,
+        );
+      } else {
+        cache._countUse(raster);
+      }
+      final baked = identical(raster._lastShadow, shadow)
+          ? raster._lastShadowRaster!
+          : _bakedShadowOf(raster, shadow);
+      var slot = baked._atlasSlot;
+      if (slot == null || slot._generation != atlasGeneration) {
+        slot = cache.atlasSlotForShadow(baked);
+      }
+      final glyphX =
+          startX +
+          offset +
+          offsetX -
+          raster._rasterLeft -
+          baked._pad +
+          (slot == null ? 0.0 : slot._cropLeft);
+      final glyphY =
+          y +
+          offsetY -
+          raster._rasterTop -
+          baked._pad +
+          (slot == null ? 0.0 : slot._cropTop);
+      final x = foldA * glyphX - foldB * glyphY + foldDx;
+      final top = foldB * glyphX + foldA * glyphY + foldDy;
+      if (slot != null) {
+        _queueSprite(canvas, slot, raster._unitsPerPixel, x, top, color);
+      } else {
+        flush(canvas);
+        _drawImage(
+          canvas,
+          baked.image,
+          baked.srcRect,
+          x,
+          top,
+          baked.size.width,
+          baked.size.height,
+          shadow.textTintPaint,
+        );
+      }
+    }
+  }
+
+  // What the loops need of the shadow last drawn. A shadow is the same object
+  // for as long as the sketch leaves it alone.
+  Flut5ShadowSpec? _shadow;
+  double _shadowX = 0;
+  double _shadowY = 0;
+  int _shadowColor = 0;
+  bool _shadowIsSoft = false;
+
+  void _readShadow(Flut5ShadowSpec shadow) {
+    if (identical(shadow, _shadow)) return;
+    _shadow = shadow;
+    _shadowX = shadow.offset.dx;
+    _shadowY = shadow.offset.dy;
+    _shadowColor = shadow.color.toARGB32();
+    _shadowIsSoft = shadow.blur > 0 || shadow.spread > 0;
+  }
+
+  Flut5ShadowRaster _bakedShadowOf(
+    Flut5CachedText raster,
+    Flut5ShadowSpec shadow,
+  ) {
+    final baked = shadow.resolveBakedShadow(raster)!;
+    raster._lastShadow = shadow;
+    return baked;
+  }
+
+  // ── Glyphs drawn on their own ─────────────────────────────────────────
+
+  final Paint _maskPaint = Paint();
+  final Paint _emojiBlitPaint = Paint();
+  int _emojiAlpha = 255;
+  final _GlyphTint _fillTint = _GlyphTint();
+  final _GlyphTint _strokeTint = _GlyphTint();
+
+  static final Float64List _matrix = Float64List(16)
+    ..[10] = 1
+    ..[15] = 1;
+
+  /// The last paint [isPlainPaint] said yes to. Queued paints are never
+  /// changed, so the same object means the same answer.
+  static Paint? _lastPlainPaint;
+
+  /// Whether [paint] is nothing but a colour blended over what is there, as
+  /// far as an atlas can go.
+  static bool isPlainPaint(Paint paint) {
+    if (identical(paint, _lastPlainPaint)) return true;
+    final isPlain =
+        paint.blendMode == BlendMode.srcOver &&
+        paint.shader == null &&
+        paint.maskFilter == null &&
+        paint.colorFilter == null &&
+        paint.imageFilter == null;
+    if (isPlain) _lastPlainPaint = paint;
+    return isPlain;
+  }
+
+  /// The paint that gives a white raster the colour of [shadow] or [paint],
+  /// or leaves it white when there is neither.
+  Paint _tintPaint(int paintingStyle, Paint? paint, Flut5ShadowSpec? shadow) {
+    if (shadow != null) return shadow.textTintPaint;
+    final quality = _cache.textBlitQuality;
+    if (paint == null) return _maskPaint..filterQuality = quality;
+    return (paintingStyle == 0 ? _fillTint : _strokeTint).of(paint, quality);
+  }
+
+  /// The paint that draws an emoji in its own colours at the opacity of
+  /// [color].
+  Paint _emojiPaint(int color) {
+    final alpha = (color >> 24) & 0xFF;
+    if (alpha != _emojiAlpha) {
+      _emojiAlpha = alpha;
+      _emojiBlitPaint.colorFilter = alpha == 255
+          ? null
+          : ColorFilter.mode(
+              Color.fromARGB(alpha, 255, 255, 255),
+              BlendMode.modulate,
+            );
+    }
+    return _emojiBlitPaint..filterQuality = _cache.textBlitQuality;
+  }
+
+  /// Draws [line] a glyph at a time, for a [paint] an atlas can't apply.
+  void _drawLineAlone(
+    Canvas canvas,
+    Flut5TextLine line,
+    double startX,
+    double y,
+    int paintingStyle,
+    double strokeWidth,
+    Paint paint,
+  ) {
+    final snappedY = _isAligned ? _grid.snapY(_foldA * y + _foldDy) : 0.0;
+    for (var i = 0; i < line._glyphs.length; i++) {
+      final penX = startX + line.offsetWithSpacing(i, _spacing);
+      var snappedX = 0.0;
+      var phase = 0;
+      if (_isAligned) {
+        snappedX = _grid.snapX(_foldA * penX + _foldDx);
+        phase = _grid.phase;
+      }
+      final raster = _cache.lineGlyph(
+        line,
+        i,
+        _font,
+        paintingStyle,
+        strokeWidth,
+        phase,
+        _rasterScale,
+      );
+      final tint = _tintPaint(paintingStyle, paint, null);
+      _drawAlone(canvas, raster, penX, y, snappedX, snappedY, tint);
+    }
+  }
+
+  /// Draws [raster] in a call of its own, with its pen at ([penX], [y]): it
+  /// is too big for the atlas, found no room on it, or has a [paint] of its
+  /// own.
+  void _drawAlone(
+    Canvas canvas,
+    Flut5CachedText raster,
+    double penX,
+    double y,
+    double snappedX,
+    double snappedY,
+    Paint paint,
+  ) {
+    flush(canvas);
+    final double x, top;
+    if (_isAligned) {
+      x = snappedX - _foldA * raster._rasterLeft;
+      top = snappedY - _foldA * raster._rasterTop;
+    } else {
+      final glyphX = penX - raster._rasterLeft;
+      final glyphY = y - raster._rasterTop;
+      x = _foldA * glyphX - _foldB * glyphY + _foldDx;
+      top = _foldB * glyphX + _foldA * glyphY + _foldDy;
+    }
+    _drawImage(
+      canvas,
+      raster.image,
+      raster.srcRect,
+      x,
+      top,
+      raster.blitWidth,
+      raster.blitHeight,
+      paint,
+    );
+  }
+
+  /// Draws [image] with its corner at ([x], [y]) under the fold's rotation
+  /// and scale.
+  void _drawImage(
+    Canvas canvas,
+    ui.Image image,
+    Rect source,
+    double x,
+    double y,
+    double width,
+    double height,
+    Paint paint,
+  ) {
+    if (_foldB == 0 && _foldA > 0) {
+      canvas.drawImageRect(
+        image,
+        source,
+        Rect.fromLTWH(x, y, width * _foldA, height * _foldA),
+        paint,
+      );
+      return;
+    }
+    canvas.save();
+    canvas.transform(_foldMatrix(x, y));
+    canvas.drawImageRect(
+      image,
+      source,
+      Rect.fromLTWH(0, 0, width, height),
+      paint,
+    );
+    canvas.restore();
+  }
+
+  /// The fold's rotation and scale, moving to ([x], [y]), as a matrix.
+  Float64List _foldMatrix(double x, double y) => _matrix
+    ..[0] = _foldA
+    ..[1] = _foldB
+    ..[4] = -_foldB
+    ..[5] = _foldA
+    ..[12] = x
+    ..[13] = y;
+
+  // ── Text the platform draws ───────────────────────────────────────────
+
+  final Paint _nativeFill = Paint();
+  final Paint _nativeStroke = Paint()..style = PaintingStyle.stroke;
+
+  /// Whether [entry], which has no shadow, skips the glyph cache. Both passes
+  /// are asked, so each counts as seen this frame.
+  bool _goesNative(Flut5TextDynamicEntry entry) {
+    final fillIsNative =
+        entry._fillPaint != null &&
+        _cache.drawsNatively(_font, 0, 0, _rasterScale, _requestedScale);
+    final strokeIsNative =
+        entry._strokePaint != null &&
+        _cache.drawsNatively(
+          _font,
+          1,
+          entry._strokeWidth,
+          _rasterScale,
+          _requestedScale,
+        );
+    return fillIsNative || strokeIsNative;
+  }
+
+  /// Draws [entry] through the platform's text renderer, each line's outline
+  /// beneath its letters.
+  void _paintNatively(Canvas canvas, Flut5TextDynamicEntry entry) {
+    final stroke = entry._strokePaint, fill = entry._fillPaint;
+    if (stroke != null) {
+      _nativeStroke
+        ..color = stroke.color
+        ..strokeWidth = entry._strokeWidth;
+    }
+    if (fill != null) _nativeFill.color = fill.color;
+    final foregrounds = [
+      if (stroke != null) _nativeStroke,
+      if (fill != null) _nativeFill,
+    ];
+    final isFolded = _foldA != 1 || _foldB != 0 || _foldDx != 0 || _foldDy != 0;
+    if (isFolded) {
+      canvas.save();
+      canvas.transform(_foldMatrix(_foldDx, _foldDy));
+    }
+    if (entry._maxWidth == null) {
+      _paintAsWritten(canvas, entry, foregrounds);
+    } else {
+      _paintWrapped(canvas, entry, foregrounds);
+    }
+    if (isFolded) canvas.restore();
+  }
+
+  /// Draws a paragraph for each line of text that has no wrapping. Works
+  /// without the per-glyph layout, which for a size that animates would be
+  /// measured to be used once.
+  void _paintAsWritten(
+    Canvas canvas,
+    Flut5TextDynamicEntry entry,
+    List<Paint> foregrounds,
+  ) {
+    final spacing = entry.spacing;
+    final align = entry._align;
+    final text = entry._text;
+    final lines = text.contains('\n') ? text.split('\n') : [text];
+    var y = entry._y;
+    for (var l = 0; l < lines.length; l++) {
+      if (l > 0) y += entry.lineHeight;
+      final line = lines[l];
+      if (line.isEmpty) continue;
+      var startX = entry._x;
+      for (var p = 0; p < foregrounds.length; p++) {
+        final painter = _layOutNatively(line, foregrounds[p], spacing);
+        if (p == 0) {
+          // The paragraph counts spacing after the last glyph too; the
+          // line's width, which alignment goes by, doesn't.
+          final width = painter.width - spacing;
+          if (align == TextAlign.center) {
+            startX -= width / 2;
+          } else if (align == TextAlign.right || align == TextAlign.end) {
+            startX -= width;
+          }
+        }
+        // A paragraph puts half the spacing before each glyph; the glyph
+        // route starts its first glyph on the pen.
+        painter.paint(canvas, Offset(startX - spacing / 2, y));
+        painter.dispose();
+      }
+    }
+  }
+
+  void _paintWrapped(
+    Canvas canvas,
+    Flut5TextDynamicEntry entry,
+    List<Paint> foregrounds,
+  ) {
+    final spacing = entry._letterSpacing ?? 0;
+    final lines = entry.lines;
+    var y = entry._y;
+    for (var l = 0; l < lines.length; l++) {
+      if (l > 0) y += entry.lineHeight;
+      final line = lines[l];
+      if (line._glyphs.isEmpty) continue;
+      final startX = entry.startXOf(line);
+      for (final foreground in foregrounds) {
+        _layOutNatively(line.sourceText, foreground, spacing)
+          ..paint(canvas, Offset(startX - spacing / 2, y))
+          ..dispose();
+      }
+    }
+  }
+
+  TextPainter _layOutNatively(String text, Paint foreground, double spacing) =>
+      TextPainter(
+        text: TextSpan(
+          text: text,
+          style: _font.textStyle(
+            foreground: foreground,
+            letterSpacing: spacing == 0 ? null : spacing,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+}
+
+/// The tint paint for one text pass: [of]'s source colour applied to the
+/// white glyph raster, with its blend mode and filters. Rebuilt only when
+/// the source paint or the glyph quality changes — queued paints are
+/// immutable snapshots, so identity stands for content, and the colour
+/// filter is a native object not worth rebuilding on every draw.
+class _GlyphTint() {
+  Paint? _source;
+  FilterQuality? _quality;
+  final Paint _paint = Paint();
+
+  Paint of(Paint source, FilterQuality quality) {
+    if (identical(source, _source) && quality == _quality) return _paint;
+    _source = source;
+    _quality = quality;
+    return _paint
+      ..colorFilter = ColorFilter.mode(source.color, BlendMode.srcIn)
+      ..blendMode = source.blendMode
+      ..maskFilter = source.maskFilter
+      ..imageFilter = source.imageFilter
+      ..filterQuality = quality;
+  }
+}
