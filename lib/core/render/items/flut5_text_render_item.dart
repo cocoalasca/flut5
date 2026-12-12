@@ -71,6 +71,7 @@ class TextRenderItem({
     if (_shaderCache.length >= _shaderCacheCap) _shaderCache.clear();
     return _shaderCache[key] = gradient.createShader(bounds);
   }
+
   double _alignedX(double originalX, double width) {
     if (textAlign == TextAlign.center) return originalX - width / 2;
     if (textAlign == TextAlign.right || textAlign == TextAlign.end) {
@@ -102,7 +103,12 @@ class TextRenderItem({
 
   Rect _computeBounds() {
     final block = _block;
-    return Rect.fromLTWH(_alignedX(x, block.width), y, block.width, block.height);
+    return Rect.fromLTWH(
+      _alignedX(x, block.width),
+      y,
+      block.width,
+      block.height,
+    );
   }
 
   /// Everything this text can paint: its block grown by what glyphs reach
@@ -226,7 +232,7 @@ class TextRenderItem({
 
     final grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
     final requestedScale = grid.canvasScale;
-    final rasterScale = cache.rasterScaleFor(fontSize, requestedScale);
+    final rasterScale = cache.rasterScaleOf(_font, requestedScale);
 
     if (_mayDrawNatively && _hasPlainPaints) {
       final fillGoesNative =
@@ -278,9 +284,11 @@ class TextRenderItem({
       // A soft one has no edge to keep and uses a single raster.
       var shadowPenX = boxX, shadowPenY = y, shadowPhase = 0;
       if (aligned && !isSoft) {
-        shadowPenX = grid.snapX(boxX + shadowSpec.offset.dx) - shadowSpec.offset.dx;
+        shadowPenX =
+            grid.snapX(boxX + shadowSpec.offset.dx) - shadowSpec.offset.dx;
         shadowPhase = grid.phase;
-        shadowPenY = grid.snapY(y + shadowSpec.offset.dy) - shadowSpec.offset.dy;
+        shadowPenY =
+            grid.snapY(y + shadowSpec.offset.dy) - shadowSpec.offset.dy;
       }
       final cachedShadow = _raster(
         cache,

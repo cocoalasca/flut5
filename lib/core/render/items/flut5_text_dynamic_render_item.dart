@@ -153,64 +153,14 @@ class TextDynamicRenderItem({
     return originalX;
   }
 
-  List<Flut5TextLine> get _layoutLines {
-    final cache = Flut5TextCache.instance;
-    if (maxWidth != null) {
-      return cache
-          .getOrCreateLayout(
-            text: text,
-            fontFamily: fontFamily,
-            fontSize: fontSize,
-            fontWeight: fontWeight,
-            fontStyle: fontStyle,
-            letterSpacing: letterSpacing ?? 0.0,
-            maxWidth: maxWidth,
-            fontVariations: fontVariations,
-            fontVariationKey: fontVariationKey,
-          )
-          .lines;
-    }
-    final layout = cache.getOrCreateLayout(
-      text: text,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      letterSpacing: 0.0,
-      maxWidth: null,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-      allowLigatures: true,
-    );
-    if ((letterSpacing ?? 0.0) != 0.0 && layout.hasLigatures) {
-      return cache
-          .getOrCreateLayout(
-            text: text,
-            fontFamily: fontFamily,
-            fontSize: fontSize,
-            fontWeight: fontWeight,
-            fontStyle: fontStyle,
-            letterSpacing: 0.0,
-            maxWidth: null,
-            fontVariations: fontVariations,
-            fontVariationKey: fontVariationKey,
-            allowLigatures: false,
-          )
-          .lines;
-    }
-    return layout.lines;
-  }
+  List<Flut5TextLine> get _layoutLines =>
+      Flut5TextCache.instance.linesOf(_font, text, letterSpacing, maxWidth);
 
+  // Composition-time: [textLeading] when set, else the font's own line height
+  // from the metrics cache, as fetching a texture would take a slot per size.
   double get _lineHeight => textLeading != null
       ? fontSize * textLeading!
-      : Flut5TextCache.instance.measureLineHeight(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-          fontVariationKey: fontVariationKey,
-        );
+      : Flut5TextCache.instance.lineHeightOf(_font);
 
   /// The laid-out text block, as sizes a scroll-mode container. Memoized —
   /// items are immutable once queued. See [Flut5RenderItem.bounds].
@@ -375,7 +325,7 @@ class TextDynamicRenderItem({
 
     final grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
     final requestedScale = grid.canvasScale;
-    final rasterScale = cache.rasterScaleFor(fontSize, requestedScale);
+    final rasterScale = cache.rasterScaleOf(_font, requestedScale);
     Flut5GlyphAtlasBlitter.setQuality(glyphQuality);
 
     // Decided before any layout: text that goes native doesn't need one.
@@ -399,23 +349,7 @@ class TextDynamicRenderItem({
       }
     }
 
-    // Line height: composition-time value.
-    // If textLeading is set, compute from fontSize * multiplier.
-    // Otherwise, use the font's default line height from the metrics cache —
-    // a texture-cache fetch here would consume a texture slot per font size.
-    final double lineHeight;
-    if (textLeading != null) {
-      lineHeight = fontSize * textLeading!;
-    } else {
-      lineHeight = cache.measureLineHeight(
-        fontFamily: fontFamily,
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        fontStyle: fontStyle,
-        fontVariations: fontVariations,
-        fontVariationKey: fontVariationKey,
-      );
-    }
+    final lineHeight = _lineHeight;
 
     // Unwrapped layouts exclude animated spacing from the cache key (split on
     // ligature-bearing runs when spacing is non-zero). Wrapped layouts still

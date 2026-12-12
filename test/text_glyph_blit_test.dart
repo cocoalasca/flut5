@@ -71,19 +71,18 @@ Flut5CachedText _glyph(
   double size, {
   double strokeWidth = 0,
   int phase = 0,
-}) =>
-    Flut5TextCache.instance.getOrCreate(
-      text: text,
-      fontFamily: _family,
-      fontSize: size,
-      fontWeight: FontWeight.normal,
-      fontStyle: FontStyle.normal,
-      textLeading: null,
-      align: TextAlign.left,
-      paintingStyle: strokeWidth == 0 ? 0 : 1,
-      strokeWidth: strokeWidth,
-      subpixelPhase: phase,
-    );
+}) => Flut5TextCache.instance.getOrCreate(
+  text: text,
+  fontFamily: _family,
+  fontSize: size,
+  fontWeight: FontWeight.normal,
+  fontStyle: FontStyle.normal,
+  textLeading: null,
+  align: TextAlign.left,
+  paintingStyle: strokeWidth == 0 ? 0 : 1,
+  strokeWidth: strokeWidth,
+  subpixelPhase: phase,
+);
 
 TextPainter _painter(String text, double size) => TextPainter(
   text: TextSpan(
@@ -261,12 +260,7 @@ void main() {
       expect(
         stroked.first,
         same(
-          _glyph(
-            'W',
-            22,
-            strokeWidth: 2,
-            phase: stroked.first.subpixelPhase,
-          ),
+          _glyph('W', 22, strokeWidth: 2, phase: stroked.first.subpixelPhase),
         ),
       );
       expect(cache.resolvedGlyphs(lineOf(text, 22), 1, 3), isNull);
@@ -298,20 +292,27 @@ void main() {
       expect(raster.image.debugDisposed, isTrue);
     });
 
-    test('are let go of when the cache drops a texture', () async {
+    test('stay while other textures go, and go with their own', () async {
       const text = 'Waffle';
       cache.timeoutFrames = 2;
       final engine = _engine(22);
       final first = await draw(engine, text);
       final line = lineOf(text, 22);
-      expect(cache.resolvedGlyphs(line, 0, 0), isNotNull);
+      final kept = cache.resolvedGlyphs(line, 0, 0)!;
 
-      // An unrelated texture expires: any kept raster might be the one.
-      _glyph('unrelated', 30);
+      final unrelated = _glyph('unrelated', 30);
       for (var frame = 0; frame < 3; frame++) {
         cache.finishFrame();
         cache.resolvedGlyphs(line, 0, 0); // keeps the line's own glyphs used
       }
+      expect(unrelated.image.debugDisposed, isTrue);
+      expect(cache.resolvedGlyphs(line, 0, 0), kept);
+
+      // Their own turn: a line never hands out a raster that is gone.
+      for (var frame = 0; frame < 3; frame++) {
+        cache.finishFrame();
+      }
+      expect(kept.first.image.debugDisposed, isTrue);
       expect(cache.resolvedGlyphs(line, 0, 0), isNull);
 
       // Drawing fetches them afresh and the picture is unchanged.

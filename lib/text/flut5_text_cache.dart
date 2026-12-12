@@ -8,20 +8,12 @@ import 'package:flutter/foundation.dart' show kIsWasm, visibleForTesting;
 import 'package:flutter/scheduler.dart';
 
 import 'flut5_expiring_cache.dart';
+import 'flut5_text_shaping.dart';
 
 import '../core/flut5_console.dart';
 import '../core/render/flut5_picture_images.dart';
 
-/// The font a run of per-glyph text is drawn in: everything about its style
-/// that picks a glyph raster, apart from the pass, phase and density.
-final class Flut5GlyphFont({
-  required final String family,
-  required final double size,
-  required final FontWeight weight,
-  required final FontStyle style,
-  final List<FontVariation>? variations,
-  final String variationKey = '',
-});
+part 'flut5_glyph_font.dart';
 
 /// One laid-out line of dynamic text.
 ///
@@ -60,10 +52,13 @@ class Flut5TextLine._(
   ) : this._(glyphs, offsets, width, hasChars, null, 0, null);
 
   // The rasters of [glyphs] as drawn, for the fill pass and the stroke pass
-  // — see [Flut5TextCache.linePass]. Only good while the cache has dropped
-  // no texture since, so a dropped image is never drawn from here.
+  // — see [Flut5TextCache.linePass].
   Flut5LineRasters? _fillRasters;
   Flut5LineRasters? _strokeRasters;
+
+  /// Whether any glyph is an emoji with colours of its own, which a fill
+  /// must leave alone.
+  final bool hasColorEmoji = glyphs.any(flut5HasColorEmoji);
 
   /// Internal: width after adding composition-time spacing to this layout.
   double widthWithSpacing(double spacing) => spacing == 0 || _spacingGaps == 0
@@ -97,7 +92,6 @@ class Flut5TextLine._(
 /// [Flut5TextCache.keptGlyph].
 final class Flut5LineRasters._(
   int glyphCount,
-  final int _generation,
   final double _strokeWidth,
   final double _rasterScale,
 ) {
@@ -105,58 +99,6 @@ final class Flut5LineRasters._(
     glyphCount * Flut5TextCache.subpixelPhases,
     null,
   );
-
-  /// Which phase of each glyph was drawn last.
-  final Uint8List _lastPhases = Uint8List(glyphCount);
-}
-
-/// One answer of [Flut5TextCache.drawsNatively] and the style it was for.
-final class _AskedStyle() {
-  int frame = -1;
-  String family = '';
-  double size = 0;
-  FontWeight? weight;
-  FontStyle? style;
-  String variationKey = '';
-  int paintingStyle = 0;
-  double strokeWidth = 0;
-  double rasterScale = 0;
-  bool answer = false;
-
-  bool matches(
-    Flut5GlyphFont font,
-    int askedPaintingStyle,
-    double askedStrokeWidth,
-    double askedRasterScale,
-  ) =>
-      font.size == size &&
-      askedRasterScale == rasterScale &&
-      askedPaintingStyle == paintingStyle &&
-      askedStrokeWidth == strokeWidth &&
-      identical(font.weight, weight) &&
-      identical(font.style, style) &&
-      font.family == family &&
-      font.variationKey == variationKey;
-
-  void remember(
-    int askedFrame,
-    Flut5GlyphFont font,
-    int askedPaintingStyle,
-    double askedStrokeWidth,
-    double askedRasterScale,
-    bool askedAnswer,
-  ) {
-    frame = askedFrame;
-    family = font.family;
-    size = font.size;
-    weight = font.weight;
-    style = font.style;
-    variationKey = font.variationKey;
-    paintingStyle = askedPaintingStyle;
-    strokeWidth = askedStrokeWidth;
-    rasterScale = askedRasterScale;
-    answer = askedAnswer;
-  }
 }
 
 /// Cached word-wrap layout for one (text, style, spacing, maxWidth) tuple.
@@ -168,40 +110,44 @@ class Flut5TextLayout(
   final List<Flut5TextLine> lines, {
   final bool hasLigatures = false,
 }) {
+  /// This layout's entry in the layout cache, so a use of it can be counted
+  /// without looking it up.
+  Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>? _entry;
+
   /// LRU bookkeeping — last [Flut5TextCache._accessTick] this layout was used.
   int _lastUsedTick = 0;
 
-  /// The frame this layout was worked out in, and whether a later frame has
-  /// asked for it again — see [Flut5TextCache._newLayouts].
-  int _createdFrame = 0;
+  /// The last frame that asked for this layout, and whether one after the
+  /// frame it was made in has — see [Flut5TextCache._newLayouts].
+  int _usedFrame = 0;
   bool _usedAgain = false;
 }
 
-/// Composite key for cached layouts:
-/// (text, fontFamily, fontSize, fontWeight, fontStyle, letterSpacing, maxWidth, fontVariationKey, allowLigatures).
-typedef _LayoutKey = (
-  String,
-  String,
-  double,
-  FontWeight,
-  FontStyle,
-  double,
-  double?,
-  String,
-  bool,
+// The cache's keys. A [Flut5GlyphFont] is the same object for the same style,
+// so it stands for the whole style in them.
+
+typedef _LayoutKey = ({
+  Flut5GlyphFont font,
+  String text,
+  double spacing,
+  double? maxWidth,
+  bool joinsLigatures,
+});
+
+typedef _TokenKey = (Flut5GlyphFont font, String text, bool joinsLigatures);
+
+typedef _WidthKey = (Flut5GlyphFont font, String text);
+
+typedef _PairKey = (
+  Flut5GlyphFont font,
+  String first,
+  String second,
+  bool joinsLigatures,
 );
 
-/// Composite key for pre-tokenized text runs:
-/// (text, fontFamily, fontSize, fontWeight, fontStyle, fontVariationKey, joinLigatures).
-typedef _TokenKey = (
-  String,
-  String,
-  double,
-  FontWeight,
-  FontStyle,
-  String,
-  bool,
-);
+/// The kerning between two glyphs, and the width the second takes up right
+/// after the first, which tells whether the font joins them.
+typedef _PairMetrics = ({double kern, double secondWidth});
 
 class Flut5CachedText(
   final ui.Image image,
@@ -242,6 +188,13 @@ class Flut5CachedText(
   /// This raster's entry in the texture cache, so a caller already holding
   /// the raster can count a use of it without looking it up.
   Flut5ExpiringEntry<_TextCacheKey, Flut5CachedText>? _entry;
+
+  /// The last frame that drew this raster.
+  int _usedFrame = -1;
+
+  /// Whether this raster has left the cache. Lines that keep it find out
+  /// here that its image may be gone.
+  bool _hasLeftCache = false;
 
   /// Pre-computed source rect for `drawImageRect` — avoids per-frame allocation.
   late final Rect srcRect = Rect.fromLTWH(
@@ -425,6 +378,7 @@ class Flut5ShadowRaster(
 
   /// Logical size of [image], padding included.
   final Size size, {
+
   /// Pixels of [image] per logical pixel, matching the source glyph raster.
   final double pixelsPerUnit = 1.0,
 }) {
@@ -647,89 +601,6 @@ class _TextCacheKey._(
   int get hashCode => _hash;
 }
 
-typedef _WidthKey = (
-  String,
-  String,
-  double,
-  FontWeight,
-  FontStyle,
-  String,
-);
-
-typedef _LineHeightKey = (String, double, FontWeight, FontStyle, String);
-
-typedef _PairKey = (
-  String,
-  String,
-  String,
-  double,
-  FontWeight,
-  FontStyle,
-  String,
-  bool,
-);
-
-/// Per-style secondary fast index into the authoritative expiring caches.
-///
-/// Avoids allocating multi-tuple Record keys and running multi-field Record
-/// hashes/comparisons on the hot text-measurement and layout paths, while
-/// keeping expiration and eviction semantics exact via [Flut5ExpiringEntry]
-/// liveness checks (`entry.list != null`) and once-per-frame `touch(entry)`.
-final class _StyleFastCache(
-  final String fontFamily,
-  final double fontSize,
-  final FontWeight fontWeight,
-  final FontStyle fontStyle,
-  final String fontVariationKey,
-) {
-  double lineHeight = 0.0;
-  Flut5ExpiringEntry<_LineHeightKey, double>? lineHeightEntry;
-
-  final Float64List asciiWidths = Float64List(128);
-
-  // 0 = absent, 1 = _widthCache, 2 = _cache
-  final Uint8List asciiWidthSource = Uint8List(128);
-  final List<Flut5ExpiringEntry<_WidthKey, double>?> asciiWidthCacheEntries =
-      List<Flut5ExpiringEntry<_WidthKey, double>?>.filled(128, null);
-  final List<Flut5ExpiringEntry<_TextCacheKey, Flut5CachedText>?>
-  asciiWidthTexEntries =
-      List<Flut5ExpiringEntry<_TextCacheKey, Flut5CachedText>?>.filled(
-        128,
-        null,
-      );
-
-  final HashMap<
-    int,
-    Flut5ExpiringEntry<_PairKey, ({double kern, double secondWidth})>
-  >
-  asciiPairsLig = HashMap();
-  final HashMap<
-    int,
-    Flut5ExpiringEntry<_PairKey, ({double kern, double secondWidth})>
-  >
-  asciiPairsNoLig = HashMap();
-
-  final HashMap<String, Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>>
-  unwrappedLayoutsLig = HashMap();
-  final HashMap<String, Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>>
-  unwrappedLayoutsNoLig = HashMap();
-
-  @pragma('vm:prefer-inline')
-  bool matches(
-    String family,
-    double size,
-    FontWeight weight,
-    FontStyle style,
-    String variationKey,
-  ) =>
-      size == fontSize &&
-      identical(weight, fontWeight) &&
-      identical(style, fontStyle) &&
-      (identical(family, fontFamily) || family == fontFamily) &&
-      (identical(variationKey, fontVariationKey) ||
-          variationKey == fontVariationKey);
-}
-
 /// Singleton LRU cache for rasterized text [ui.Image]s.
 ///
 /// Shared across all Flut5Engine instances. Evaluates text layout exactly
@@ -788,25 +659,19 @@ class Flut5TextCache._() {
   void finishFrame() {
     _freeDroppedRasters();
     _followPixelRatio();
-    final cacheExpired = _cache.expire(_timeoutFrames);
+    _cache.expire(_timeoutFrames);
     _dropLayoutsNeverUsedAgain();
-    final layoutExpired = _layoutCache.expire(_timeoutFrames);
+    _layoutCache.expire(_timeoutFrames);
     _dropTokensNeverUsedAgain();
     _tokenCache.expire(_timeoutFrames);
-    final pairExpired = _pairCache.expire(_timeoutFrames);
-    final widthExpired = _widthCache.expire(_timeoutFrames);
-    final lineHeightExpired = _lineHeightCache.expire(_timeoutFrames);
+    _pairCache.expire(_timeoutFrames);
+    _widthCache.expire(_timeoutFrames);
+    _lineHeightCache.expire(_timeoutFrames);
     _blockCache.expire(_timeoutFrames);
     _ascentDescentCache.expire(_timeoutFrames);
     _charStrings.expire(_timeoutFrames);
     _recentStyles.expire(_styleMemoryFrames);
-    if (cacheExpired ||
-        layoutExpired ||
-        pairExpired ||
-        widthExpired ||
-        lineHeightExpired) {
-      _styleFastCaches.clear();
-    }
+    _dropFontsOutOfUse();
     _framesWithNewStyles = _newStyleThisFrame ? _framesWithNewStyles + 1 : 0;
     _newStyleThisFrame = false;
     if (_cache.isEmpty && _atlasPages.isNotEmpty) {
@@ -940,20 +805,14 @@ class Flut5TextCache._() {
     onExpire: _releaseTexture,
   );
 
-  /// Counts up whenever a texture leaves the cache, by any route. Whoever
-  /// keeps hold of [Flut5CachedText]s between draws notes it, and lets go of
-  /// them once it has moved on — see [resolvedGlyphs].
-  int get textureGeneration => _textureGeneration;
-  int _textureGeneration = 0;
-
   /// Counts the room [slot] takes as wasted: its raster is about to go.
   void _markDeadSlot(Flut5GlyphAtlasSlot? slot) {
     if (slot == null) return;
     slot._isDead = true;
     if (slot.generation == _atlasGeneration) {
       final page = slot.page;
-      page._deadPixels +=
-          ((slot.right - slot.left) * (slot.bottom - slot.top)).round();
+      page._deadPixels += ((slot.right - slot.left) * (slot.bottom - slot.top))
+          .round();
       if (page._usedPixels > 0 && page._deadPixels * 2 > page._usedPixels) {
         _atlasNeedsCompaction = true;
       }
@@ -963,7 +822,7 @@ class Flut5TextCache._() {
   /// Frees a texture already taken out of [_cache].
   void _releaseTexture(Flut5CachedText removed) {
     _cacheBytes -= removed.bytes;
-    _textureGeneration++;
+    removed._hasLeftCache = true;
     if (pictureImagesReplay) {
       // Its page may have to be drawn from scratch once more this frame.
       _droppedTexts.add(removed);
@@ -1132,15 +991,12 @@ class Flut5TextCache._() {
       final w = image.width;
       final h = image.height;
       final runId = _cropRunId;
-      final gen = _textureGeneration;
       _cropInFlight++;
       image
           .toByteData(format: ui.ImageByteFormat.rawRgba)
           .then((data) {
             if (runId == _cropRunId && _cropInFlight > 0) _cropInFlight--;
-            if (data != null && gen == _textureGeneration) {
-              _applyTightCrop(target, data, w, h, ppu);
-            }
+            if (data != null) _applyTightCrop(target, data, w, h, ppu);
             if (runId == _cropRunId) _drainCropQueue();
           })
           .catchError((Object _) {
@@ -1152,13 +1008,7 @@ class Flut5TextCache._() {
     }
   }
 
-  void _applyTightCrop(
-    Object target,
-    ByteData data,
-    int w,
-    int h,
-    double ppu,
-  ) {
+  void _applyTightCrop(Object target, ByteData data, int w, int h, double ppu) {
     if (target is Flut5CachedText && target._disposed) return;
     if (target is Flut5ShadowRaster && target._disposed) return;
     final bytes = data.buffer.asUint8List(
@@ -1320,11 +1170,7 @@ class Flut5TextCache._() {
         : size;
   }
 
-  static (int, int)? _tryPlaceExpanded(
-    Flut5GlyphAtlasPage page,
-    int w,
-    int h,
-  ) {
+  static (int, int)? _tryPlaceExpanded(Flut5GlyphAtlasPage page, int w, int h) {
     const compactExtent = Flut5GlyphAtlasPage.compactExtent;
     const maxExtent = Flut5GlyphAtlasPage.maxExtent;
     const gutter = Flut5GlyphAtlasPage.gutter;
@@ -1538,8 +1384,7 @@ class Flut5TextCache._() {
   static const int subpixelPhases = 4;
 
   /// The rasters [line] keeps for one pass at one density, to read glyph by
-  /// glyph with [keptGlyph]. Good until a glyph is made, which may evict
-  /// others: take it again after [lineGlyph].
+  /// glyph with [keptGlyph].
   Flut5LineRasters linePass(
     Flut5TextLine line,
     int paintingStyle,
@@ -1549,14 +1394,12 @@ class Flut5TextCache._() {
     final isFill = paintingStyle == 0;
     final kept = isFill ? line._fillRasters : line._strokeRasters;
     if (kept != null &&
-        kept._generation == _textureGeneration &&
         kept._rasterScale == rasterScale &&
         (isFill || kept._strokeWidth == strokeWidth)) {
       return kept;
     }
     final fresh = Flut5LineRasters._(
       line.glyphs.length,
-      _textureGeneration,
       strokeWidth,
       rasterScale,
     );
@@ -1568,17 +1411,23 @@ class Flut5TextCache._() {
     return fresh;
   }
 
-  /// The raster [pass] holds for glyph [index] at [phase], counted as used,
-  /// or `null` when it hasn't been made yet: then ask [lineGlyph].
+  /// The raster [pass] holds for glyph [index] at [phase], counted as used.
+  /// `null` when it hasn't been made yet or has left the cache: then ask
+  /// [lineGlyph].
   @pragma('vm:prefer-inline')
   Flut5CachedText? keptGlyph(Flut5LineRasters pass, int index, int phase) {
-    pass._lastPhases[index] = phase;
     final raster = pass._rasters[index * subpixelPhases + phase];
-    if (raster == null) return null;
-    final entry = raster._entry!;
-    if (entry.lastUsedFrame != _frame) _cache.touch(entry);
-    raster._lastUsedTick = ++_accessTick;
+    if (raster == null || raster._hasLeftCache) return null;
+    _countUse(raster);
     return raster;
+  }
+
+  @pragma('vm:prefer-inline')
+  void _countUse(Flut5CachedText raster) {
+    raster._lastUsedTick = ++_accessTick;
+    if (raster._usedFrame == _frame) return;
+    raster._usedFrame = _frame;
+    _cache.touch(raster._entry!);
   }
 
   /// The raster of glyph [index] of [line] for [phase] and [rasterScale],
@@ -1594,49 +1443,49 @@ class Flut5TextCache._() {
     required double rasterScale,
   }) {
     final pass = linePass(line, paintingStyle, strokeWidth, rasterScale);
-    final kept = keptGlyph(pass, index, phase);
-    if (kept != null) return kept;
-    final raster = getOrCreate(
-      text: line.glyphs[index],
-      fontFamily: font.family,
-      fontSize: font.size,
-      fontWeight: font.weight,
-      fontStyle: font.style,
-      textLeading: null,
-      align: TextAlign.left,
-      paintingStyle: paintingStyle,
-      strokeWidth: strokeWidth,
-      fontVariations: font.variations,
-      fontVariationKey: font.variationKey,
-      subpixelPhase: phase,
-      rasterScale: rasterScale,
-    );
-    // Fetching may have evicted textures, some perhaps kept here. The next
-    // lookup then sees the new generation and starts over.
-    if (pass._generation == _textureGeneration) {
-      pass._rasters[index * subpixelPhases + phase] = raster;
-    }
-    return raster;
+    return keptGlyph(pass, index, phase) ??
+        (pass._rasters[index * subpixelPhases + phase] = getOrCreate(
+          text: line.glyphs[index],
+          fontFamily: font.family,
+          fontSize: font.size,
+          fontWeight: font.weight,
+          fontStyle: font.style,
+          textLeading: null,
+          align: TextAlign.left,
+          paintingStyle: paintingStyle,
+          strokeWidth: strokeWidth,
+          fontVariations: font.variations,
+          fontVariationKey: font.variationKey,
+          subpixelPhase: phase,
+          rasterScale: rasterScale,
+        ));
   }
 
   /// The rasters [line] last drew for the fill pass ([paintingStyle] `0`) or
   /// the stroke pass at [strokeWidth], each counted as used. `null` when it
-  /// hasn't drawn that pass, or a texture has left the cache since.
+  /// hasn't drawn that pass, or one of them has left the cache since.
+  @visibleForTesting
   List<Flut5CachedText>? resolvedGlyphs(
     Flut5TextLine line,
     int paintingStyle,
     double strokeWidth,
   ) {
     final kept = paintingStyle == 0 ? line._fillRasters : line._strokeRasters;
-    if (kept == null || kept._generation != _textureGeneration) return null;
+    if (kept == null) return null;
     if (paintingStyle != 0 && kept._strokeWidth != strokeWidth) return null;
     final rasters = <Flut5CachedText>[];
     for (var i = 0; i < line.glyphs.length; i++) {
-      final raster = kept._rasters[i * subpixelPhases + kept._lastPhases[i]];
-      if (raster == null) return null;
-      _cache.touch(raster._entry!);
-      raster._lastUsedTick = ++_accessTick;
-      rasters.add(raster);
+      Flut5CachedText? last;
+      for (var phase = 0; phase < subpixelPhases; phase++) {
+        final raster = kept._rasters[i * subpixelPhases + phase];
+        if (raster == null) continue;
+        if (last == null || raster._lastUsedTick > last._lastUsedTick) {
+          last = raster;
+        }
+      }
+      if (last == null || last._hasLeftCache) return null;
+      _countUse(last);
+      rasters.add(last);
     }
     return rasters;
   }
@@ -1664,6 +1513,18 @@ class Flut5TextCache._() {
     return (bounded * 1024).roundToDouble() / 1024;
   }
 
+  /// [rasterScaleFor] the size of [font], worked out once a frame while
+  /// [scale] stays the same.
+  double rasterScaleOf(Flut5GlyphFont font, double scale) {
+    if (font._scaledFrame == _frame && font._askedScale == scale) {
+      return font._rasterScale;
+    }
+    font
+      .._scaledFrame = _frame
+      .._askedScale = scale;
+    return font._rasterScale = rasterScaleFor(font.size, scale);
+  }
+
   // Sizes that animate make every glyph a new raster, every frame, to be
   // used once. So a sketch that keeps introducing new styles frame after
   // frame has its new ones drawn natively; a style is cached once it has
@@ -1673,27 +1534,15 @@ class Flut5TextCache._() {
   int _framesWithNewStyles = 0;
   bool _newStyleThisFrame = false;
 
-  final Flut5ExpiringCache<
-    (String, double, FontWeight, FontStyle, String, int, double, double),
-    int
-  >
+  /// The first frame that drew each style: a font, pass, stroke width and
+  /// density.
+  final Flut5ExpiringCache<(Flut5GlyphFont, int, double, double), int>
   _recentStyles = Flut5ExpiringCache(null);
 
   /// Whether the sketch has been bringing in new text styles frame after
   /// frame, as a size that animates does.
   bool get stylesAreAnimating =>
       _framesWithNewStyles >= _framesToCallItAnimated;
-
-  // The styles [drawsNatively] answered for last, so text in a few styles
-  // costs a few comparisons instead of a key hash each. Good for the frame
-  // they were asked in: an answer can't change until the frame ends.
-  static const int _askedStyleCount = 8;
-  final List<_AskedStyle> _askedStyles = List.generate(
-    _askedStyleCount,
-    (_) => _AskedStyle(),
-    growable: false,
-  );
-  int _nextAskedStyle = 0;
 
   /// Whether text in this style should skip the glyph cache and be drawn
   /// natively: because it is too large for a raster at [requestedScale], or
@@ -1706,43 +1555,115 @@ class Flut5TextCache._() {
     double requestedScale,
   ) {
     if (requestedScale > rasterScale * 1.001) return true;
-    for (var i = 0; i < _askedStyleCount; i++) {
-      final asked = _askedStyles[i];
-      if (asked.frame == _frame &&
-          asked.matches(font, paintingStyle, strokeWidth, rasterScale)) {
-        return asked.answer;
-      }
+    // An answer can't change until the frame ends.
+    final last = paintingStyle == 0 ? font._fillAnswer : font._strokeAnswer;
+    if (last._frame == _frame &&
+        last._rasterScale == rasterScale &&
+        last._strokeWidth == strokeWidth) {
+      return last._isNative;
     }
-    final style = (
-      font.family,
-      font.size,
-      font.weight,
-      font.style,
-      font.variationKey,
-      paintingStyle,
-      strokeWidth,
-      rasterScale,
-    );
+    final style = (font, paintingStyle, strokeWidth, rasterScale);
     final animated = stylesAreAnimating;
     final firstFrame = _recentStyles[style];
-    final bool answer;
+    final bool isNative;
     if (firstFrame == null) {
       _recentStyles[style] = _frame;
       _newStyleThisFrame = true;
-      answer = animated;
+      isNative = animated;
     } else {
-      answer = animated && firstFrame == _frame;
+      isNative = animated && firstFrame == _frame;
     }
-    _askedStyles[_nextAskedStyle].remember(
-      _frame,
-      font,
-      paintingStyle,
-      strokeWidth,
-      rasterScale,
-      answer,
-    );
-    _nextAskedStyle = (_nextAskedStyle + 1) % _askedStyleCount;
-    return answer;
+    last
+      .._frame = _frame
+      .._strokeWidth = strokeWidth
+      .._rasterScale = rasterScale;
+    return last._isNative = isNative;
+  }
+
+  // ── Fonts ─────────────────────────────────────────────────────────────
+  //
+  // A hash table of chains, hashed by size and weight alone: hashing a whole
+  // style for every `text()` call costs more than the rest of the call.
+
+  static const int _fontChainCount = 256;
+
+  /// Past this many fonts, the ones out of use are let go of every frame. A
+  /// size that animates makes a new one each time.
+  static const int _fontsKeptAnyway = 512;
+
+  final List<Flut5GlyphFont?> _fontChains = List.filled(_fontChainCount, null);
+  int _fontCount = 0;
+
+  /// The font object of a style: the same one for as long as it is in use.
+  Flut5GlyphFont fontFor(
+    String family,
+    double size,
+    FontWeight weight,
+    FontStyle style,
+    List<FontVariation>? variations,
+    String variationKey,
+  ) {
+    final chain = _fontChainOf(size, weight);
+    for (var font = _fontChains[chain]; font != null; font = font._next) {
+      if (font.size == size &&
+          identical(font.weight, weight) &&
+          identical(font.style, style) &&
+          font.family == family &&
+          font.variationKey == variationKey) {
+        font._usedFrame = _frame;
+        return font;
+      }
+    }
+    _fontCount++;
+    return _fontChains[chain] =
+        Flut5GlyphFont._(family, size, weight, style, variations, variationKey)
+          .._next = _fontChains[chain]
+          .._usedFrame = _frame;
+  }
+
+  /// Whether [font] has been asked for this frame and is still the object
+  /// [fontFor] would return. Who keeps one asks for it again once a frame.
+  bool isInUse(Flut5GlyphFont font) => font._usedFrame == _frame;
+
+  static int _fontChainOf(double size, FontWeight weight) {
+    if (!size.isFinite) return 0;
+    final sixteenths = (size * 16).toInt();
+    return (sixteenths ^ (sixteenths >> 4) ^ weight.value) &
+        (_fontChainCount - 1);
+  }
+
+  /// Once there are many fonts, lets go of those no recent frame has used.
+  void _dropFontsOutOfUse() {
+    if (_fontCount <= _fontsKeptAnyway) return;
+    for (var chain = 0; chain < _fontChainCount; chain++) {
+      var font = _fontChains[chain];
+      Flut5GlyphFont? kept;
+      while (font != null) {
+        final next = font._next;
+        if (font._usedFrame > _frame - _styleMemoryFrames) {
+          font._next = kept;
+          kept = font;
+        } else {
+          font._forget();
+          _fontCount--;
+        }
+        font = next;
+      }
+      _fontChains[chain] = kept;
+    }
+  }
+
+  void _dropFonts() {
+    for (var chain = 0; chain < _fontChainCount; chain++) {
+      var font = _fontChains[chain];
+      while (font != null) {
+        final next = font._next;
+        font._forget();
+        font = next;
+      }
+      _fontChains[chain] = null;
+    }
+    _fontCount = 0;
   }
 
   /// Monotonic access counter used to stamp entries for LRU eviction.
@@ -1792,164 +1713,73 @@ class Flut5TextCache._() {
     _croppedSinceCompaction = 0;
     _clearAtlas();
     for (final texture in _cache.values) {
+      texture._hasLeftCache = true;
       texture.dispose();
     }
     _cache.clear();
-    _styleFastCaches.clear();
     _cacheBytes = 0;
-    _textureGeneration++;
   }
 
-  static const int _maxStyleFastCaches = 16;
-  final List<_StyleFastCache> _styleFastCaches = [];
+  /// Per pair of glyphs, what comes of shaping them together.
+  final Flut5ExpiringCache<_PairKey, _PairMetrics> _pairCache =
+      Flut5ExpiringCache(
+        null,
+        onRemove: (entry) {
+          final (font, first, second, joinsLigatures) = entry.key;
+          final code = Flut5GlyphFont._pairCode(first, second, joinsLigatures);
+          font._pairs?.remove(code);
+        },
+      );
 
-  @pragma('vm:prefer-inline')
-  _StyleFastCache? _findStyleFastCache(
-    String fontFamily,
-    double fontSize,
-    FontWeight fontWeight,
-    FontStyle fontStyle,
-    String fontVariationKey,
-  ) {
-    final list = _styleFastCaches;
-    final len = list.length;
-    for (var i = 0; i < len; i++) {
-      final bucket = list[i];
-      if (bucket.matches(
-        fontFamily,
-        fontSize,
-        fontWeight,
-        fontStyle,
-        fontVariationKey,
-      )) {
-        return bucket;
-      }
-    }
-    return null;
-  }
-
-  @pragma('vm:prefer-inline')
-  _StyleFastCache _styleFastCacheFor(
-    String fontFamily,
-    double fontSize,
-    FontWeight fontWeight,
-    FontStyle fontStyle,
-    String fontVariationKey,
-  ) {
-    final list = _styleFastCaches;
-    final len = list.length;
-    if (len > 0) {
-      final first = list[0];
-      if (first.matches(
-        fontFamily,
-        fontSize,
-        fontWeight,
-        fontStyle,
-        fontVariationKey,
-      )) {
-        return first;
-      }
-      for (var i = 1; i < len; i++) {
-        final bucket = list[i];
-        if (bucket.matches(
-          fontFamily,
-          fontSize,
-          fontWeight,
-          fontStyle,
-          fontVariationKey,
-        )) {
-          for (var j = i; j > 0; j--) {
-            list[j] = list[j - 1];
-          }
-          list[0] = bucket;
-          return bucket;
-        }
-      }
-    }
-    final fresh = _StyleFastCache(
-      fontFamily,
-      fontSize,
-      fontWeight,
-      fontStyle,
-      fontVariationKey,
-    );
-    if (len < _maxStyleFastCaches) {
-      list.add(fresh);
-      for (var j = len; j > 0; j--) {
-        list[j] = list[j - 1];
-      }
-      list[0] = fresh;
-    } else {
-      for (var j = _maxStyleFastCaches - 1; j > 0; j--) {
-        list[j] = list[j - 1];
-      }
-      list[0] = fresh;
-    }
-    return fresh;
-  }
-
-  void _clearFastUnwrappedLayouts() {
-    for (var i = 0; i < _styleFastCaches.length; i++) {
-      final bucket = _styleFastCaches[i];
-      bucket.unwrappedLayoutsLig.clear();
-      bucket.unwrappedLayoutsNoLig.clear();
-    }
-  }
-
-  /// Lightweight pair cache: per pair of glyphs, the kerning between them and
-  /// the width the second takes up next to the first, which tells whether
-  /// the font joins them. Record-keyed so a hash collision can never silently
-  /// return the wrong pair. Last element is `allowLigatures`.
-  final Flut5ExpiringCache<_PairKey, ({double kern, double secondWidth})>
-  _pairCache = Flut5ExpiringCache(null);
-
-  /// Lightweight width-only cache — stores a plain `double` per string/style.
-  /// Used by [measureWidth] to avoid rasterizing a GPU texture just to read a
-  /// width. Record-keyed for collision-proof lookups.
+  /// Lightweight width-only cache — stores a plain `double` per string and
+  /// font. Used by [measureWidth] to avoid rasterizing a GPU texture just to
+  /// read a width.
   final Flut5ExpiringCache<_WidthKey, double> _widthCache = Flut5ExpiringCache(
     null,
+    onRemove: (entry) => entry.key.$1._keepWidth(entry.key.$2, null),
   );
 
-  /// Lightweight line-height cache — one `double` per font style tuple.
-  /// Used by [measureLineHeight] so the dynamic text pipeline never
-  /// rasterizes a reference-glyph texture just to read a line height.
-  final Flut5ExpiringCache<_LineHeightKey, double> _lineHeightCache =
-      Flut5ExpiringCache(null);
+  /// Lightweight line-height cache — one `double` per font. Used by
+  /// [measureLineHeight] so the dynamic text pipeline never rasterizes a
+  /// reference-glyph texture just to read a line height.
+  final Flut5ExpiringCache<Flut5GlyphFont, double> _lineHeightCache =
+      Flut5ExpiringCache(
+        null,
+        onRemove: (entry) => entry.key._lineHeight = null,
+      );
 
-  /// Lightweight ascent/descent cache — one record per font style tuple.
-  /// Used by [measureAscentDescent] so [Flut5Text.textAscent] and
+  /// Lightweight ascent/descent cache — one record per font. Used by
+  /// [measureAscentDescent] so [Flut5Text.textAscent] and
   /// [Flut5Text.textDescent] never rasterize a texture just to read metrics.
-  final Flut5ExpiringCache<_LineHeightKey, (double, double)>
+  final Flut5ExpiringCache<Flut5GlyphFont, (double, double)>
   _ascentDescentCache = Flut5ExpiringCache(null);
 
   /// Whole-block measurements for [measureBlock].
   final Flut5ExpiringCache<
-    (
-      String,
-      double?,
-      double?,
-      String,
-      double,
-      FontWeight,
-      FontStyle,
-      double?,
-      double?,
-      TextAlign,
-      String,
-    ),
+    (Flut5GlyphFont, String, double?, double?, double?, double?, TextAlign),
     ({double width, double height})
   >
   _blockCache = Flut5ExpiringCache(null);
 
-  /// Cached word-wrap layouts for the dynamic text pipeline. A hit makes
-  /// per-frame layout a single hash read instead of re-tokenizing and
-  /// re-measuring every glyph.
+  /// Cached word-wrap layouts for the dynamic text pipeline, so per-frame
+  /// layout is a lookup instead of re-tokenizing and re-measuring every
+  /// glyph. A font keeps the ones without wrapping and spacing at hand.
   final Flut5ExpiringCache<_LayoutKey, Flut5TextLayout> _layoutCache =
-      Flut5ExpiringCache(null);
+      Flut5ExpiringCache(
+        null,
+        onRemove: (entry) {
+          final key = entry.key;
+          if (_isAsWritten(key)) {
+            key.font._dropLayout(key.text, key.joinsLigatures);
+          }
+        },
+      );
 
-  /// Pre-tokenized and pre-measured word runs keyed by `(text, fontFamily,
-  /// fontSize, fontWeight, fontStyle, fontVariationKey, joinLigatures)`.
-  /// Speeds up wrapped-text re-layout when `letterSpacing` or `maxWidth` animates.
+  static bool _isAsWritten(_LayoutKey key) =>
+      key.maxWidth == null && key.spacing == 0.0;
+
+  /// Pre-tokenized and pre-measured word runs. Speeds up wrapped-text
+  /// re-layout when `letterSpacing` or `maxWidth` animates.
   final Flut5ExpiringCache<_TokenKey, _TokenizedText> _tokenCache =
       Flut5ExpiringCache(null);
 
@@ -1962,7 +1792,7 @@ class Flut5TextCache._() {
   // asked for by the end of its trial is dropped then. Text that stays on
   // screen is asked for again the very next frame and lives on as before.
   static const int _newLayoutTrialFrames = 8;
-  final List<List<(_LayoutKey, Flut5TextLayout)>> _newLayouts = List.generate(
+  final List<List<Flut5TextLayout>> _newLayouts = List.generate(
     _newLayoutTrialFrames,
     (_) => [],
   );
@@ -1975,26 +1805,13 @@ class Flut5TextCache._() {
   /// ago, dropping the ones never used in a later frame.
   void _dropLayoutsNeverUsedAgain() {
     final tried = _newLayouts[(_frame + 1) % _newLayoutTrialFrames];
-    for (final (key, layout) in tried) {
-      // Still the layout under that key, not a newer one made after this
-      // one was evicted.
-      if (!layout._usedAgain && identical(_layoutCache.peek(key), layout)) {
-        _layoutCache.remove(key);
-        if (key.$7 == null && key.$6 == 0.0) {
-          final bucket = _findStyleFastCache(
-            key.$2,
-            key.$3,
-            key.$4,
-            key.$5,
-            key.$8,
-          );
-          if (bucket != null) {
-            final map = key.$9
-                ? bucket.unwrappedLayoutsLig
-                : bucket.unwrappedLayoutsNoLig;
-            map.remove(key.$1);
-          }
-        }
+    for (final layout in tried) {
+      final entry = layout._entry!;
+      // Still in the cache, and not replaced by a newer one.
+      if (!layout._usedAgain &&
+          entry.list != null &&
+          identical(entry.value, layout)) {
+        _layoutCache.remove(entry.key);
       }
     }
     tried.clear();
@@ -2005,7 +1822,8 @@ class Flut5TextCache._() {
   void _dropTokensNeverUsedAgain() {
     final tried = _newTokens[(_frame + 1) % _newLayoutTrialFrames];
     for (final (key, tokenized) in tried) {
-      if (!tokenized._usedAgain && identical(_tokenCache.peek(key), tokenized)) {
+      if (!tokenized._usedAgain &&
+          identical(_tokenCache.peek(key), tokenized)) {
         _tokenCache.remove(key);
       }
     }
@@ -2014,9 +1832,7 @@ class Flut5TextCache._() {
 
   /// Memoized single-character strings keyed by code point, so layout never
   /// allocates the same one-char string twice.
-  final Flut5ExpiringCache<int, String> _charStrings = Flut5ExpiringCache(
-    null,
-  );
+  final Flut5ExpiringCache<int, String> _charStrings = Flut5ExpiringCache(null);
 
   String _charString(int codePoint) =>
       _charStrings[codePoint] ??= String.fromCharCode(codePoint);
@@ -2221,33 +2037,6 @@ class Flut5TextCache._() {
     _cache[key] = cachedText;
     cachedText._entry = _cache.entryOf(key);
     _cacheBytes += cachedText.bytes;
-    if (maxWidth == null &&
-        maxHeight == null &&
-        textLeading == null &&
-        letterSpacing == null &&
-        align == TextAlign.left &&
-        paintingStyle == 0 &&
-        strokeWidth == 0.0 &&
-        subpixelPhase == 0 &&
-        rasterScale == 1.0 &&
-        text.length == 1) {
-      final code = text.codeUnitAt(0);
-      if (code < 128) {
-        final bucket = _findStyleFastCache(
-          fontFamily,
-          fontSize,
-          fontWeight,
-          fontStyle,
-          fontVariationKey,
-        );
-        if (bucket != null) {
-          bucket.asciiWidthSource[code] = 2;
-          bucket.asciiWidths[code] = cachedText.width;
-          bucket.asciiWidthTexEntries[code] = cachedText._entry;
-          bucket.asciiWidthCacheEntries[code] = null;
-        }
-      }
-    }
     _enforceTextureLimits();
 
     return cachedText;
@@ -2399,7 +2188,6 @@ class Flut5TextCache._() {
       (a, b) => a._lastUsedTick.compareTo(b._lastUsedTick),
       _releaseTexture,
     );
-    _styleFastCaches.clear();
   }
 
   void _warnTextureGrowth(int previous) {
@@ -2442,10 +2230,6 @@ class Flut5TextCache._() {
   }
 
   /// Returns the pixel width of [text] without rasterizing a GPU texture.
-  ///
-  /// First checks the main [getOrCreate] cache — if the text was already
-  /// rendered, its stored width is returned for free. Otherwise falls back
-  /// to a lightweight `Map<int, double>` keyed on the text/style tuple.
   double measureWidth({
     required String text,
     required String fontFamily,
@@ -2454,114 +2238,65 @@ class Flut5TextCache._() {
     required FontStyle fontStyle,
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
-  }) {
-    _StyleFastCache? asciiBucket;
-    var asciiCode = -1;
-    if (text.length == 1) {
-      final code = text.codeUnitAt(0);
-      if (code < 128) {
-        asciiCode = code;
-        asciiBucket = _styleFastCacheFor(
-          fontFamily,
-          fontSize,
-          fontWeight,
-          fontStyle,
-          fontVariationKey,
-        );
-        final source = asciiBucket.asciiWidthSource[code];
-        if (source == 1) {
-          final entry = asciiBucket.asciiWidthCacheEntries[code];
-          if (entry != null && entry.list != null) {
-            if (entry.lastUsedFrame != _frame) _widthCache.touch(entry);
-            return asciiBucket.asciiWidths[code];
-          }
-          asciiBucket.asciiWidthSource[code] = 0;
-          asciiBucket.asciiWidthCacheEntries[code] = null;
-        } else if (source == 2) {
-          final texEntry = asciiBucket.asciiWidthTexEntries[code];
-          if (texEntry != null && texEntry.list != null) {
-            if (texEntry.lastUsedFrame != _frame) _cache.touch(texEntry);
-            texEntry.value._lastUsedTick = ++_accessTick;
-            return asciiBucket.asciiWidths[code];
-          }
-          asciiBucket.asciiWidthSource[code] = 0;
-          asciiBucket.asciiWidthTexEntries[code] = null;
-        }
-      }
-    }
-
-    // Reuse an existing rasterized entry's width if one exists — free win.
-    _lookupKey._set(
-      text,
-      null,
-      null,
+  }) => widthOf(
+    fontFor(
       fontFamily,
       fontSize,
       fontWeight,
       fontStyle,
+      fontVariations,
+      fontVariationKey,
+    ),
+    text,
+  );
+
+  /// The pixel width of [text] in [font]. Measured once, or read off its
+  /// raster when there is one.
+  double widthOf(Flut5GlyphFont font, String text) {
+    final known = font._widthOf(text);
+    if (known != null) {
+      _widthCache.touch(known);
+      return known.value;
+    }
+    final width =
+        _rasterizedWidthOf(font, text) ?? _measuredWidthOf(font, text);
+    final key = (font, text);
+    _widthCache[key] = width;
+    font._keepWidth(text, _widthCache.entryOf(key));
+    return width;
+  }
+
+  double? _rasterizedWidthOf(Flut5GlyphFont font, String text) {
+    _lookupKey._set(
+      text,
+      null,
+      null,
+      font.family,
+      font.size,
+      font.weight,
+      font.style,
       null,
       null,
       TextAlign.left.index,
       0,
       0.0,
-      fontVariationKey,
+      font.variationKey,
       0,
       1.0,
     );
-    final existing = _cache[_lookupKey];
-    if (existing != null) {
-      existing._lastUsedTick = ++_accessTick;
-      if (asciiBucket != null) {
-        asciiBucket.asciiWidthSource[asciiCode] = 2;
-        asciiBucket.asciiWidths[asciiCode] = existing.width;
-        asciiBucket.asciiWidthTexEntries[asciiCode] = existing._entry;
-      }
-      return existing.width;
-    }
+    final raster = _cache[_lookupKey];
+    if (raster == null) return null;
+    raster._lastUsedTick = ++_accessTick;
+    return raster.width;
+  }
 
-    final key = (
-      text,
-      fontFamily,
-      fontSize,
-      fontWeight,
-      fontStyle,
-      fontVariationKey,
-    );
-    final cached = _widthCache[key];
-    if (cached != null) {
-      if (asciiBucket != null) {
-        asciiBucket.asciiWidthSource[asciiCode] = 1;
-        asciiBucket.asciiWidths[asciiCode] = cached;
-        asciiBucket.asciiWidthCacheEntries[asciiCode] = _widthCache.entryOf(
-          key,
-        );
-      }
-      return cached;
-    }
-
+  double _measuredWidthOf(Flut5GlyphFont font, String text) {
     final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-        ),
-      ),
+      text: TextSpan(text: text, style: font.textStyle()),
       textDirection: TextDirection.ltr,
     )..layout();
-
     final width = painter.width;
     painter.dispose();
-
-    _widthCache[key] = width;
-    if (asciiBucket != null) {
-      asciiBucket.asciiWidthSource[asciiCode] = 1;
-      asciiBucket.asciiWidths[asciiCode] = width;
-      asciiBucket.asciiWidthCacheEntries[asciiCode] = _widthCache.entryOf(key);
-    }
     return width;
   }
 
@@ -2581,30 +2316,29 @@ class Flut5TextCache._() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) {
-    final key = (
-      text,
-      maxWidth,
-      maxHeight,
+    final font = fontFor(
       fontFamily,
       fontSize,
       fontWeight,
       fontStyle,
+      fontVariations,
+      fontVariationKey,
+    );
+    final key = (
+      font,
+      text,
+      maxWidth,
+      maxHeight,
       textLeading,
       letterSpacing,
       align,
-      fontVariationKey,
     );
     final cached = _blockCache[key];
     if (cached != null) return cached;
     final painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
+        style: font.textStyle(
           height: textLeading,
           letterSpacing: letterSpacing,
         ),
@@ -2637,50 +2371,36 @@ class Flut5TextCache._() {
     required FontStyle fontStyle,
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
-  }) {
-    final bucket = _styleFastCacheFor(
+  }) => lineHeightOf(
+    fontFor(
       fontFamily,
       fontSize,
       fontWeight,
       fontStyle,
+      fontVariations,
       fontVariationKey,
-    );
-    final fastEntry = bucket.lineHeightEntry;
-    if (fastEntry != null && fastEntry.list != null) {
-      if (fastEntry.lastUsedFrame != _frame) _lineHeightCache.touch(fastEntry);
-      return bucket.lineHeight;
+    ),
+  );
+
+  /// [measureLineHeight], for a font already at hand.
+  double lineHeightOf(Flut5GlyphFont font) {
+    final known = font._lineHeight;
+    if (known != null) {
+      _lineHeightCache.touch(known);
+      return known.value;
     }
-
-    final key = (fontFamily, fontSize, fontWeight, fontStyle, fontVariationKey);
-    final cached = _lineHeightCache[key];
-    if (cached != null) {
-      bucket.lineHeight = cached;
-      bucket.lineHeightEntry = _lineHeightCache.entryOf(key);
-      return cached;
-    }
-
-    final painter = TextPainter(
-      text: TextSpan(
-        text: 'M',
-        style: TextStyle(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
+    final painter = _layOutReferenceGlyph(font);
     final height = painter.height;
     painter.dispose();
-
-    _lineHeightCache[key] = height;
-    bucket.lineHeight = height;
-    bucket.lineHeightEntry = _lineHeightCache.entryOf(key);
+    _lineHeightCache[font] = height;
+    font._lineHeight = _lineHeightCache.entryOf(font);
     return height;
   }
+
+  static TextPainter _layOutReferenceGlyph(Flut5GlyphFont font) => TextPainter(
+    text: TextSpan(text: 'M', style: font.textStyle()),
+    textDirection: TextDirection.ltr,
+  )..layout();
 
   /// Returns the font's `(ascent, descent)` in pixels for the given style.
   ///
@@ -2695,29 +2415,23 @@ class Flut5TextCache._() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) {
-    final key = (fontFamily, fontSize, fontWeight, fontStyle, fontVariationKey);
-    final cached = _ascentDescentCache[key];
+    final font = fontFor(
+      fontFamily,
+      fontSize,
+      fontWeight,
+      fontStyle,
+      fontVariations,
+      fontVariationKey,
+    );
+    final cached = _ascentDescentCache[font];
     if (cached != null) return cached;
 
-    final painter = TextPainter(
-      text: TextSpan(
-        text: 'M',
-        style: TextStyle(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
+    final painter = _layOutReferenceGlyph(font);
     final metrics = painter.computeLineMetrics().first;
     final result = (metrics.ascent, metrics.descent);
     painter.dispose();
 
-    _ascentDescentCache[key] = result;
+    _ascentDescentCache[font] = result;
     return result;
   }
 
@@ -2739,77 +2453,102 @@ class Flut5TextCache._() {
     String fontVariationKey = '',
     bool? allowLigatures,
   }) {
-    final useLigatures = allowLigatures ?? (letterSpacing == 0.0);
-    HashMap<String, Flut5ExpiringEntry<_LayoutKey, Flut5TextLayout>>? fastMap;
-    if (maxWidth == null && letterSpacing == 0.0) {
-      final bucket = _styleFastCacheFor(
-        fontFamily,
-        fontSize,
-        fontWeight,
-        fontStyle,
-        fontVariationKey,
-      );
-      fastMap = useLigatures
-          ? bucket.unwrappedLayoutsLig
-          : bucket.unwrappedLayoutsNoLig;
-      final fastEntry = fastMap[text];
-      if (fastEntry != null) {
-        if (fastEntry.list != null) {
-          if (fastEntry.lastUsedFrame != _frame) _layoutCache.touch(fastEntry);
-          final existing = fastEntry.value;
-          existing._lastUsedTick = ++_accessTick;
-          if (existing._createdFrame != _frame) existing._usedAgain = true;
-          return existing;
-        }
-        fastMap.remove(text);
-      }
-    }
-
-    final key = (
-      text,
+    final font = fontFor(
       fontFamily,
       fontSize,
       fontWeight,
       fontStyle,
-      letterSpacing,
-      maxWidth,
-      fontVariationKey,
-      useLigatures,
-    );
-    final existing = _layoutCache[key];
-    if (existing != null) {
-      existing._lastUsedTick = ++_accessTick;
-      if (existing._createdFrame != _frame) existing._usedAgain = true;
-      if (fastMap != null) {
-        final entry = _layoutCache.entryOf(key);
-        if (entry != null) fastMap[text] = entry;
-      }
-      return existing;
-    }
-
-    final layout = _computeLayout(
-      text,
-      fontFamily,
-      fontSize,
-      fontWeight,
-      fontStyle,
-      letterSpacing,
-      maxWidth,
       fontVariations,
       fontVariationKey,
-      joinLigatures: useLigatures,
     );
-    layout._lastUsedTick = ++_accessTick;
-    layout._createdFrame = _frame;
-    _layoutCache[key] = layout;
-    _newLayouts[_frame % _newLayoutTrialFrames].add((key, layout));
-    if (fastMap != null) {
-      final entry = _layoutCache.entryOf(key);
-      if (entry != null) fastMap[text] = entry;
+    final joinsLigatures = allowLigatures ?? (letterSpacing == 0.0);
+    return maxWidth == null && letterSpacing == 0.0
+        ? _layoutAsWritten(font, text, joinsLigatures)
+        : _spacedLayout(font, text, letterSpacing, maxWidth, joinsLigatures);
+  }
+
+  /// The lines to draw [text] in. Unwrapped text takes its spacing as it is
+  /// drawn ([Flut5TextLine.offsetWithSpacing]), so one layout serves every
+  /// spacing. Wrapped text has it baked in, as it decides the line breaks.
+  List<Flut5TextLine> linesOf(
+    Flut5GlyphFont font,
+    String text,
+    double? letterSpacing,
+    double? maxWidth,
+  ) {
+    final spacing = letterSpacing ?? 0.0;
+    if (maxWidth != null) {
+      return _spacedLayout(font, text, spacing, maxWidth, spacing == 0.0).lines;
     }
+    final layout = _layoutAsWritten(font, text, true);
+    // Letters set apart don't join into optional ligatures.
+    return spacing != 0.0 && layout.hasLigatures
+        ? _layoutAsWritten(font, text, false).lines
+        : layout.lines;
+  }
 
+  /// The layout of [text] on the lines it is written in, without spacing.
+  Flut5TextLayout _layoutAsWritten(
+    Flut5GlyphFont font,
+    String text,
+    bool joinsLigatures,
+  ) {
+    final kept = font._layoutOf(text, joinsLigatures);
+    if (kept != null) {
+      _countLayoutUse(kept);
+      return kept;
+    }
+    final layout = _makeLayout((
+      font: font,
+      text: text,
+      spacing: 0.0,
+      maxWidth: null,
+      joinsLigatures: joinsLigatures,
+    ));
+    font._keepLayout(text, joinsLigatures, layout);
+    return layout;
+  }
+
+  /// The layout of [text] with its spacing baked in, wrapped at [maxWidth].
+  Flut5TextLayout _spacedLayout(
+    Flut5GlyphFont font,
+    String text,
+    double spacing,
+    double? maxWidth,
+    bool joinsLigatures,
+  ) {
+    final key = (
+      font: font,
+      text: text,
+      spacing: spacing,
+      maxWidth: maxWidth,
+      joinsLigatures: joinsLigatures,
+    );
+    final existing = _layoutCache[key];
+    if (existing == null) return _makeLayout(key);
+    _countLayoutUse(existing);
+    return existing;
+  }
+
+  @pragma('vm:prefer-inline')
+  void _countLayoutUse(Flut5TextLayout layout) {
+    layout._lastUsedTick = ++_accessTick;
+    if (layout._usedFrame == _frame) return;
+    layout._usedFrame = _frame;
+    layout._usedAgain = true;
+    _layoutCache.touch(layout._entry!);
+  }
+
+  /// Works out the layout of [key] and puts it in the cache.
+  Flut5TextLayout _makeLayout(_LayoutKey key) {
+    final layout = _computeLayout(key);
+    _layoutCache[key] = layout;
+    layout
+      .._entry = _layoutCache.entryOf(key)
+      .._lastUsedTick = ++_accessTick
+      .._usedFrame = _frame;
+    _newLayouts[_frame % _newLayoutTrialFrames].add(layout);
     _enforceLayoutLimits();
-
     return layout;
   }
 
@@ -2862,55 +2601,22 @@ class Flut5TextCache._() {
       (a, b) => a._lastUsedTick.compareTo(b._lastUsedTick),
       (_) {},
     );
-    _clearFastUnwrappedLayouts();
   }
 
-  _TokenizedText _getOrCreateTokenized(
+  _TokenizedText _tokenize(
+    Flut5GlyphFont font,
     String text,
-    String fontFamily,
-    double fontSize,
-    FontWeight fontWeight,
-    FontStyle fontStyle,
-    List<FontVariation>? fontVariations,
-    String fontVariationKey, {
-    required bool joinLigatures,
-  }) {
-    final key = (
-      text,
-      fontFamily,
-      fontSize,
-      fontWeight,
-      fontStyle,
-      fontVariationKey,
-      joinLigatures,
-    );
+    bool joinsLigatures,
+  ) {
+    final key = (font, text, joinsLigatures);
     final cached = _tokenCache[key];
     if (cached != null) {
       if (cached._createdFrame != _frame) cached._usedAgain = true;
       return cached;
     }
 
-    double advance(String ch) => measureWidth(
-      text: ch,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-    );
-
-    double kern(String a, String b) => _pairMetrics(
-      a: a,
-      b: b,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-      allowLigatures: joinLigatures,
-    ).kern;
+    double kern(String a, String b) =>
+        _pairMetrics(font, a, b, joinsLigatures).kern;
 
     final rawSegments = text.split('\n');
     final segments = <_TokenizedSegment>[];
@@ -2930,16 +2636,7 @@ class Flut5TextCache._() {
             i++;
           }
           if (!tokenIsWhitespace) {
-            final joined = _joinShapedGlyphs(
-              chars,
-              fontFamily,
-              fontSize,
-              fontWeight,
-              fontStyle,
-              fontVariations,
-              fontVariationKey,
-              allowLigatures: joinLigatures,
-            );
+            final joined = _joinShapedGlyphs(font, chars, joinsLigatures);
             if (joined.hasLigatures) foundLigature = true;
             chars = joined.glyphs;
           }
@@ -2950,7 +2647,7 @@ class Flut5TextCache._() {
               : Float64List(0);
           double baseWidth = 0.0;
           for (int t = 0; t < count; t++) {
-            final adv = advance(chars[t]);
+            final adv = widthOf(font, chars[t]);
             advances[t] = adv;
             baseWidth += adv;
             if (t < count - 1) {
@@ -3000,49 +2697,31 @@ class Flut5TextCache._() {
   /// optional ligature (that splits when [allowLigatures] is `false`) rather than
   /// a combining-mark cluster.
   ({List<String> glyphs, bool hasLigatures}) _joinShapedGlyphs(
+    Flut5GlyphFont font,
     List<String> chars,
-    String fontFamily,
-    double fontSize,
-    FontWeight fontWeight,
-    FontStyle fontStyle,
-    List<FontVariation>? fontVariations,
-    String fontVariationKey, {
-    required bool allowLigatures,
-  }) {
+    bool allowLigatures,
+  ) {
     if (chars.length < 2) return (glyphs: chars, hasLigatures: false);
-    ({double kern, double secondWidth}) pair(
-      String a,
-      String b, {
-      bool? ligatures,
-    }) => _pairMetrics(
-      a: a,
-      b: b,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-      allowLigatures: ligatures ?? allowLigatures,
-    );
     const widthTolerance = 0.02;
     List<bool>? joinsNext;
     for (var i = 0; i + 1 < chars.length; i++) {
-      final metrics = pair(chars[i], chars[i + 1]);
-      final alone = measureWidth(
-        text: chars[i + 1],
-        fontFamily: fontFamily,
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        fontStyle: fontStyle,
-        fontVariations: fontVariations,
-        fontVariationKey: fontVariationKey,
+      final metrics = _pairMetrics(
+        font,
+        chars[i],
+        chars[i + 1],
+        allowLigatures,
       );
+      final alone = widthOf(font, chars[i + 1]);
       if ((metrics.secondWidth - alone).abs() <= widthTolerance) continue;
       joinsNext ??= List<bool>.filled(chars.length - 1, false);
       joinsNext[i] = true;
       if (i > 0 && !joinsNext[i - 1]) {
-        final withFirst = pair('${chars[i - 1]}${chars[i]}', chars[i + 1]);
+        final withFirst = _pairMetrics(
+          font,
+          '${chars[i - 1]}${chars[i]}',
+          chars[i + 1],
+          allowLigatures,
+        );
         if ((withFirst.secondWidth - metrics.secondWidth).abs() >
             widthTolerance) {
           joinsNext[i - 1] = true;
@@ -3054,25 +2733,18 @@ class Flut5TextCache._() {
     if (allowLigatures) {
       for (var i = 0; i < joinsNext.length; i++) {
         if (!joinsNext[i]) continue;
-        final alone = measureWidth(
-          text: chars[i + 1],
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-          fontVariationKey: fontVariationKey,
-        );
-        final noLiga = pair(chars[i], chars[i + 1], ligatures: false);
+        final alone = widthOf(font, chars[i + 1]);
+        final noLiga = _pairMetrics(font, chars[i], chars[i + 1], false);
         if ((noLiga.secondWidth - alone).abs() <= widthTolerance) {
           hasLigatures = true;
           break;
         }
         if (i > 0 && joinsNext[i - 1]) {
-          final tripleNoLiga = pair(
+          final tripleNoLiga = _pairMetrics(
+            font,
             '${chars[i - 1]}${chars[i]}',
             chars[i + 1],
-            ligatures: false,
+            false,
           );
           if ((tripleNoLiga.secondWidth - noLiga.secondWidth).abs() <=
                   widthTolerance &&
@@ -3104,28 +2776,9 @@ class Flut5TextCache._() {
   /// on whitespace/non-whitespace token boundaries when a non-whitespace
   /// token would overflow [maxWidth], and whitespace tokens are dropped at
   /// the start of wrapped lines.
-  Flut5TextLayout _computeLayout(
-    String text,
-    String fontFamily,
-    double fontSize,
-    FontWeight fontWeight,
-    FontStyle fontStyle,
-    double spacing,
-    double? maxWidth,
-    List<FontVariation>? fontVariations,
-    String fontVariationKey, {
-    required bool joinLigatures,
-  }) {
-    final tokenized = _getOrCreateTokenized(
-      text,
-      fontFamily,
-      fontSize,
-      fontWeight,
-      fontStyle,
-      fontVariations,
-      fontVariationKey,
-      joinLigatures: joinLigatures,
-    );
+  Flut5TextLayout _computeLayout(_LayoutKey key) {
+    final (:font, :text, :spacing, :maxWidth, :joinsLigatures) = key;
+    final tokenized = _tokenize(font, text, joinsLigatures);
 
     final lines = <Flut5TextLine>[];
     var glyphs = <String>[];
@@ -3215,94 +2868,50 @@ class Flut5TextCache._() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) => _pairMetrics(
-    a: a,
-    b: b,
-    fontFamily: fontFamily,
-    fontSize: fontSize,
-    fontWeight: fontWeight,
-    fontStyle: fontStyle,
-    fontVariations: fontVariations,
-    fontVariationKey: fontVariationKey,
-  ).kern;
-
-  /// The kerning between [a] and [b], and the width [b] takes up right after
-  /// [a], measured once from the shaped pair.
-  ({double kern, double secondWidth}) _pairMetrics({
-    required String a,
-    required String b,
-    required String fontFamily,
-    required double fontSize,
-    required FontWeight fontWeight,
-    required FontStyle fontStyle,
-    List<FontVariation>? fontVariations,
-    String fontVariationKey = '',
-    bool allowLigatures = true,
-  }) {
-    HashMap<
-      int,
-      Flut5ExpiringEntry<_PairKey, ({double kern, double secondWidth})>
-    >?
-    fastMap;
-    var pairKey = -1;
-    if (a.length == 1 && b.length == 1) {
-      final ca = a.codeUnitAt(0);
-      final cb = b.codeUnitAt(0);
-      if (ca < 128 && cb < 128) {
-        pairKey = (ca << 7) | cb;
-        final bucket = _styleFastCacheFor(
-          fontFamily,
-          fontSize,
-          fontWeight,
-          fontStyle,
-          fontVariationKey,
-        );
-        fastMap = allowLigatures
-            ? bucket.asciiPairsLig
-            : bucket.asciiPairsNoLig;
-        final fastEntry = fastMap[pairKey];
-        if (fastEntry != null) {
-          if (fastEntry.list != null) {
-            if (fastEntry.lastUsedFrame != _frame) _pairCache.touch(fastEntry);
-            return fastEntry.value;
-          }
-          fastMap.remove(pairKey);
-        }
-      }
-    }
-
-    final key = (
-      a,
-      b,
+    fontFor(
       fontFamily,
       fontSize,
       fontWeight,
       fontStyle,
+      fontVariations,
       fontVariationKey,
-      allowLigatures,
-    );
+    ),
+    a,
+    b,
+    true,
+  ).kern;
 
-    final cached = _pairCache[key];
-    if (cached != null) {
-      if (fastMap != null) {
-        final entry = _pairCache.entryOf(key);
-        if (entry != null) fastMap[pairKey] = entry;
+  /// The kerning between [a] and [b], and the width [b] takes up right after
+  /// [a], measured once from the shaped pair.
+  _PairMetrics _pairMetrics(
+    Flut5GlyphFont font,
+    String a,
+    String b,
+    bool allowLigatures,
+  ) {
+    final code = Flut5GlyphFont._pairCode(a, b, allowLigatures);
+    if (code >= 0) {
+      final known = font._pairs?[code];
+      if (known != null) {
+        _pairCache.touch(known);
+        return known.value;
       }
-      return cached;
     }
+    final key = (font, a, b, allowLigatures);
+    final cached = _pairCache[key];
+    if (cached != null) return cached;
 
     // Measure the pair as a single string
     final painter = TextPainter(
       text: TextSpan(
         text: '$a$b',
-        style: TextStyle(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-          fontFeatures: allowLigatures
+        style: font.textStyle(
+          features: allowLigatures
               ? null
-              : const [ui.FontFeature.disable('liga'), ui.FontFeature.disable('clig')],
+              : const [
+                  ui.FontFeature.disable('liga'),
+                  ui.FontFeature.disable('clig'),
+                ],
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -3321,34 +2930,16 @@ class Flut5TextCache._() {
     // Measure individual widths without rasterizing GPU textures (avoids
     // creating blank textures for whitespace or unused fill glyphs for
     // stroke-only dynamic text).
-    final aWidth = measureWidth(
-      text: a,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-    );
-
-    final bWidth = measureWidth(
-      text: b,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-    );
+    final aWidth = widthOf(font, a);
+    final bWidth = widthOf(font, b);
 
     final metrics = (
       kern: pairWidth - aWidth - bWidth,
       secondWidth: secondWidth,
     );
     _pairCache[key] = metrics;
-    if (fastMap != null) {
-      final entry = _pairCache.entryOf(key);
-      if (entry != null) fastMap[pairKey] = entry;
+    if (code >= 0) {
+      (font._pairs ??= HashMap())[code] = _pairCache.entryOf(key)!;
     }
     return metrics;
   }
@@ -3361,19 +2952,17 @@ class Flut5TextCache._() {
     _atlasNeedsCropCompaction = false;
     _croppedSinceCompaction = 0;
     _clearAtlas();
-    for (final ct in _cache.values) {
-      ct.dispose();
+    for (final texture in _cache.values) {
+      texture._hasLeftCache = true;
+      texture.dispose();
     }
     _cache.clear();
     _cacheBytes = 0;
-    _textureGeneration++;
     _atlasPageLimit = _firstAtlasPageLimit;
     _atlasFilledThisFrame = false;
     _atlasLimitWarned = false;
     _recentStyles.clear();
-    for (final asked in _askedStyles) {
-      asked.frame = -1;
-    }
+    _dropFonts();
     _framesWithNewStyles = 0;
     _newStyleThisFrame = false;
     for (final made in _newLayouts) {
@@ -3390,7 +2979,6 @@ class Flut5TextCache._() {
     _ascentDescentCache.clear();
     _layoutCache.clear();
     _charStrings.clear();
-    _styleFastCaches.clear();
     _lookupKey.text = '';
     _lookupKey.fontFamily = '';
     _textureLimitWarned = false;

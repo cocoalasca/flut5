@@ -479,14 +479,18 @@ class Flut5GlyphAtlasBlitter._() {
     if (glyphCount == 0) return;
     final aligned = grid.isAligned(foldA, foldB);
     final snappedY = aligned ? grid.snapY(foldA * y + foldDy) : 0.0;
-    var pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
+    final pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
     var pixelsPerUnit = 0.0;
     var perPixel = 0.0;
     final tinted = spriteColor != null;
     if (_queued > 0 && _queuedTinted != tinted) flush(canvas);
     _queuedTinted = tinted;
     final checkEmoji =
-        !isShadow && paintingStyle == 0 && tinted && useAtlas;
+        line.hasColorEmoji &&
+        !isShadow &&
+        paintingStyle == 0 &&
+        tinted &&
+        useAtlas;
     // Room for the whole line, so the buffers stay put through the loop.
     _reserveSprites(_queued + glyphCount);
     final transforms = _transforms, rects = _rects, colors = _colors;
@@ -499,18 +503,15 @@ class Flut5GlyphAtlasBlitter._() {
         phase = grid.phase;
       }
       var raster = cache.keptGlyph(pass, i, phase);
-      if (raster == null) {
-        raster = cache.lineGlyph(
-          line,
-          i,
-          font ?? entry!.font,
-          paintingStyle: paintingStyle,
-          strokeWidth: strokeWidth,
-          phase: phase,
-          rasterScale: rasterScale,
-        );
-        pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
-      }
+      raster ??= cache.lineGlyph(
+        line,
+        i,
+        font ?? entry!.font,
+        paintingStyle: paintingStyle,
+        strokeWidth: strokeWidth,
+        phase: phase,
+        rasterScale: rasterScale,
+      );
       final slot = useAtlas ? cache.atlasSlotFor(raster) : null;
       final cropLeft = slot?.cropLeft ?? 0.0;
       final cropTop = slot?.cropTop ?? 0.0;
@@ -661,8 +662,7 @@ class Flut5GlyphAtlasBlitter._() {
     }
     final glyphCount = line.glyphs.length;
     if (glyphCount == 0) return;
-    var pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
-    var gen = cache.textureGeneration;
+    final pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
     var pixelsPerUnit = 0.0;
     var perPixel = 0.0;
     if (_queued > 0 && !_queuedTinted) flush(canvas);
@@ -671,24 +671,16 @@ class Flut5GlyphAtlasBlitter._() {
     final transforms = _transforms, rects = _rects, colors = _colors;
     for (var i = 0; i < glyphCount; i++) {
       var raster = cache.keptGlyph(pass, i, 0);
-      if (raster == null) {
-        raster = cache.lineGlyph(
-          line,
-          i,
-          font ?? entry!.font,
-          paintingStyle: paintingStyle,
-          strokeWidth: strokeWidth,
-          phase: 0,
-          rasterScale: rasterScale,
-        );
-        pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
-        gen = cache.textureGeneration;
-      }
+      raster ??= cache.lineGlyph(
+        line,
+        i,
+        font ?? entry!.font,
+        paintingStyle: paintingStyle,
+        strokeWidth: strokeWidth,
+        phase: 0,
+        rasterScale: rasterScale,
+      );
       final baked = shadow.resolveBakedShadow(raster)!;
-      if (cache.textureGeneration != gen) {
-        pass = cache.linePass(line, paintingStyle, strokeWidth, rasterScale);
-        gen = cache.textureGeneration;
-      }
       final slot = cache.atlasSlotForShadow(baked);
       final left =
           startX +
@@ -698,11 +690,7 @@ class Flut5GlyphAtlasBlitter._() {
           baked.pad +
           (slot?.cropLeft ?? 0.0);
       final top =
-          y +
-          offsetY -
-          raster.rasterTop -
-          baked.pad +
-          (slot?.cropTop ?? 0.0);
+          y + offsetY - raster.rasterTop - baked.pad + (slot?.cropTop ?? 0.0);
       final translateX = foldA * left - foldB * top + foldDx;
       final translateY = foldB * left + foldA * top + foldDy;
       if (slot != null) {
@@ -844,7 +832,7 @@ class Flut5GlyphAtlasBlitter._() {
   ) {
     if (entry.shadow != null) return false;
     final requestedScale = entry.foldScale * grid.canvasScale;
-    final rasterScale = cache.rasterScaleFor(entry.fontSize, requestedScale);
+    final rasterScale = cache.rasterScaleOf(entry.font, requestedScale);
     if (cache.drawsNatively(
       entry.font,
       entry.paintingStyle,
@@ -958,7 +946,7 @@ class Flut5GlyphAtlasBlitter._() {
         continue;
       }
       final requestedScale = entry.foldScale * grid.canvasScale;
-      final rasterScale = cache.rasterScaleFor(entry.fontSize, requestedScale);
+      final rasterScale = cache.rasterScaleOf(entry.font, requestedScale);
       final lines = entry.lines;
       final lineCount = lines.length;
       final spacing = entry.spacing;
@@ -1152,8 +1140,8 @@ class Flut5GlyphAtlasBlitter._() {
       final entry = entries[e];
       final shadow = entry.shadow;
       if (shadow == null || entry.text.isEmpty) continue;
-      final rasterScale = cache.rasterScaleFor(
-        entry.fontSize,
+      final rasterScale = cache.rasterScaleOf(
+        entry.font,
         entry.foldScale * grid.canvasScale,
       );
       final lines = entry.lines;
@@ -1207,7 +1195,7 @@ class Flut5GlyphAtlasBlitter._() {
         continue;
       }
       final requestedScale = entry.foldScale * grid.canvasScale;
-      final rasterScale = cache.rasterScaleFor(entry.fontSize, requestedScale);
+      final rasterScale = cache.rasterScaleOf(entry.font, requestedScale);
       final argb = strokeCol.toARGB32();
       _entryTintColor = strokeCol;
       _entryTintQuality = quality;
@@ -1254,7 +1242,7 @@ class Flut5GlyphAtlasBlitter._() {
       final entry = entries[e];
       if (entry.text.isEmpty) continue;
       final requestedScale = entry.foldScale * grid.canvasScale;
-      final rasterScale = cache.rasterScaleFor(entry.fontSize, requestedScale);
+      final rasterScale = cache.rasterScaleOf(entry.font, requestedScale);
       if (_entryDrawsNatively(cache, grid, entry)) {
         flush(canvas);
         _paintEntryNatively(canvas, entry);
@@ -1461,66 +1449,16 @@ class Flut5TextDynamicEntry({
   /// baked in, because it decides their line breaks.
   double get spacing => maxWidth == null ? letterSpacing ?? 0 : 0;
 
-  late final List<Flut5TextLine> lines = _resolveLines();
-
-  List<Flut5TextLine> _resolveLines() {
-    final cache = Flut5TextCache.instance;
-    if (maxWidth != null) {
-      return cache
-          .getOrCreateLayout(
-            text: text,
-            fontFamily: fontFamily,
-            fontSize: fontSize,
-            fontWeight: fontWeight,
-            fontStyle: fontStyle,
-            letterSpacing: letterSpacing ?? 0.0,
-            maxWidth: maxWidth,
-            fontVariations: fontVariations,
-            fontVariationKey: fontVariationKey,
-          )
-          .lines;
-    }
-    final layout = cache.getOrCreateLayout(
-      text: text,
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      fontStyle: fontStyle,
-      letterSpacing: 0.0,
-      maxWidth: null,
-      fontVariations: fontVariations,
-      fontVariationKey: fontVariationKey,
-      allowLigatures: true,
-    );
-    if ((letterSpacing ?? 0.0) != 0.0 && layout.hasLigatures) {
-      return cache
-          .getOrCreateLayout(
-            text: text,
-            fontFamily: fontFamily,
-            fontSize: fontSize,
-            fontWeight: fontWeight,
-            fontStyle: fontStyle,
-            letterSpacing: 0.0,
-            maxWidth: null,
-            fontVariations: fontVariations,
-            fontVariationKey: fontVariationKey,
-            allowLigatures: false,
-          )
-          .lines;
-    }
-    return layout.lines;
-  }
+  late final List<Flut5TextLine> lines = Flut5TextCache.instance.linesOf(
+    font,
+    text,
+    letterSpacing,
+    maxWidth,
+  );
 
   late final double lineHeight = textLeading != null
       ? fontSize * textLeading!
-      : Flut5TextCache.instance.measureLineHeight(
-          fontFamily: fontFamily,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontStyle: fontStyle,
-          fontVariations: fontVariations,
-          fontVariationKey: fontVariationKey,
-        );
+      : Flut5TextCache.instance.lineHeightOf(font);
 
   /// Whether a multi-line outlined+filled entry has tight line spacing where
   /// a later line's stroke can touch an earlier line's fill, requiring per-line

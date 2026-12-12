@@ -7,6 +7,10 @@ import 'dart:collection';
 class Flut5ExpiringCache<K, V>(
   final int Function()? currentFrame, {
   final void Function(V)? onExpire,
+
+  /// Told of every entry that leaves, expired or not, except when [clear]
+  /// empties the cache. An index kept beside the cache can drop it then.
+  final void Function(Flut5ExpiringEntry<K, V>)? onRemove,
 }) extends MapBase<K, V> {
   final _entries = HashMap<K, Flut5ExpiringEntry<K, V>>();
   final _oldestFirst = LinkedList<Flut5ExpiringEntry<K, V>>();
@@ -84,6 +88,7 @@ class Flut5ExpiringCache<K, V>(
     final entry = _entries.remove(key);
     if (entry == null) return null;
     entry.unlink();
+    onRemove?.call(entry);
     return entry.value;
   }
 
