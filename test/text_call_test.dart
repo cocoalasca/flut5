@@ -213,6 +213,42 @@ void main() {
       }
     });
 
+    test('after text that is filled with a gradient', () async {
+      await expectSame((engine, next) {
+        engine
+          ..textFont(_family)
+          ..textSize(30)
+          ..noStroke()
+          ..fill(
+            const LinearGradient(
+              colors: [Color(0xFF30A050), Color(0xFF203080)],
+            ),
+          )
+          ..text('Hg', 30, 20);
+        next();
+        engine
+          ..fill(_red)
+          ..text('Hg', 30, 80);
+        next();
+        engine.text('Hg', 30, 140);
+        next();
+      });
+      final engine = Flut5Engine()
+        ..textFont(_family)
+        ..textSize(60)
+        ..noStroke()
+        ..fill(const LinearGradient(colors: [_white, _white]))
+        ..text('Hg', 10, 10)
+        ..fill(_red)
+        ..text('Hg', 10, 100);
+      final pixels = await _render(engine, 120, 200);
+      var red = 0;
+      for (var i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] == 0xE0 && pixels[i + 1] == 0x20) red++;
+      }
+      expect(red, greaterThan(100));
+    });
+
     test('with points, lines, shapes and images drawn in between', () async {
       final recorder = ui.PictureRecorder();
       Canvas(recorder)

@@ -163,6 +163,8 @@ final class Flut5GlyphAtlasBlitter._() {
     final cache = _cache;
     _grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
     _atlasPaint.filterQuality = cache.textBlitQuality;
+    // The last text may have been the mask of a gradient.
+    _isTinted = true;
   }
 
   void _place(
