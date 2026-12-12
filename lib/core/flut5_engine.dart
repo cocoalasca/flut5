@@ -1175,6 +1175,8 @@ final class Flut5Engine()
   ///   [frameSnapshotInterval], or accept the frame rate.
   /// - `'sampling budget'` — the search ran out of captures before settling,
   ///   which means cost was hovering right at the threshold.
+  /// - `'shown'` — the snapshot itself is on the screen, in its resolution, so
+  ///   it costs nothing extra.
   String? get frameSnapshotCalibrationOutcome => _calibrationOutcome;
 
   void _lockCalibration(String reason) {
@@ -2102,6 +2104,20 @@ final class Flut5Engine()
   /// original position when the canvas is resized — preserving trail
   /// content in place rather than stretching or wiping it.
   Size? get frameSnapshotLogicalSize => _frameSnapshotLogicalSize;
+
+  /// Internal: whether [frameSnapshot] is what the screen shows, instead of
+  /// the frame being drawn over the one before. Painter only.
+  bool get isFrameSnapshotShown => _isFrameSnapshotShown;
+  bool _isFrameSnapshotShown = false;
+
+  /// Internal: sets [isFrameSnapshotShown]. A snapshot that is shown has the
+  /// resolution of the screen, so there is nothing left to calibrate.
+  void noteFrameSnapshotShown(bool shown) {
+    _isFrameSnapshotShown = shown;
+    if (!shown || _calibrationDone) return;
+    _calibrationIndex = _calibrationLadder.length - 1;
+    _lockCalibration('shown');
+  }
 
   /// Internal: replaces the stored snapshot and remembers the logical size
   /// of the canvas at capture time. Disposes the previous image. The

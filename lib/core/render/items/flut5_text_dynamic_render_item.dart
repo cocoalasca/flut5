@@ -7,6 +7,7 @@ import 'package:flut5/text/flut5_text_cache.dart';
 import '../../flut5_shadow.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
+import '../flut5_wide_gamut.dart';
 
 /// Dynamic text in an item of its own: a label with no other text around it,
 /// or text a batch can't take because of a gradient, a box to clip it to or a
@@ -176,7 +177,7 @@ final class _LineByLinePainter(
     final cached = _shaderCache[key];
     if (cached != null) return cached;
     if (_shaderCache.length >= _shaderCacheCap) _shaderCache.clear();
-    return _shaderCache[key] = gradient.createShader(bounds);
+    return _shaderCache[key] = Flut5WideGamut.shaderOf(gradient, bounds);
   }
 
   final Flut5GlyphAtlasBlitter _blitter = Flut5GlyphAtlasBlitter.instance;

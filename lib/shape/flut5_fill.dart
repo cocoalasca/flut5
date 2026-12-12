@@ -7,6 +7,7 @@ import '../core/flut5_color_resolver.dart';
 import '../core/flut5_engine_colors.dart';
 import '../core/flut5_console.dart';
 import '../core/render/flut5_render_queue.dart';
+import '../core/render/flut5_wide_gamut.dart';
 
 /// Fill color state and background drawing.
 mixin Flut5Fill {
@@ -234,6 +235,7 @@ mixin Flut5Fill {
       }
     }
     _appliedFillColor = color;
+    if (knownArgb == null) Flut5WideGamut.noteColor(color);
     _appliedFillArgb =
         knownArgb ??
         (color.colorSpace == ui.ColorSpace.sRGB ? color.toARGB32() : -1);
@@ -313,7 +315,7 @@ mixin Flut5Fill {
     _syncFillPaint();
     _fillPaint.blendMode = currentBlendMode;
     final clone = _fillPaint.clone()
-      ..shader = gradient.createShader(shapeBounds);
+      ..shader = Flut5WideGamut.shaderOf(gradient, shapeBounds);
     _autoGradientFillPaints[shapeBounds] = clone;
     return clone;
   }
@@ -426,7 +428,7 @@ mixin Flut5Fill {
           fillGradientRect ??
           Rect.fromLTWH(0, 0, canvasSize.width, canvasSize.height);
       if (_shaderGradient != gradient || _shaderRect != rect) {
-        _fillPaint.shader = gradient.createShader(rect);
+        _fillPaint.shader = Flut5WideGamut.shaderOf(gradient, rect);
         _shaderGradient = gradient;
         _shaderRect = rect;
         _fillVersion++;
@@ -455,6 +457,7 @@ mixin Flut5Fill {
   /// ```
   void background(Object input, [num? a, num? b, num? c, num? d]) {
     if (input is Color && a == null && b == null && c == null && d == null) {
+      Flut5WideGamut.noteColor(input);
       renderQueue.enqueue(BackgroundRenderItem(input));
       return;
     }
@@ -490,13 +493,15 @@ mixin Flut5Fill {
     if (res.warning != null) {
       Flut5Console.printLater(res.warning!);
     }
-    renderQueue.enqueue(BackgroundRenderItem(res.color ?? Color(res.argb!)));
+    final color = res.color ?? Color(res.argb!);
+    Flut5WideGamut.noteColor(color);
+    renderQueue.enqueue(BackgroundRenderItem(color));
   }
 
   ui.Shader _backgroundShaderFor(Gradient gradient, Rect rect) {
     if (_backgroundShaderGradient != gradient ||
         _backgroundShaderRect != rect) {
-      _backgroundShader = gradient.createShader(rect);
+      _backgroundShader = Flut5WideGamut.shaderOf(gradient, rect);
       _backgroundShaderGradient = gradient;
       _backgroundShaderRect = rect;
     }

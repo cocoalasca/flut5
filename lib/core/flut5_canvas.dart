@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
+import 'render/flut5_screen_fit.dart';
 import 'render/flut5_trail_renderer.dart';
 
 /// Notifier used to manually trigger repaints of the Flut5 canvas.
@@ -140,6 +141,9 @@ class _Flut5CanvasState()
   /// Ends the ticker's sleep between two draws.
   Timer? _wakeTimer;
 
+  /// The view this canvas is in, whose pixels the painter lines up with.
+  ui.FlutterView? _view;
+
   /// Number of [Flut5Canvas] widgets currently mounted. Incremented in
   /// [initState] and decremented in [dispose] so [_maybeWarnMultipleCanvases]
   /// can detect the global-mode multi-canvas hazard.
@@ -167,11 +171,7 @@ class _Flut5CanvasState()
     if (widget.sketch.flut5.isLooping) {
       _ticker.start();
     }
-    _painter = Flut5Painter(
-      sketch: widget.sketch,
-      repaint: _repaint,
-      screenTransform: _screenTransform,
-    );
+    _painter = _createPainter();
     _trailPainter = _TrailPainter(widget.sketch.flut5);
     _keyboardFocusNode = FocusNode(debugLabel: 'Flut5Canvas');
     _liveCanvasCount++;
@@ -187,6 +187,13 @@ class _Flut5CanvasState()
     if (box is! RenderBox || !box.attached) return null;
     return box.getTransformTo(null);
   }
+
+  Flut5Painter _createPainter() => Flut5Painter(
+    sketch: widget.sketch,
+    repaint: _repaint,
+    screenTransform: _screenTransform,
+    view: () => _view,
+  );
 
   void _attachLoopControls(Flut5Engine engine) {
     engine.attachLoopControls(
@@ -296,11 +303,7 @@ class _Flut5CanvasState()
       _attachLoopControls(widget.sketch.flut5);
       _handleLoopingChanged(widget.sketch.flut5.isLooping);
       _painter.dispose();
-      _painter = Flut5Painter(
-        sketch: widget.sketch,
-        repaint: _repaint,
-        screenTransform: _screenTransform,
-      );
+      _painter = _createPainter();
       _trailPainter = _TrailPainter(widget.sketch.flut5);
       _setupScheduled = false;
     } else if (!mapEquals(oldWidget.props, widget.props)) {
@@ -454,6 +457,7 @@ class _Flut5CanvasState()
 
   @override
   Widget build(BuildContext context) {
+    _view = View.maybeOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = _resolveDimensions(context, constraints);
@@ -598,6 +602,10 @@ class Flut5Painter({
   /// The canvas's transform to the screen, when the host can tell —
   /// [Flut5Engine.screenUpright] follows it each paint.
   final Matrix4? Function()? screenTransform,
+
+  /// The view the canvas is in, when the host can tell. With it the painter
+  /// knows whether the canvas lies on whole pixels of the screen.
+  final ui.FlutterView? Function()? view,
 }) extends CustomPainter {
   /// Draws the frames that let earlier ones show through.
   late final Flut5TrailRenderer _trail = Flut5TrailRenderer(
@@ -630,6 +638,7 @@ class Flut5Painter({
     if (queue.isEmpty) return;
     _trail.storeSetupDrawing(size, queue);
     queue.clear();
+    sketch.flut5.forgetUsedBlendModes();
   }
 
   /// Releases the pictures this painter holds. Called when [Flut5Canvas]
@@ -746,12 +755,23 @@ class Flut5Painter({
       // Translucent full-canvas fill: the trail path is live, so in a debug
       // build say once that this is not where to judge its cost.
       if (queue.trailFadeColor != null) _maybeAdviseTrailBuildMode();
-      _trail.drawFrame(canvas, size, queue);
+      _trail.drawFrame(
+        canvas,
+        size,
+        queue,
+        fit: Flut5ScreenFit.of(
+          size,
+          toScreen: toScreen,
+          view: view?.call(),
+          pixelRatio: engine.devicePixelRatio,
+        ),
+      );
     }
 
     _maybeAdvisePerformance(engine);
 
     queue.clear();
+    engine.forgetUsedBlendModes();
 
     if (engine.showFrameSnapshotDebug) {
       _paintSnapshotHud(canvas, engine);
@@ -858,9 +878,13 @@ class Flut5Painter({
               // off the floor because even that is over budget" look identical.
               '${engine.frameSnapshotCalibrationOutcome == null ? '' : ' (${engine.frameSnapshotCalibrationOutcome})'}';
 
+    // A snapshot that is shown is the frame: it has no cost of its own.
+    final isShown = engine.isFrameSnapshotShown;
     final lines = <String>[
-      'snapshot ${ms == null ? '—' : '${ms.toStringAsFixed(1)} ms'}'
-          '${costEma == null ? '' : ' (ema ${costEma.toStringAsFixed(1)})'}',
+      isShown
+          ? 'snapshot shown'
+          : 'snapshot ${ms == null ? '—' : '${ms.toStringAsFixed(1)} ms'}'
+                '${costEma == null ? '' : ' (ema ${costEma.toStringAsFixed(1)})'}',
       // The headline number: capture cost amortized over the capture cadence,
       // as a share of one frame. Past 100% the raster thread cannot keep up
       // regardless of anything on the Dart side.
@@ -870,7 +894,7 @@ class Flut5Painter({
       // against the whole frame while the budget is a slice of it, so how
       // close you are to the point where calibration stops climbing was left
       // as arithmetic for the reader.
-      'raster ${load == null ? '—' : '${(load * 100).round()}%'}'
+      'raster ${load == null || isShown ? '—' : '${(load * 100).round()}%'}'
           ' of ${budgetMs.toStringAsFixed(1)} ms'
           '${budgetMs > 0 ? ' · limit ${(engine.frameSnapshotBudgetMs / budgetMs * 100).round()}%' : ''}',
       'fps ${fps == null ? '—' : fps.toStringAsFixed(0)}'
@@ -885,7 +909,7 @@ class Flut5Painter({
       if (calibrationActive) calibrationLine,
       'throttle ${engine.adaptiveSnapshotThrottle ? 'auto' : 'manual'}',
       'layered ${engine.useLayeredTrails}',
-      'capture ${engine.useSyncSnapshotCapture ? 'sync' : 'async'}',
+      'capture ${isShown || engine.useSyncSnapshotCapture ? 'sync' : 'async'}',
       if (engine.useLayeredTrails)
         'fade ${engine.smoothTrailFade ? 'smooth +${engine.framesSinceSnapshotApplied}' : 'stepped'}',
     ];
@@ -920,7 +944,7 @@ class Flut5Painter({
     // Tint the panel once capture stops fitting in a frame, so the state that
     // actually caps the frame rate is visible at a glance instead of needing
     // the percentage to be read.
-    final overBudget = load != null && load > 1.0;
+    final overBudget = load != null && load > 1.0 && !isShown;
     _hudBgPaint.color = overBudget
         ? const Color(0xCC7A1020)
         : const Color(0xAA000000);

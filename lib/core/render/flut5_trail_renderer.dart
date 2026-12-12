@@ -1,13 +1,18 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
 import 'flut5_render_queue.dart';
+import 'flut5_screen_fit.dart';
 import 'flut5_snapshot_size.dart';
+import 'flut5_trail_picture.dart';
 import 'flut5_trail_planner.dart';
+import 'flut5_wide_gamut.dart';
 
 /// Draws the frames of a sketch whose earlier frames still show: one without a
 /// background, or with one that lets them shine through (a trail).
@@ -16,15 +21,17 @@ import 'flut5_trail_planner.dart';
 /// before has to be kept and drawn again first. It is kept as a stored
 /// picture, [Flut5Engine.frameSnapshot], plus the frames that aren't part of
 /// it yet.
+///
+/// A native app stores the frame with the trail first and shows that picture,
+/// wherever it has the very pixels the frame would have had on the screen, so
+/// nothing is drawn twice. Otherwise the frame is drawn over the trail, and a
+/// second time to store it.
 class Flut5TrailRenderer(
   final Flut5Engine _engine, {
 
   /// Whether pictures are stored by CanvasKit, which is slow at it.
   required final bool _isCanvasKit,
 }) {
-  static final Paint _snapshotPaint = Paint()
-    ..filterQuality = FilterQuality.low;
-
   /// Frames the snapshot doesn't hold yet, oldest first, in logical pixels.
   final List<ui.Picture> _unstoredFrames = [];
 
@@ -37,6 +44,10 @@ class Flut5TrailRenderer(
 
   /// The [Flut5Engine.frameSnapshotEpoch] the kept frames belong to.
   int _epoch = -1;
+
+  /// Whether nothing behind the canvas shines through the trail: `setup()`
+  /// covered it, and nothing has been taken away since.
+  bool _isOpaque = false;
 
   /// How many frames share a snapshot on CanvasKit, and whether it is being
   /// told how long they take.
@@ -72,6 +83,8 @@ class Flut5TrailRenderer(
       size,
     );
     picture.dispose();
+    _followEpoch();
+    _isOpaque = queue.hasOpaqueFullCanvasBackground && !_clearsPixels;
   }
 
   /// Shows the trail as it is, for a frame that draws nothing.
@@ -87,14 +100,25 @@ class Flut5TrailRenderer(
     _stopTimingFrames();
     _dropKeptFrames();
     _engine
+      ..noteFrameSnapshotShown(false)
       ..noteTrailBatchPending(false)
       ..clearFrameSnapshot();
   }
 
-  /// Draws [queue] over the trail and makes it part of the trail.
-  void drawFrame(Canvas canvas, Size size, Flut5RenderQueue queue) {
+  /// Draws [queue] over the trail and makes it part of the trail. The canvas
+  /// lies on the screen's pixels as [fit] says.
+  void drawFrame(
+    Canvas canvas,
+    Size size,
+    Flut5RenderQueue queue, {
+    Flut5ScreenFit fit = Flut5ScreenFit.loose,
+  }) {
     _followEpoch();
     _usesPlanner = false;
+    _engine.noteFrameSnapshotShown(false);
+    if (_clearsPixels || _engine.frameSnapshotLogicalSize != size) {
+      _isOpaque = false;
+    }
     if (queue.hasOpaqueFullCanvasBackground) _dropKeptFrames();
     if (_engine.useLayeredTrails) {
       _drawLayeredFrame(canvas, size, queue);
@@ -105,6 +129,17 @@ class Flut5TrailRenderer(
     // Text then lands on the same pixel grid in both.
     final frame = _record(size, queue.execute);
     final showsTrail = !queue.hasOpaqueFullCanvasBackground;
+    if (_canShowSnapshot(size, fit)) {
+      _unstoredFrames.add(frame);
+      _engine.noteFramesPerSnapshot(1);
+      if (_storeSnapshot(size, keepsOldOne: showsTrail, isShown: true)) {
+        _showSnapshot(canvas, size, frame: frame, isFull: fit == .full);
+      } else {
+        if (showsTrail) _drawTrail(canvas, size);
+        canvas.drawPicture(frame);
+      }
+      return;
+    }
     if (showsTrail) _drawTrail(canvas, size);
     canvas.drawPicture(frame);
 
@@ -122,6 +157,73 @@ class Flut5TrailRenderer(
       return;
     }
     _storeSnapshot(size, keepsOldOne: showsTrail);
+  }
+
+  /// Whether the next snapshot can take the place of the frame on the screen:
+  /// it has the very pixels the frame would have had there.
+  bool _canShowSnapshot(Size size, Flut5ScreenFit fit) {
+    if (kIsWeb || _isCanvasKit || !fit.isExact || _losesPictures) return false;
+    // It holds neither colours beyond sRGB nor what is behind the canvas.
+    if (Flut5WideGamut.isUsed || _mixesWithPage) return false;
+    final batchFrames = _engine.frameSnapshotBatchFrames ?? 1;
+    return batchFrames == 1 &&
+        _engine.effectiveFrameSnapshotInterval <= 1 &&
+        !_engine.isFrameSnapshotInFlight &&
+        Flut5SnapshotSize.best(
+          _engine,
+          size,
+        ).matches(size, _engine.devicePixelRatio);
+  }
+
+  /// iOS keeps apps in the background from the GPU. A picture stored there
+  /// comes out empty, and the trail would be lost with it.
+  static bool get _losesPictures {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return false;
+    final state = SchedulerBinding.instance.lifecycleState;
+    return state != null && state != AppLifecycleState.resumed;
+  }
+
+  /// Whether the frame uses a blend mode where what is behind the canvas
+  /// shines through: it has to be there for the colours to mix with.
+  bool get _mixesWithPage => !_isOpaque && _engine.usedBlendModes != _plainMode;
+
+  /// Whether the frame uses a blend mode that can take away from the pixels
+  /// it is drawn on.
+  bool get _clearsPixels => _engine.usedBlendModes & _clearingModes != 0;
+
+  static final int _plainMode = 1 << BlendMode.srcOver.index;
+  static final int _clearingModes = const [
+    BlendMode.clear,
+    BlendMode.src,
+    BlendMode.srcIn,
+    BlendMode.dstIn,
+    BlendMode.srcOut,
+    BlendMode.dstOut,
+    BlendMode.dstATop,
+    BlendMode.xor,
+    BlendMode.modulate,
+  ].fold(0, (bits, mode) => bits | 1 << mode.index);
+
+  /// Shows the snapshot, which already holds [frame].
+  void _showSnapshot(
+    Canvas canvas,
+    Size size, {
+    required ui.Picture frame,
+    required bool isFull,
+  }) {
+    _engine.noteFrameSnapshotShown(true);
+    _withSnapshot(_engine, (snapshot) => snapshot.copyTo(canvas));
+    if (isFull) return;
+    // A frame may draw past the edges of its canvas. The snapshot ends there.
+    canvas
+      ..save()
+      ..clipRect(
+        Offset.zero & size,
+        clipOp: ui.ClipOp.difference,
+        doAntiAlias: false,
+      )
+      ..drawPicture(frame)
+      ..restore();
   }
 
   /// Draws the frame without its background over the layer that shows the
@@ -227,56 +329,71 @@ class Flut5TrailRenderer(
 
   /// Stores a new snapshot: the old one, unless a frame covers it, with the
   /// unstored frames and then [drawOnTop] over it.
-  void _storeSnapshot(
+  ///
+  /// Returns whether it is there already, as it has to be when it [isShown].
+  bool _storeSnapshot(
     Size size, {
     required bool keepsOldOne,
     void Function(Canvas canvas)? drawOnTop,
+    bool isShown = false,
   }) {
-    final target = Flut5SnapshotSize.current(_engine, size);
-    final width = target.width;
-    final height = target.height;
+    final target = isShown
+        ? Flut5SnapshotSize.best(_engine, size)
+        : Flut5SnapshotSize.current(_engine, size);
     final picture = _recordSnapshot(target, (canvas) {
-      if (keepsOldOne) drawSnapshot(canvas, _engine, pixelRatio: target.scaleX);
+      if (keepsOldOne) _drawSnapshotInto(canvas, target, size);
       _unstoredFrames.forEach(canvas.drawPicture);
       drawOnTop?.call(canvas);
     });
-    final isShared = _unstoredFrames.length > 1;
-    (isShared ? _framesBeingStored : _shownPictures).addAll(_unstoredFrames);
-    _unstoredFrames.clear();
-    _engine.noteTrailBatchPending(false);
-
-    _engine.beginFrameSnapshotCapture(
-      width,
-      height,
-      appliedResolutionRatio: target.appliedRatio,
-      floorResolutionRatio: target.floorRatio,
+    final storesNow = isShown || _engine.useSyncSnapshotCapture;
+    final staysOnScreen = !storesNow && _unstoredFrames.length > 1;
+    (staysOnScreen ? _framesBeingStored : _shownPictures).addAll(
+      _unstoredFrames,
     );
+    _unstoredFrames.clear();
+    _engine
+      ..noteTrailBatchPending(false)
+      ..beginFrameSnapshotCapture(
+        target.width,
+        target.height,
+        appliedResolutionRatio: target.appliedRatio,
+        floorResolutionRatio: target.floorRatio,
+      );
+    if (storesNow) return _storeNow(picture, target, size);
+    _storeLater(picture, target, size);
+    return false;
+  }
+
+  /// Stores [picture] in this frame. Returns whether that worked.
+  ///
+  /// The handle is there at once and the raster thread fills it during this
+  /// frame. So the snapshot is current on the next frame, and the in-flight
+  /// gate, which is what keeps captures from piling up, never trips.
+  bool _storeNow(ui.Picture picture, Flut5SnapshotSize target, Size size) {
+    ui.Image? image;
+    try {
+      image = picture.toImageSync(target.width, target.height);
+    } catch (_) {
+      image = null;
+    }
+    _shownPictures.add(picture);
+    // The time that took says nothing about the cost of the capture, so the
+    // throttle must not see it.
+    _engine.completeFrameSnapshotCapture(
+      image,
+      size,
+      _engine.frameSnapshotEpoch,
+      recordCost: false,
+    );
+    return image != null;
+  }
+
+  /// Stores [picture] while the sketch runs on.
+  void _storeLater(ui.Picture picture, Flut5SnapshotSize target, Size size) {
     final epoch = _engine.frameSnapshotEpoch;
     // One thing at a time: a finer snapshot takes longer to store, which would
     // look like a bad number of frames.
     final calibrates = !(_usesPlanner && _planner.isSearching);
-    if (_engine.useSyncSnapshotCapture) {
-      // Returns a handle at once and leaves the raster thread to fill it
-      // during this frame: the snapshot is current on the next frame, and the
-      // in-flight gate, which is what keeps captures from piling up, never
-      // trips.
-      ui.Image? image;
-      try {
-        image = picture.toImageSync(width, height);
-      } catch (_) {
-        image = null;
-      }
-      _shownPictures.add(picture);
-      // The time that took says nothing about the cost of the capture, so the
-      // throttle must not see it.
-      _engine.completeFrameSnapshotCapture(
-        image,
-        size,
-        epoch,
-        recordCost: false,
-      );
-      return;
-    }
     void complete(ui.Image? image) {
       picture.dispose();
       _shownPictures.addAll(_framesBeingStored);
@@ -290,7 +407,7 @@ class Flut5TrailRenderer(
     }
 
     picture
-        .toImage(width, height)
+        .toImage(target.width, target.height)
         .then(complete, onError: (Object _) => complete(null));
   }
 
@@ -310,31 +427,46 @@ class Flut5TrailRenderer(
 
   /// Draws [engine]'s snapshot at the top left of [canvas], which has
   /// [pixelRatio] pixels per logical pixel.
-  ///
-  /// The snapshot keeps the size the canvas had when it was stored. After a
-  /// resize the trail stays in place that way: a wider canvas leaves the new
-  /// pixels empty, a smaller one cuts the snapshot off.
   static void drawSnapshot(
     Canvas canvas,
     Flut5Engine engine, {
     required double pixelRatio,
-  }) {
-    final snapshot = engine.frameSnapshot;
+  }) => _withSnapshot(engine, (snapshot) {
+    final upscale = snapshot.upscaleAt(pixelRatio);
+    snapshot.drawOn(
+      canvas,
+      engine.effectiveFrameSnapshotFilterQuality(upscaleRatio: upscale),
+    );
+  });
+
+  /// Draws the snapshot as the bottom of a new one of [target]'s size.
+  void _drawSnapshotInto(Canvas canvas, Flut5SnapshotSize target, Size size) =>
+      _withSnapshot(_engine, (snapshot) {
+        if (snapshot.matches(
+          size,
+          width: target.width,
+          height: target.height,
+        )) {
+          snapshot.copyTo(canvas);
+        } else {
+          drawSnapshot(canvas, _engine, pixelRatio: target.scaleX);
+        }
+      });
+
+  /// Has [draw] draw [engine]'s snapshot, if there is one. Where the GPU had no
+  /// room to store it, the trail starts over.
+  static void _withSnapshot(
+    Flut5Engine engine,
+    void Function(Flut5TrailPicture snapshot) draw,
+  ) {
+    final image = engine.frameSnapshot;
     final size = engine.frameSnapshotLogicalSize;
-    if (snapshot == null || size == null) return;
-    final pixels = Size(snapshot.width.toDouble(), snapshot.height.toDouble());
-    _snapshotPaint.filterQuality = engine.effectiveFrameSnapshotFilterQuality(
-      upscaleRatio: math.max(
-        size.width * pixelRatio / pixels.width,
-        size.height * pixelRatio / pixels.height,
-      ),
-    );
-    canvas.drawImageRect(
-      snapshot,
-      Offset.zero & pixels,
-      Offset.zero & size,
-      _snapshotPaint,
-    );
+    if (image == null || size == null) return;
+    try {
+      draw(Flut5TrailPicture(image, size));
+    } on ui.PictureRasterizationException {
+      engine.clearFrameSnapshot();
+    }
   }
 
   /// Records what [draw] draws, in logical pixels, for a snapshot of [target]'s
@@ -365,6 +497,7 @@ class Flut5TrailRenderer(
     final epoch = _engine.frameSnapshotEpoch;
     if (_epoch == epoch) return;
     _epoch = epoch;
+    _isOpaque = false;
     _dropKeptFrames();
   }
 

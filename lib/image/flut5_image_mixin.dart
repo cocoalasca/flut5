@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/flut5_color_resolver.dart';
 import '../core/flut5_console.dart';
+import '../core/render/flut5_wide_gamut.dart';
 import '../shape/flut5_fill.dart';
 import 'flut5_image.dart';
 
@@ -29,7 +30,7 @@ mixin Flut5ImageMixin on Flut5Fill {
   /// `rgb()`/`rgba()` string, or a 1–4 element numeric list.
   void tint(Object input, [num? a, num? b, num? c]) {
     if (input is Color && a == null && b == null && c == null) {
-      if (!identical(input, _imageTint)) _imageTint = input;
+      if (!identical(input, _imageTint)) _setImageTint(input);
       return;
     }
     final res = flut5ResolveColorArgs('tint', input, a, b, c);
@@ -40,7 +41,12 @@ mixin Flut5ImageMixin on Flut5Fill {
     if (res.warning != null) {
       Flut5Console.printLater(res.warning!);
     }
-    _imageTint = res.color ?? Color(res.argb!);
+    _setImageTint(res.color ?? Color(res.argb!));
+  }
+
+  void _setImageTint(Color color) {
+    Flut5WideGamut.noteColor(color);
+    _imageTint = color;
   }
 
   /// Clears any active [tint] so subsequent [image] draws render with their

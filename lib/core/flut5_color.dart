@@ -42,6 +42,14 @@ mixin Flut5Color {
   /// Incremented whenever [blendMode] changes, so paint snapshots can refresh.
   int get blendVersion => _blendVersion;
 
+  /// Internal: the modes the frame may have been drawn with, one bit for each
+  /// [BlendMode.index]. Painter only.
+  int get usedBlendModes => _usedBlendModes;
+  int _usedBlendModes = 1 << BlendMode.srcOver.index;
+
+  /// Internal: starts [usedBlendModes] over for the next frame. Painter only.
+  void forgetUsedBlendModes() => _usedBlendModes = 1 << _currentBlendMode.index;
+
   /// Sets how subsequent shapes and text composite with pixels already on the
   /// canvas.
   ///
@@ -61,6 +69,7 @@ mixin Flut5Color {
     }
     if (_currentBlendMode == mode) return;
     _currentBlendMode = mode;
+    _usedBlendModes |= 1 << mode.index;
     _blendVersion++;
   }
 

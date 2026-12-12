@@ -10,6 +10,7 @@ import 'flut5_console.dart';
 import 'flut5_engine_colors.dart';
 import 'render/flut5_glyph_grid.dart';
 import 'render/flut5_render_queue.dart';
+import 'render/flut5_wide_gamut.dart';
 
 /// Immutable descriptor of an active drop shadow.
 ///
@@ -398,6 +399,7 @@ mixin Flut5Shadow {
         cur.spread == _shadowSpread) {
       return;
     }
+    Flut5WideGamut.noteColor(_shadowColor);
     renderQueue.setShadowState(
       Flut5ShadowSpec(_shadowColor, _shadowOffset, _shadowBlur, _shadowSpread),
     );

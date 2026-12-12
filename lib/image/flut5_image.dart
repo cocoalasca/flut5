@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show AssetManifest, rootBundle;
 import '../core/flut5_color_resolver.dart';
 import '../core/flut5_console.dart';
 import '../core/flut5_engine_colors.dart';
+import '../core/render/flut5_wide_gamut.dart';
 import 'flut5_image_handles.dart';
 import 'flut5_pixel_upload.dart';
 
@@ -70,6 +71,10 @@ class Flut5Image._(
   final String source, {
   bool hasTransparentBorder = false,
 }) {
+  this {
+    Flut5WideGamut.noteImage(_image);
+  }
+
   /// Wraps an already-decoded [ui.Image] — an escape hatch for bitmaps that
   /// came from somewhere other than [load], such as the engine's
   /// `frameSnapshot` or a `PictureRecorder` of your own.
@@ -699,6 +704,7 @@ class Flut5Image._(
   /// frame keeps painting the bitmap it was given.
   void _replaceBitmap(ui.Image next) {
     Flut5ImageHandles.disposeWhenReleased(_image);
+    Flut5WideGamut.noteImage(next);
     _image = next;
     _fullSourceRect = null;
     _bitmapVersion++;

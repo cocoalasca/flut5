@@ -196,8 +196,9 @@ void main() {
           batchFrames: 4,
           frames: frames,
         );
-        // Each way rounds the see-through trail over the page differently.
-        expect(worstDifference(single, batched), lessThanOrEqualTo(3));
+        // Each way rounds the see-through trail over the page differently, and
+        // the circles that cross the edge have other edges to be cut at.
+        expect(worstDifference(single, batched), lessThanOrEqualTo(8));
       }
     });
 

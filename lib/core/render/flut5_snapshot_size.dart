@@ -75,6 +75,12 @@ class const Flut5SnapshotSize._({
     return Flut5SnapshotSize._at(_scaleFor(engine, canvas, factor), canvas);
   }
 
+  /// Whether a snapshot of this size has the very pixels a [canvas] covers on
+  /// a screen with [pixelRatio] pixels per logical pixel.
+  bool matches(Size canvas, double pixelRatio) =>
+      width == (canvas.width * pixelRatio).round() &&
+      height == (canvas.height * pixelRatio).round();
+
   /// Stored pixels per logical pixel at [factor] of the screen's resolution,
   /// within [Flut5Engine.frameSnapshotMaxResolution] (the longest side, which
   /// bounds how soft the trail gets) and [Flut5Engine.frameSnapshotMaxPixels]

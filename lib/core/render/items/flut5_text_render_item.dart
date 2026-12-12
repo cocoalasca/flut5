@@ -8,6 +8,7 @@ import '../../flut5_shadow.dart';
 import '../flut5_glyph_grid.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
+import '../flut5_wide_gamut.dart';
 
 class TextRenderItem({
   required final String text,
@@ -70,7 +71,7 @@ class TextRenderItem({
     final cached = _shaderCache[key];
     if (cached != null) return cached;
     if (_shaderCache.length >= _shaderCacheCap) _shaderCache.clear();
-    return _shaderCache[key] = gradient.createShader(bounds);
+    return _shaderCache[key] = Flut5WideGamut.shaderOf(gradient, bounds);
   }
 
   double _alignedX(double originalX, double width) {

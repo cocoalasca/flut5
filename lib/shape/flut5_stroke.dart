@@ -8,6 +8,7 @@ import '../core/flut5_color_resolver.dart';
 import '../core/flut5_engine_colors.dart';
 import '../core/flut5_console.dart';
 import '../core/render/flut5_render_queue.dart';
+import '../core/render/flut5_wide_gamut.dart';
 
 /// Stroke (outline) color, weight, cap, and join state.
 mixin Flut5Stroke {
@@ -293,6 +294,7 @@ mixin Flut5Stroke {
       }
     }
     _appliedStrokeColor = color;
+    if (knownArgb == null) Flut5WideGamut.noteColor(color);
     _appliedStrokeArgb =
         knownArgb ??
         (color.colorSpace == ui.ColorSpace.sRGB ? color.toARGB32() : -1);
@@ -427,7 +429,7 @@ mixin Flut5Stroke {
         strokeGradientRect ??
         Rect.fromLTWH(0, 0, canvasSize.width, canvasSize.height);
     if (_shaderGradient != gradient || _shaderRect != rect) {
-      final shader = gradient.createShader(rect);
+      final shader = Flut5WideGamut.shaderOf(gradient, rect);
       _strokePaint.shader = shader;
       _strokeFillPaint.shader = shader;
       _shaderGradient = gradient;
@@ -498,7 +500,7 @@ mixin Flut5Stroke {
     _syncStrokePaint();
     _strokePaint.blendMode = currentBlendMode;
     final clone = _strokePaint.clone()
-      ..shader = gradient.createShader(shapeBounds);
+      ..shader = Flut5WideGamut.shaderOf(gradient, shapeBounds);
     _autoGradientStrokePaints[shapeBounds] = clone;
     return clone;
   }
