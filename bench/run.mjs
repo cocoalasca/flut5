@@ -35,6 +35,8 @@ const ALL_SCENARIOS = [
   'transparent_bg_2000',
   'demo8_trail_arcs',
   'scroll_container_2000',
+  'standard_primitives_5000',
+  'gpu_batch_primitives_5000',
 ];
 
 const PROFILE_SCENARIOS = [
@@ -60,6 +62,8 @@ function parseArgs(argv) {
     warmup: null,
     measured: null,
     minMeasured: null,
+    gpuBatch: false,
+    refDir: null,
   };
   for (const arg of argv) {
     if (arg.startsWith('--mode=')) opts.mode = arg.slice('--mode='.length);
@@ -72,6 +76,8 @@ function parseArgs(argv) {
     else if (arg.startsWith('--warmup=')) opts.warmup = Number(arg.slice('--warmup='.length));
     else if (arg.startsWith('--measured=')) opts.measured = Number(arg.slice('--measured='.length));
     else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
+    else if (arg === '--gpu-batch') opts.gpuBatch = true;
+    else if (arg.startsWith('--ref-dir=')) opts.refDir = path.resolve(REPO_ROOT, arg.slice('--ref-dir='.length));
   }
   return opts;
 }
@@ -423,6 +429,7 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   if (opts.warmup != null) params.set('warmup', String(opts.warmup));
   if (opts.measured != null) params.set('measured', String(opts.measured));
   if (opts.minMeasured != null) params.set('minMeasured', String(opts.minMeasured));
+  if (opts.gpuBatch) params.set('gpuBatch', '1');
   if (action === 'reference' || action === 'diff') {
     params.set('refFrames', String(opts.refFrames));
     if (isWasm) params.set('capture', 'cdp');
@@ -631,7 +638,7 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
     } catch (_) {}
 
     if (action === 'reference' || action === 'diff') {
-      const refDir = path.join(__dirname, 'references', backendTag);
+      const refDir = opts.refDir || path.join(__dirname, 'references', backendTag);
       fs.mkdirSync(refDir, { recursive: true });
       const outputs = {};
       for (const [name, { pw, ph, buf }] of completedRefs.entries()) {

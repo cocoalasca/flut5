@@ -132,6 +132,24 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     isTrail: false,
     create: () => ScrollContainerBenchScenario(),
   ),
+  BenchScenarioSpec(
+    id: 'standard_primitives_5000',
+    title: 'Varied-color 5,000 2D primitives (standard Canvas path)',
+    category: 'gpu_batch',
+    seed: 5000,
+    elementCount: 5000,
+    isTrail: false,
+    create: () => Primitives5000BenchScenario(useGpuBatch: false),
+  ),
+  BenchScenarioSpec(
+    id: 'gpu_batch_primitives_5000',
+    title: 'Varied-color 5,000 2D primitives (gpuBatchDraw(true))',
+    category: 'gpu_batch',
+    seed: 5000,
+    elementCount: 5000,
+    isTrail: false,
+    create: () => Primitives5000BenchScenario(useGpuBatch: true),
+  ),
 ];
 
 BenchScenarioSpec? findBenchScenario(String id) {
@@ -1359,5 +1377,131 @@ class ScrollContainerBenchScenario({super.flut5}) extends BenchScenario {
     endLayout();
     endContainer();
     containerOverflow(Flut5ContainerOverflow.hidden);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// 11 & 12. Standard vs gpuBatchDraw(true) — 5,000 varied-color 2D primitives
+// ════════════════════════════════════════════════════════════════════════════
+
+class Primitives5000BenchScenario({
+  required final bool useGpuBatch,
+  super.flut5,
+}) extends BenchScenario {
+  static const int _count = 5000;
+
+  late Float64List _x;
+  late Float64List _y;
+  late Float64List _vx;
+  late Float64List _vy;
+  late Float64List _size;
+  late Float64List _rot;
+  late Int32List _kind;
+  late List<Color> _colors;
+
+  @override
+  String get id =>
+      useGpuBatch ? 'gpu_batch_primitives_5000' : 'standard_primitives_5000';
+
+  @override
+  int get seed => 5000;
+
+  @override
+  int get elementCount => _count;
+
+  @override
+  Future<void> setupScenario() async {
+    gpuBatchDraw(useGpuBatch);
+    final rng = math.Random(seed);
+    final w = width > 0 ? width : 1280.0;
+    final h = height > 0 ? height : 800.0;
+    _x = Float64List(_count);
+    _y = Float64List(_count);
+    _vx = Float64List(_count);
+    _vy = Float64List(_count);
+    _size = Float64List(_count);
+    _rot = Float64List(_count);
+    _kind = Int32List(_count);
+    _colors = List<Color>.generate(_count, (i) {
+      final a = 150 + rng.nextInt(106);
+      final r = 40 + rng.nextInt(215);
+      final g = 40 + rng.nextInt(215);
+      final b = 40 + rng.nextInt(215);
+      return Color.fromARGB(a, r, g, b);
+    });
+    for (var i = 0; i < _count; i++) {
+      _x[i] = 16.0 + rng.nextDouble() * (w - 32.0);
+      _y[i] = 16.0 + rng.nextDouble() * (h - 32.0);
+      _vx[i] = (rng.nextDouble() - 0.5) * 1.8;
+      _vy[i] = (rng.nextDouble() - 0.5) * 1.8;
+      _size[i] = 4.0 + rng.nextDouble() * 14.0;
+      _rot[i] = rng.nextDouble() * math.pi * 2.0;
+      _kind[i] = i % 8;
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF0E111A));
+    final w = width > 0 ? width : 1280.0;
+    final h = height > 0 ? height : 800.0;
+    final t = step * 0.03;
+
+    for (var i = 0; i < _count; i++) {
+      var px = (_x[i] + _vx[i] * step) % w;
+      var py = (_y[i] + _vy[i] * step) % h;
+      if (px < 0) px += w;
+      if (py < 0) py += h;
+      final s = _size[i];
+      final col = _colors[i];
+      switch (_kind[i]) {
+        case 0:
+          noStroke();
+          fill(col);
+          circle(px, py, s);
+        case 1:
+          noStroke();
+          fill(col);
+          ellipse(px, py, s * 1.3, s * 0.75);
+        case 2:
+          noStroke();
+          fill(col);
+          rect(px - s * 0.5, py - s * 0.4, s, s * 0.8);
+        case 3:
+          noStroke();
+          fill(col);
+          rect(px - s * 0.5, py - s * 0.4, s, s * 0.8, 3.0);
+        case 4:
+          noStroke();
+          fill(col);
+          final a = _rot[i] + t;
+          final c = math.cos(a) * s * 0.6;
+          final sn = math.sin(a) * s * 0.6;
+          triangle(px + c, py + sn, px - sn, py + c, px - c, py - sn);
+        case 5:
+          noStroke();
+          fill(col);
+          quad(
+            px - s * 0.45,
+            py - s * 0.35,
+            px + s * 0.5,
+            py - s * 0.25,
+            px + s * 0.4,
+            py + s * 0.45,
+            px - s * 0.35,
+            py + s * 0.3,
+          );
+        case 6:
+          noFill();
+          stroke(col);
+          strokeWeight(1.5);
+          line(px - s * 0.6, py - s * 0.4, px + s * 0.6, py + s * 0.4);
+        case 7:
+          noFill();
+          stroke(col);
+          strokeWeight(2.5);
+          point(px, py);
+      }
+    }
   }
 }
