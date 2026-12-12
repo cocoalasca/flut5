@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
@@ -9,6 +8,8 @@ import 'package:flutter/scheduler.dart';
 
 import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
+import 'render/flut5_snapshot_size.dart';
+import 'render/flut5_trail_renderer.dart';
 
 /// Notifier used to manually trigger repaints of the Flut5 canvas.
 ///
@@ -427,50 +428,24 @@ class _Flut5CanvasState()
     final queue = engine.renderQueue;
     if (queue.isEmpty) return;
 
-    final dpr = Flut5Painter._effectiveDevicePixelRatio(
-      engine.devicePixelRatio,
-    );
-    // Apply the same longest-edge cap (and adaptive resolution lever) as
-    // the per-frame capture path so a setup-time snapshot on a large HiDPI
-    // canvas isn't rasterized at full physical resolution only to be
-    // replaced by a cheaper one a frame later.
-    final baseCaptureScale = Flut5Painter._captureScale(
-      width,
-      height,
-      dpr,
-      engine.frameSnapshotMaxResolution,
-      engine.frameSnapshotCalibratedFactor,
-      maxPixels: engine.frameSnapshotMaxPixels,
-    );
-    var captureScale = baseCaptureScale;
-    if (engine.adaptiveSnapshotThrottle) {
-      final floorScale = Flut5Painter._floorCaptureScale(
-        baseCaptureScale,
-        width > height ? width : height,
-        engine.frameSnapshotMinResolution,
-      );
-      captureScale = baseCaptureScale * engine.frameSnapshotResolutionScale;
-      if (captureScale < floorScale) captureScale = floorScale;
-    }
-    final pw = Flut5Painter._physicalExtent(width, captureScale);
-    final ph = Flut5Painter._physicalExtent(height, captureScale);
-    // Use independent X/Y scales derived from the rounded physical extents so
-    // logical→physical mapping is pixel-exact in both axes — a single shared
-    // scale would leave a fractional remainder on whichever axis didn't land
-    // on a whole number, which manifests as cumulative resampling drift in
-    // the trail snapshot path. (Pure correctness; same GPU cost.)
-    final scaleX = pw / width;
-    final scaleY = ph / height;
-
+    // At the resolution the frames' own snapshots get, so a setup-time
+    // snapshot isn't replaced by a coarser one a frame later.
+    final size = Size(width, height);
+    final target = Flut5SnapshotSize.current(engine, size);
     final recorder = ui.PictureRecorder();
     final c = Canvas(
       recorder,
-      Rect.fromLTWH(0, 0, pw.toDouble(), ph.toDouble()),
+      Rect.fromLTWH(0, 0, target.width.toDouble(), target.height.toDouble()),
     );
-    if (scaleX != 1.0 || scaleY != 1.0) c.scale(scaleX, scaleY);
+    if (target.scaleX != 1.0 || target.scaleY != 1.0) {
+      c.scale(target.scaleX, target.scaleY);
+    }
     queue.execute(c);
     final picture = recorder.endRecording();
-    engine.setFrameSnapshot(picture.toImageSync(pw, ph), Size(width, height));
+    engine.setFrameSnapshot(
+      picture.toImageSync(target.width, target.height),
+      size,
+    );
     picture.dispose();
     queue.clear();
   }
@@ -652,12 +627,8 @@ class Flut5Painter({
   /// [Flut5Engine.screenUpright] follows it each paint.
   final Matrix4? Function()? screenTransform,
 }) extends CustomPainter {
-  /// Reused for [Canvas.drawImageRect] of the trail snapshot. Quality is
-  /// resolved per blit by [Flut5Engine.effectiveFrameSnapshotFilterQuality]:
-  /// bilinear at 1:1 and mild upscales (calm on rotating thin shapes),
-  /// bicubic past ~1.4× where softness dominates, or the explicit
-  /// [Flut5Engine.frameSnapshotFilterQuality] if one was assigned.
-  static final Paint _blitPaint = Paint()..filterQuality = FilterQuality.low;
+  /// Draws the frames that let earlier ones show through.
+  late final Flut5TrailRenderer _trail = Flut5TrailRenderer(sketch.flut5);
 
   /// Cached HUD text layout. [_paintSnapshotHud] rebuilds the [TextPainter]
   /// only when the rendered string actually changes — the HUD's numbers move
@@ -675,58 +646,9 @@ class Flut5Painter({
   /// Reused background paint for [_paintSnapshotHud].
   static final Paint _hudBgPaint = Paint();
 
-  /// Pictures recorded last frame, released at the top of the next [paint].
-  /// See [_deferPictureDispose]. Bounded by the number of pictures one frame
-  /// can record (at most the trail picture plus its foreground).
-  final List<ui.Picture> _pendingDispose = <ui.Picture>[];
-
-  /// Recent full-DPR logical-space trail frames kept as `ui.Picture`s before
-  /// baking into the carried-over trail snapshot (amortizing CanvasKit's
-  /// synchronous `Picture.toImage()` `readPixels` stall).
-  final List<ui.Picture> _pendingTrailPictures = <ui.Picture>[];
-  int _pendingTrailEpoch = -1;
-  int _lastAppliedTrailBatchLimit = 1;
-
-  /// Auto-sizes the CanvasKit trail picture batch depth from this frame's
-  /// replay cost so light/medium frames amortize `toImage()` 8× while heavy
-  /// frames avoid quadratic screen+bake replay amplification.
-  ///
-  /// Minimizes `C / N + R * (N + 3) / 2` (`N * (N - 1) * cost <= 115000`).
-  @visibleForTesting
-  static int autoTrailBatchLimit(int maxBatch, int frameCost) {
-    if (maxBatch <= 1 || frameCost <= 0) return maxBatch;
-    var best = 1;
-    for (var n = 2; n <= maxBatch; n++) {
-      if (n * (n - 1) * frameCost <= 115000) {
-        best = n;
-      } else {
-        break;
-      }
-    }
-    return best;
-  }
-
-  void _clearPendingTrailPictures({bool defer = false}) {
-    if (_pendingTrailPictures.isEmpty) return;
-    if (defer) {
-      for (var i = 0; i < _pendingTrailPictures.length; i++) {
-        _deferPictureDispose(_pendingTrailPictures[i]);
-      }
-    } else {
-      for (var i = 0; i < _pendingTrailPictures.length; i++) {
-        _pendingTrailPictures[i].dispose();
-      }
-    }
-    _pendingTrailPictures.clear();
-  }
-
-  /// Releases all pictures retained by this painter (deferred disposals and
-  /// pending trail-ring pictures). Called when [Flut5Canvas] disposes or
-  /// replaces the painter.
-  void dispose() {
-    _flushDeferredDisposals();
-    _clearPendingTrailPictures(defer: false);
-  }
+  /// Releases the pictures this painter holds. Called when [Flut5Canvas]
+  /// disposes or replaces it.
+  void dispose() => _trail.dispose();
 
   /// Guards the one-time debug-build advice in [_maybeAdviseTrailBuildMode].
   /// Static so it fires once per session rather than once per canvas, and
@@ -784,7 +706,7 @@ class Flut5Painter({
     if (toScreen != null) engine.screenUpright = _upright(toScreen);
     // Last frame's pictures have been composited by now; release them before
     // recording anything new so at most one frame's worth is ever alive.
-    _flushDeferredDisposals();
+    _trail.releaseShownPictures();
     // Refresh the global-mode singleton alongside the canvas so helpers
     // constructed during this sketch's draw() adopt the right engine even
     // when multiple canvases are alive.
@@ -829,365 +751,16 @@ class Flut5Painter({
     engine.events.clearPendingPointerEvents();
 
     final queue = engine.renderQueue;
-    final snapshot = engine.frameSnapshot;
-    final layered = engine.useLayeredTrails;
-
-    // Invalidate pending trail-ring pictures if the snapshot epoch changed
-    // (clearFrameSnapshot, resize, resolution knob change).
-    final currentEpoch = engine.frameSnapshotEpoch;
-    if (_pendingTrailEpoch != currentEpoch) {
-      _clearPendingTrailPictures(defer: false);
-      _pendingTrailEpoch = currentEpoch;
-    }
-
     if (queue.isEmpty) {
-      // Nothing changed; redraw the existing trail image (and any pending
-      // full-DPR trail-ring pictures) without recapturing. In layered mode the
-      // dedicated [_TrailPainter] handles the blit, so the foreground stays
-      // blank to avoid drawing the snapshot twice.
-      if (!layered) {
-        if (snapshot != null) {
-          final dpr = _effectiveDevicePixelRatio(engine.devicePixelRatio);
-          _drawSnapshot(
-            canvas,
-            snapshot,
-            engine.frameSnapshotLogicalSize ?? Size(width, height),
-            dpr,
-          );
-        }
-        for (var i = 0; i < _pendingTrailPictures.length; i++) {
-          canvas.drawPicture(_pendingTrailPictures[i]);
-        }
-      }
+      _trail.redraw(canvas, size);
     } else if (queue.lastBackgroundIsOpaqueFullCanvas) {
-      // A final opaque full-canvas background makes older trail pixels
-      // irrelevant. Paint directly and drop the snapshot. (In layered mode the
-      // opaque fill covers the trail layer beneath; clearFrameSnapshot fires
-      // the trail-repaint notifier so the cached trail layer goes blank.)
       queue.execute(canvas);
-      _clearPendingTrailPictures(defer: false);
-      engine.noteTrailBatchPending(false);
-      engine.clearFrameSnapshot();
+      _trail.clear();
     } else {
       // Translucent full-canvas fill: the trail path is live, so in a debug
       // build say once that this is not where to judge its cost.
       if (queue.trailFadeColor != null) _maybeAdviseTrailBuildMode();
-
-      final snapshotLogicalSize = engine.frameSnapshotLogicalSize;
-      final dpr = _effectiveDevicePixelRatio(engine.devicePixelRatio);
-      final currentLogicalSize = Size(width, height);
-      // Three factors, three scales. The ceiling is what startup calibration is
-      // allowed to climb to; the calibrated factor is where it settled (the
-      // floor until it finds the device can afford more); the floor is the
-      // resolution the sketch is guaranteed regardless.
-      final baseCaptureScale = _captureScale(
-        width,
-        height,
-        dpr,
-        engine.frameSnapshotMaxResolution,
-        engine.frameSnapshotResolutionFactorMax,
-        maxPixels: engine.frameSnapshotMaxPixels,
-      );
-      final calibratedScale = _captureScale(
-        width,
-        height,
-        dpr,
-        engine.frameSnapshotMaxResolution,
-        engine.frameSnapshotCalibratedFactor,
-        maxPixels: engine.frameSnapshotMaxPixels,
-      );
-      var floorScale = _captureScale(
-        width,
-        height,
-        dpr,
-        engine.frameSnapshotMaxResolution,
-        engine.frameSnapshotResolutionFactor,
-        maxPixels: engine.frameSnapshotMaxPixels,
-      );
-      // Calibration settles the resolution; the overload throttle can still
-      // pull below it, but never below the guaranteed floor — nor below the
-      // absolute frameSnapshotMinResolution guarantee, which applies only on
-      // this path. Cadence (and with it the smooth per-frame fade) is
-      // sacrificed only once this lever is exhausted.
-      var captureScale = calibratedScale;
-      if (engine.adaptiveSnapshotThrottle) {
-        final absoluteFloor = _floorCaptureScale(
-          baseCaptureScale,
-          width > height ? width : height,
-          engine.frameSnapshotMinResolution,
-        );
-        if (absoluteFloor > floorScale) floorScale = absoluteFloor;
-        if (floorScale > baseCaptureScale) floorScale = baseCaptureScale;
-        captureScale = calibratedScale * engine.frameSnapshotResolutionScale;
-        if (captureScale < floorScale) captureScale = floorScale;
-      }
-      final physicalWidth = _physicalExtent(width, captureScale);
-      final physicalHeight = _physicalExtent(height, captureScale);
-
-      final previousSnapshot = queue.hasOpaqueFullCanvasBackground
-          ? null
-          : snapshot;
-      if (queue.hasOpaqueFullCanvasBackground &&
-          _pendingTrailPictures.isNotEmpty) {
-        _clearPendingTrailPictures(defer: false);
-      }
-      final previousSnapshotLogicalSize = previousSnapshot == null
-          ? null
-          : (snapshotLogicalSize ?? currentLogicalSize);
-
-      final interval = engine.effectiveFrameSnapshotInterval;
-      final fadeColor = queue.trailFadeColor;
-      final isSemiTransparentTrail = fadeColor != null && fadeColor.a > 0.0;
-      final configuredBatch = engine.frameSnapshotBatchFrames;
-      final maxBatch = engine.effectiveFrameSnapshotBatchFrames;
-      final batchLimit =
-          configuredBatch ??
-          autoTrailBatchLimit(maxBatch, queue.trailReplayCost);
-      _lastAppliedTrailBatchLimit = batchLimit;
-      final usePictureBatch =
-          batchLimit > 1 &&
-          isSemiTransparentTrail &&
-          !layered &&
-          !engine.useSyncSnapshotCapture &&
-          interval <= 1 &&
-          !engine.isFrameSnapshotInFlight;
-
-      if (usePictureBatch) {
-        final framePic = _recordLogicalQueuePicture(queue, currentLogicalSize);
-        _pendingTrailPictures.add(framePic);
-        if (previousSnapshot != null && previousSnapshotLogicalSize != null) {
-          _drawSnapshot(
-            canvas,
-            previousSnapshot,
-            previousSnapshotLogicalSize,
-            dpr,
-          );
-        }
-        for (var i = 0; i < _pendingTrailPictures.length; i++) {
-          canvas.drawPicture(_pendingTrailPictures[i]);
-        }
-        if (_pendingTrailPictures.length >= batchLimit) {
-          final scaleX = physicalWidth / width;
-          final scaleY = physicalHeight / height;
-          final pictureRef = _recordPhysicalBatchedTrailPicture(
-            pictures: _pendingTrailPictures,
-            previousSnapshot: previousSnapshot,
-            previousSnapshotLogicalSize: previousSnapshotLogicalSize,
-            scaleX: scaleX,
-            scaleY: scaleY,
-            physicalWidth: physicalWidth,
-            physicalHeight: physicalHeight,
-          );
-          // Every pending picture was just drawn into this frame's canvas;
-          // defer their disposal until the next paint.
-          _clearPendingTrailPictures(defer: true);
-          engine.noteTrailBatchPending(false);
-          engine.beginFrameSnapshotCapture(
-            physicalWidth,
-            physicalHeight,
-            appliedResolutionRatio: captureScale / baseCaptureScale,
-            floorResolutionRatio: floorScale / baseCaptureScale,
-          );
-          final epoch = engine.frameSnapshotEpoch;
-          pictureRef
-              .toImage(physicalWidth, physicalHeight)
-              .then((image) {
-                pictureRef.dispose();
-                engine.completeFrameSnapshotCapture(
-                  image,
-                  currentLogicalSize,
-                  epoch,
-                );
-              })
-              .catchError((Object _) {
-                pictureRef.dispose();
-                engine.completeFrameSnapshotCapture(
-                  null,
-                  currentLogicalSize,
-                  epoch,
-                );
-              });
-        } else {
-          engine.noteTrailBatchPending(true);
-        }
-      } else {
-        engine.noteTrailBatchPending(false);
-        final carriedPending = _pendingTrailPictures.isNotEmpty
-            ? List<ui.Picture>.of(_pendingTrailPictures)
-            : null;
-        if (carriedPending != null) {
-          _clearPendingTrailPictures(defer: true);
-        }
-
-        // Decide whether this frame actually rebuilds the snapshot *before*
-        // recording anything — the recorded picture is consumed only by
-        // toImage(), so on a non-capture frame it would be pure waste. Gates:
-        //   1. interval — only frames on the snapshot tick recapture.
-        //   2. in-flight throttle — at most one async capture pending at a time
-        //      so toImage futures don't pile up if rasterization is slower than
-        //      the frame rate; the displayed frame is still composed correctly.
-        // (A third gate — the epoch check in completeFrameSnapshotCapture —
-        // discards stale results if clearFrameSnapshot or a resolution change
-        // happens mid-flight.)
-        final intervalTicks = interval <= 1 || engine.frameCount % interval == 0;
-        final willCapture = intervalTicks && !engine.isFrameSnapshotInFlight;
-
-        if (willCapture) {
-          // Record (previousSnapshot + bg fade + shapes) at physical resolution:
-          // the picture is both displayed and async-rasterized into the next
-          // snapshot. Derive independent X/Y scales from the rounded physical
-          // extents — a single shared scale leaves a fractional remainder on
-          // whichever axis doesn't round cleanly (e.g. 16:9 logical at a 1380
-          // longest-edge cap gives physical 1380×776 but height*scale = 776.25),
-          // which compounds into vertical trail-spread over many rebuilds.
-          final scaleX = physicalWidth / width;
-          final scaleY = physicalHeight / height;
-
-          // Record the foreground once in logical space so BOTH layered and
-          // non-layered paths replay the queue only once per capture frame and
-          // keep Flut5GlyphGrid subpixel snapping consistent between capture and
-          // non-capture frames (avoiding text thickness flicker when
-          // captureScale != pixelRatio).
-          //
-          // Only valid while every background precedes all content: the split
-          // runs backgrounds as a group ahead of the foreground, which reorders
-          // a frame that interleaves them. Otherwise fall back to two replays.
-          final splitReplay = queue.backgroundsPrecedeContent;
-          final foreground = splitReplay
-              ? _recordForegroundPicture(queue, currentLogicalSize)
-              : null;
-
-          final picture = _recordPhysicalTrailPicture(
-            queue: queue,
-            previousSnapshot: previousSnapshot,
-            previousSnapshotLogicalSize: previousSnapshotLogicalSize,
-            scaleX: scaleX,
-            scaleY: scaleY,
-            physicalWidth: physicalWidth,
-            physicalHeight: physicalHeight,
-            foreground: foreground,
-            precedingPictures: carriedPending,
-          );
-          if (layered) {
-            // Foreground display = shapes only (the trail layer beneath shows the
-            // snapshot, which itself incorporates the bg fade at rebuild time).
-            // The recorded picture is used purely for the snapshot rebuild.
-            _paintLayeredForeground(canvas, engine, queue, foreground);
-          } else if (foreground != null) {
-            // Legacy split display: snapshot blit + bg fade + logical foreground
-            // (exact screen pixel snapping, zero duplicate queue replay).
-            if (previousSnapshot != null && previousSnapshotLogicalSize != null) {
-              _drawSnapshot(
-                canvas,
-                previousSnapshot,
-                previousSnapshotLogicalSize,
-                dpr,
-              );
-            }
-            if (carriedPending != null) {
-              for (var i = 0; i < carriedPending.length; i++) {
-                canvas.drawPicture(carriedPending[i]);
-              }
-            }
-            queue.executeBackground(canvas);
-            canvas.drawPicture(foreground);
-          } else {
-            // Non-split fallback (background after content): display the full
-            // recorded picture.
-            _drawPhysicalPicture(canvas, picture, scaleX, scaleY);
-          }
-          engine.beginFrameSnapshotCapture(
-            physicalWidth,
-            physicalHeight,
-            appliedResolutionRatio: captureScale / baseCaptureScale,
-            floorResolutionRatio: floorScale / baseCaptureScale,
-          );
-          final epoch = engine.frameSnapshotEpoch;
-          final pictureRef = picture;
-          // Both pictures were just drawn into this frame's layer tree, so their
-          // disposal is deferred to the next paint rather than run inline —
-          // the engine refcounts the underlying display lists, but outliving the
-          // frame that composited them removes the question entirely.
-          _deferPictureDispose(foreground);
-          if (engine.useSyncSnapshotCapture) {
-            // toImageSync returns a handle immediately and leaves the raster
-            // thread to fill it during this frame: no async round-trip, so the
-            // snapshot is current next frame instead of lagging one or more.
-            // The in-flight gate never trips here — begin/complete both land in
-            // this frame — which is exactly the backpressure being traded away.
-            ui.Image? image;
-            try {
-              image = pictureRef.toImageSync(physicalWidth, physicalHeight);
-            } catch (_) {
-              image = null;
-            }
-            _deferPictureDispose(pictureRef);
-            engine.completeFrameSnapshotCapture(
-              image,
-              currentLogicalSize,
-              epoch,
-              // The elapsed span covers the handle allocation, not the deferred
-              // rasterization — a near-zero reading the throttle must not see.
-              recordCost: false,
-            );
-          } else {
-            // Capture asynchronously so the UI thread isn't blocked on rasterize.
-            // Net effect: the trail lags an extra frame or two, but the per-frame
-            // cost of rasterizing the snapshot is moved to the raster thread.
-            pictureRef
-                .toImage(physicalWidth, physicalHeight)
-                .then((image) {
-                  pictureRef.dispose();
-                  engine.completeFrameSnapshotCapture(
-                    image,
-                    currentLogicalSize,
-                    epoch,
-                  );
-                })
-                .catchError((Object _) {
-                  pictureRef.dispose();
-                  engine.completeFrameSnapshotCapture(
-                    null,
-                    currentLogicalSize,
-                    epoch,
-                  );
-                });
-          }
-        } else {
-          // No snapshot rebuild this frame — composite straight to the screen
-          // canvas instead of recording a physical-resolution picture we'd only
-          // throw away. Pixel-identical to the willCapture display paths, minus
-          // the PictureRecorder/Picture allocation and the extra queue replay.
-          if (layered) {
-            // The trail layer already shows the cached snapshot; the foreground
-            // is the shapes only — plus, under smoothTrailFade, the synthetic
-            // fill that advances the fade on frames that never recapture.
-            _paintLayeredForeground(canvas, engine, queue, null);
-          } else {
-            // Blit the carried-over snapshot, then draw this frame's items
-            // (background fade + shapes) on top — the same content the recorded
-            // picture would have held.
-            if (previousSnapshot != null) {
-              _drawSnapshot(
-                canvas,
-                previousSnapshot,
-                previousSnapshotLogicalSize!,
-                dpr,
-              );
-            }
-            if (carriedPending != null) {
-              for (var i = 0; i < carriedPending.length; i++) {
-                canvas.drawPicture(carriedPending[i]);
-              }
-            }
-            queue.execute(canvas);
-          }
-          // A frame on the interval tick that couldn't capture (a previous
-          // rasterize is still in flight) counts as a drop and feeds the
-          // adaptive throttle; a frame simply off the tick does not.
-          if (intervalTicks) engine.noteFrameSnapshotDropped();
-        }
-      }
+      _trail.drawFrame(canvas, size, queue);
     }
 
     _maybeAdvisePerformance(engine);
@@ -1322,8 +895,7 @@ class Flut5Painter({
           '$factorSuffix',
       'dropped ${engine.frameSnapshotDroppedCount}',
       intervalLine,
-      if (_lastAppliedTrailBatchLimit > 1)
-        'batch $_lastAppliedTrailBatchLimit',
+      if (_trail.framesPerSnapshot > 1) 'batch ${_trail.framesPerSnapshot}',
       if (calibrationActive) calibrationLine,
       'throttle ${engine.adaptiveSnapshotThrottle ? 'auto' : 'manual'}',
       'layered ${engine.useLayeredTrails}',
@@ -1370,307 +942,10 @@ class Flut5Painter({
     tp.paint(canvas, Offset(boxRect.left + pad, boxRect.top + pad));
   }
 
-  ui.Picture _recordPhysicalTrailPicture({
-    required Flut5RenderQueue queue,
-    required ui.Image? previousSnapshot,
-    required Size? previousSnapshotLogicalSize,
-    required double scaleX,
-    required double scaleY,
-    required int physicalWidth,
-    required int physicalHeight,
-    ui.Picture? foreground,
-    List<ui.Picture>? precedingPictures,
-  }) {
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, physicalWidth.toDouble(), physicalHeight.toDouble()),
-    );
-    if (scaleX != 1.0 || scaleY != 1.0) {
-      c.scale(scaleX, scaleY);
-    }
-    if (previousSnapshot != null && previousSnapshotLogicalSize != null) {
-      // Capture space: the canvas is scaled by scaleX/scaleY, so the blit
-      // lands at snapshot resolution (1:1) and resolves to bilinear.
-      _drawSnapshot(c, previousSnapshot, previousSnapshotLogicalSize, scaleX);
-    }
-    if (precedingPictures != null) {
-      for (var i = 0; i < precedingPictures.length; i++) {
-        c.drawPicture(precedingPictures[i]);
-      }
-    }
-    if (foreground == null) {
-      queue.execute(c);
-    } else {
-      // Split replay: the caller already confirmed every background precedes
-      // all content, so backgrounds-as-a-group then the pre-recorded
-      // foreground reproduces execute()'s ordering. The foreground was
-      // recorded in logical space and this canvas carries the physical scale,
-      // so it lands at capture resolution like the inline replay would.
-      queue.executeBackground(c);
-      c.drawPicture(foreground);
-    }
-    return recorder.endRecording();
-  }
-
-  ui.Picture _recordLogicalQueuePicture(
-    Flut5RenderQueue queue,
-    Size logicalSize,
-  ) {
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, logicalSize.width, logicalSize.height),
-    );
-    queue.execute(c);
-    return recorder.endRecording();
-  }
-
-  ui.Picture _recordPhysicalBatchedTrailPicture({
-    required List<ui.Picture> pictures,
-    required ui.Image? previousSnapshot,
-    required Size? previousSnapshotLogicalSize,
-    required double scaleX,
-    required double scaleY,
-    required int physicalWidth,
-    required int physicalHeight,
-  }) {
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, physicalWidth.toDouble(), physicalHeight.toDouble()),
-    );
-    if (scaleX != 1.0 || scaleY != 1.0) {
-      c.scale(scaleX, scaleY);
-    }
-    if (previousSnapshot != null && previousSnapshotLogicalSize != null) {
-      _drawSnapshot(c, previousSnapshot, previousSnapshotLogicalSize, scaleX);
-    }
-    for (var i = 0; i < pictures.length; i++) {
-      c.drawPicture(pictures[i]);
-    }
-    return recorder.endRecording();
-  }
-
-  /// Records the frame's non-background items once, in logical space, so the
-  /// same list needn't be walked separately for the snapshot recording and
-  /// the on-screen foreground. See the `splitReplay` branch in [paint].
-  ///
-  /// [logicalSize] becomes the recording's cull rect. Recording without one
-  /// leaves the picture unbounded, which costs the culling the inline replay
-  /// used to get from the destination canvas's own bounds — the reason this
-  /// takes a size rather than using the no-cull-rect `Canvas` constructor.
-  ui.Picture _recordForegroundPicture(
-    Flut5RenderQueue queue,
-    Size logicalSize,
-  ) {
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, logicalSize.width, logicalSize.height),
-    );
-    queue.executeForeground(c);
-    return recorder.endRecording();
-  }
-
-  /// Draws the layered-mode foreground: the synthetic trail fade (when
-  /// [Flut5Engine.smoothTrailFade] is on) beneath this frame's shapes, taken
-  /// either from a pre-recorded [foreground] picture or by replaying the
-  /// queue inline when there is none.
-  void _paintLayeredForeground(
-    Canvas canvas,
-    Flut5Engine engine,
-    Flut5RenderQueue queue,
-    ui.Picture? foreground,
-  ) {
-    _drawSyntheticTrailFade(canvas, engine, queue);
-    if (foreground != null) {
-      canvas.drawPicture(foreground);
-    } else {
-      queue.executeForeground(canvas);
-    }
-  }
-
-  /// Advances the *visible* trail fade on frames where the snapshot beneath
-  /// hasn't been rebuilt, so the fade stops stepping at capture cadence.
-  ///
-  /// The trail layer shows a snapshot containing every fade up to its own
-  /// capture. After `k` further frames it should look `k` fades further
-  /// along, which for a per-frame alpha `a` composites to `1 - (1 - a)^k` of
-  /// the fade color — one `drawColor` regardless of how large `k` grows. At
-  /// `k == 0` (a snapshot that just landed) the term is zero and nothing is
-  /// drawn, so the real fade in the snapshot is never double-counted.
-  void _drawSyntheticTrailFade(
-    Canvas canvas,
-    Flut5Engine engine,
-    Flut5RenderQueue queue,
-  ) {
-    if (!engine.smoothTrailFade) return;
-    // Nothing on the trail layer to fade toward the background color.
-    if (engine.frameSnapshot == null) return;
-    final fade = queue.trailFadeColor;
-    if (fade == null) return;
-    final k = engine.framesSinceSnapshotApplied;
-    if (k <= 0) return;
-    final residual = math.pow(1.0 - fade.a, k).toDouble();
-    final compounded = 1.0 - residual;
-    if (compounded <= 0.0) return;
-    canvas.drawColor(
-      fade.withValues(alpha: compounded.clamp(0.0, 1.0)),
-      BlendMode.srcOver,
-    );
-  }
-
-  /// Queues [picture] for disposal at the start of the next [paint].
-  ///
-  /// Pictures handed here have already been drawn into the current frame's
-  /// layer tree. The engine refcounts the underlying display list, so an
-  /// inline `dispose()` is believed safe — deferring one frame simply makes
-  /// that irrelevant. At most one picture per slot is held, and the previous
-  /// occupant is released as the new one arrives.
-  void _deferPictureDispose(ui.Picture? picture) {
-    if (picture == null) return;
-    _pendingDispose.add(picture);
-  }
-
-  /// Releases pictures retained by [_deferPictureDispose] on the previous
-  /// frame. Called once at the top of [paint], before anything new is
-  /// recorded.
-  void _flushDeferredDisposals() {
-    if (_pendingDispose.isEmpty) return;
-    for (final picture in _pendingDispose) {
-      picture.dispose();
-    }
-    _pendingDispose.clear();
-  }
-
-  void _drawPhysicalPicture(
-    Canvas canvas,
-    ui.Picture picture,
-    double scaleX,
-    double scaleY,
-  ) {
-    if (scaleX == 1.0 && scaleY == 1.0) {
-      canvas.drawPicture(picture);
-      return;
-    }
-    canvas.save();
-    canvas.scale(1 / scaleX, 1 / scaleY);
-    canvas.drawPicture(picture);
-    canvas.restore();
-  }
-
-  /// Blits [snapshot] anchored at the top-left, sized to [logicalSize] —
-  /// the canvas dimensions at the time the snapshot was captured. When
-  /// the canvas has since been resized, this preserves trail content in
-  /// place: a wider canvas leaves new pixels uncovered (filled by future
-  /// draws), a smaller canvas clips the snapshot at the cull rect. Avoids
-  /// the visual flash of a hard clear and the distortion of stretching.
-  ///
-  /// [destScale] is the destination's pixels-per-logical-unit (display DPR
-  /// for screen blits, the capture scale inside snapshot recordings); it
-  /// only feeds the upscale detection for the filter-quality choice.
-  void _drawSnapshot(
-    Canvas canvas,
-    ui.Image snapshot,
-    Size logicalSize,
-    double destScale,
-  ) {
-    _blitPaint.filterQuality = sketch.flut5.effectiveFrameSnapshotFilterQuality(
-      upscaleRatio: _blitUpscaleRatio(snapshot, logicalSize, destScale),
-    );
-    canvas.drawImageRect(
-      snapshot,
-      Rect.fromLTWH(
-        0,
-        0,
-        snapshot.width.toDouble(),
-        snapshot.height.toDouble(),
-      ),
-      Rect.fromLTWH(0, 0, logicalSize.width, logicalSize.height),
-      _blitPaint,
-    );
-  }
-
-  static double _effectiveDevicePixelRatio(double dpr) => dpr > 0 ? dpr : 1.0;
-
   /// Whether [m] keeps the canvas upright: no rotation, skew or perspective.
   static bool _upright(Matrix4 m) {
     final s = m.storage;
     return s[1] == 0 && s[4] == 0 && s[3] == 0 && s[7] == 0 && s[15] == 1;
-  }
-
-  /// Destination pixels per snapshot pixel when blitting [snapshot] onto a
-  /// [logicalSize] × [destScale] rect — the larger of the two axis ratios.
-  /// ~1.0 (or below) when the blit doesn't upscale.
-  static double _blitUpscaleRatio(
-    ui.Image snapshot,
-    Size logicalSize,
-    double destScale,
-  ) {
-    final rx = logicalSize.width * destScale / snapshot.width;
-    final ry = logicalSize.height * destScale / snapshot.height;
-    return rx > ry ? rx : ry;
-  }
-
-  /// The lowest capture scale the adaptive resolution throttle may pick:
-  /// [minResolution] pixels on the longest edge, but never above
-  /// [baseScale] (small canvases already capture below the floor and are
-  /// left alone).
-  static double _floorCaptureScale(
-    double baseScale,
-    double longestLogical,
-    int minResolution,
-  ) {
-    if (longestLogical <= 0) return baseScale;
-    final floor = minResolution / longestLogical;
-    return floor < baseScale ? floor : baseScale;
-  }
-
-  /// Returns the scale to use when recording the snapshot picture.
-  ///
-  /// Three independent limits, tightest wins:
-  ///
-  /// 1. [resolutionFactor] — the window-relative quality dial, applied to the
-  ///    device pixel ratio.
-  /// 2. [maxResolution] — absolute ceiling on the longest physical edge,
-  ///    which bounds how far the trail blit upscales (sharpness).
-  /// 3. [maxPixels] — absolute ceiling on total physical pixels, which bounds
-  ///    snapshot memory at any aspect ratio. Pixels grow with the *square* of
-  ///    the scale, hence the square root.
-  ///
-  /// Keeping them separate matters: on a wide canvas the edge cap binds first
-  /// and governs sharpness, while on a square one the edge cap alone would
-  /// let memory run and the pixel budget takes over.
-  static double _captureScale(
-    double logicalWidth,
-    double logicalHeight,
-    double dpr,
-    int? maxResolution,
-    double resolutionFactor, {
-    int? maxPixels,
-  }) {
-    var scale = resolutionFactor > 0 && resolutionFactor < 1
-        ? dpr * resolutionFactor
-        : dpr;
-    final longestLogical = logicalWidth > logicalHeight
-        ? logicalWidth
-        : logicalHeight;
-    if (maxResolution != null && maxResolution > 0 && longestLogical > 0) {
-      final edgeCap = maxResolution / longestLogical;
-      if (edgeCap < scale) scale = edgeCap;
-    }
-    final logicalArea = logicalWidth * logicalHeight;
-    if (maxPixels != null && maxPixels > 0 && logicalArea > 0) {
-      final areaCap = math.sqrt(maxPixels / logicalArea);
-      if (areaCap < scale) scale = areaCap;
-    }
-    return scale;
-  }
-
-  static int _physicalExtent(double logicalExtent, double dpr) {
-    final extent = (logicalExtent * dpr).round();
-    return extent > 0 ? extent : 1;
   }
 
   @override
@@ -1685,32 +960,16 @@ class Flut5Painter({
 /// [Flut5Engine.trailRepaint]). Returns early when layered trails are off so
 /// the same widget tree works for both modes without an extra Stack swap.
 class _TrailPainter(final Flut5Engine engine) extends CustomPainter {
-  static final Paint _blitPaint = Paint()..filterQuality = FilterQuality.low;
-
   this : super(repaint: engine.trailRepaint);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (!engine.useLayeredTrails) return;
-    final snapshot = engine.frameSnapshot;
-    if (snapshot == null) return;
-    final logicalSize = engine.frameSnapshotLogicalSize ?? size;
-    final dpr = Flut5Painter._effectiveDevicePixelRatio(
-      engine.devicePixelRatio,
-    );
-    _blitPaint.filterQuality = engine.effectiveFrameSnapshotFilterQuality(
-      upscaleRatio: Flut5Painter._blitUpscaleRatio(snapshot, logicalSize, dpr),
-    );
-    canvas.drawImageRect(
-      snapshot,
-      Rect.fromLTWH(
-        0,
-        0,
-        snapshot.width.toDouble(),
-        snapshot.height.toDouble(),
-      ),
-      Rect.fromLTWH(0, 0, logicalSize.width, logicalSize.height),
-      _blitPaint,
+    final ratio = engine.devicePixelRatio;
+    Flut5TrailRenderer.drawSnapshot(
+      canvas,
+      engine,
+      pixelRatio: ratio > 0 ? ratio : 1.0,
     );
   }
 

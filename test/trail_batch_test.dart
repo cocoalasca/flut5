@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
+import 'package:flut5/core/render/flut5_trail_renderer.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,14 +89,14 @@ void main() {
       expect(() => sketch.setFrameSnapshotBatchFrames(-2), throwsArgumentError);
     });
 
-    test('autoTrailBatchLimit scales down for heavy frames', () {
-      expect(Flut5Painter.autoTrailBatchLimit(1, 10), 1);
-      expect(Flut5Painter.autoTrailBatchLimit(8, 0), 8);
-      expect(Flut5Painter.autoTrailBatchLimit(8, 8), 8);
-      expect(Flut5Painter.autoTrailBatchLimit(8, 2000), 8);
-      expect(Flut5Painter.autoTrailBatchLimit(8, 5000), 5);
-      expect(Flut5Painter.autoTrailBatchLimit(8, 20000), 2);
-      expect(Flut5Painter.autoTrailBatchLimit(8, 60000), 1);
+    test('autoFramesPerSnapshot scales down for heavy frames', () {
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(1, 10), 1);
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 0), 8);
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 8), 8);
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 2000), 8);
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 5000), 5);
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 20000), 2);
+      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 60000), 1);
     });
 
     testWidgets(
