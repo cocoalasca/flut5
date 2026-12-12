@@ -63,6 +63,7 @@ function parseArgs(argv) {
     measured: null,
     minMeasured: null,
     gpuBatch: false,
+    noCoi: false,
     refDir: null,
   };
   for (const arg of argv) {
@@ -77,6 +78,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--measured=')) opts.measured = Number(arg.slice('--measured='.length));
     else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
     else if (arg === '--gpu-batch') opts.gpuBatch = true;
+    else if (arg === '--no-coi') opts.noCoi = true;
     else if (arg.startsWith('--ref-dir=')) opts.refDir = path.resolve(REPO_ROOT, arg.slice('--ref-dir='.length));
   }
   return opts;
@@ -735,8 +737,9 @@ async function runWebMode(mode, opts) {
         buildFlutterWeb({ wasm: isWasm });
       }
       const webDir = path.join(EXAMPLE_DIR, 'build', 'web');
-      staticServer = await startStaticServer(webDir, webPort, { crossOriginIsolated: isWasm });
-      console.log(`[${mode}] serving ${webDir} on 127.0.0.1:${webPort} (COOP/COEP=${isWasm})`);
+      const useCoi = isWasm && !opts.noCoi;
+      staticServer = await startStaticServer(webDir, webPort, { crossOriginIsolated: useCoi });
+      console.log(`[${mode}] serving ${webDir} on 127.0.0.1:${webPort} (COOP/COEP=${useCoi})`);
     }
 
     chrome = await launchChrome(cdpPort);
