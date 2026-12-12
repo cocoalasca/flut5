@@ -231,6 +231,11 @@ class Flut5GlyphAtlasBlitter._() {
   static Flut5GlyphAtlasPage? _queuedPage;
   static bool _queuedTinted = false;
 
+  // The queued sprites the page's image doesn't hold yet: their places in
+  // the queue, and their slots.
+  static final List<int> _waitingSprites = [];
+  static final List<Flut5GlyphAtlasSlot> _waitingSlots = [];
+
   static final Paint _atlasPaint = Paint();
   static final Paint _tintPaint = Paint();
   static Color? _tintPaintColor;
@@ -253,21 +258,60 @@ class Flut5GlyphAtlasBlitter._() {
   static void flush(Canvas canvas) {
     final page = _queuedPage;
     if (_queued > 0 && page != null) {
-      final image = Flut5TextCache.instance.committedAtlasImage(page);
-      if (image != null) {
-        canvas.drawRawAtlas(
-          image,
-          Float32List.sublistView(_transforms, 0, _queued * 4),
-          Float32List.sublistView(_rects, 0, _queued * 4),
-          _queuedTinted ? Int32List.sublistView(_colors, 0, _queued) : null,
-          _queuedTinted ? ui.BlendMode.modulate : null,
-          null,
-          _atlasPaint,
-        );
+      if (_waitingSprites.isEmpty) {
+        _drawSprites(canvas, page.image!, 0, _queued);
+      } else {
+        if (Flut5TextCache.instance.commitPageFor(
+          page,
+          _waitingSprites.length,
+        )) {
+          _drawSprites(canvas, page.image!, 0, _queued);
+        } else {
+          _drawAroundWaitingSprites(canvas, page);
+        }
+        _waitingSprites.clear();
+        _waitingSlots.clear();
       }
     }
     _queued = 0;
     _queuedPage = null;
+  }
+
+  /// Draws the queued sprites from [start] up to [end] out of [image].
+  static void _drawSprites(Canvas canvas, ui.Image image, int start, int end) {
+    canvas.drawRawAtlas(
+      image,
+      Float32List.sublistView(_transforms, start * 4, end * 4),
+      Float32List.sublistView(_rects, start * 4, end * 4),
+      _queuedTinted ? Int32List.sublistView(_colors, start, end) : null,
+      _queuedTinted ? ui.BlendMode.modulate : null,
+      null,
+      _atlasPaint,
+    );
+  }
+
+  /// Draws the queued sprites in order, those still waiting for their page
+  /// from the raster their pixels come from.
+  static void _drawAroundWaitingSprites(
+    Canvas canvas,
+    Flut5GlyphAtlasPage page,
+  ) {
+    var drawn = 0;
+    for (var i = 0; i < _waitingSprites.length; i++) {
+      final slot = _waitingSlots[i];
+      // The page may have been redrawn since, to free rasters.
+      if (slot.isOnPage) continue;
+      final sprite = _waitingSprites[i];
+      if (sprite > drawn) _drawSprites(canvas, page.image!, drawn, sprite);
+      final offset = sprite * 4;
+      _rects[offset] = slot.rasterLeft;
+      _rects[offset + 1] = slot.rasterTop;
+      _rects[offset + 2] = slot.rasterLeft + slot.right - slot.left;
+      _rects[offset + 3] = slot.rasterTop + slot.bottom - slot.top;
+      _drawSprites(canvas, slot.raster, sprite, sprite + 1);
+      drawn = sprite + 1;
+    }
+    if (drawn < _queued) _drawSprites(canvas, page.image!, drawn, _queued);
   }
 
   /// Makes room for [sprites] queued in all, keeping those already queued.
@@ -492,6 +536,10 @@ class Flut5GlyphAtlasBlitter._() {
           _queuedPage = page;
         }
         final sprite = _queued++;
+        if (!slot.isOnPage) {
+          _waitingSprites.add(sprite);
+          _waitingSlots.add(slot);
+        }
         final offset = sprite * 4;
         transforms[offset] = foldA * perPixel;
         transforms[offset + 1] = foldB * perPixel;
@@ -668,6 +716,10 @@ class Flut5GlyphAtlasBlitter._() {
           _queuedPage = page;
         }
         final sprite = _queued++;
+        if (!slot.isOnPage) {
+          _waitingSprites.add(sprite);
+          _waitingSlots.add(slot);
+        }
         final offset = sprite * 4;
         transforms[offset] = foldA * perPixel;
         transforms[offset + 1] = foldB * perPixel;
