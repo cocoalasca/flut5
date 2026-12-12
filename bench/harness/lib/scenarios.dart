@@ -52,6 +52,10 @@ abstract class BenchScenario({super.flut5}) extends Flut5 {
 
   void disposeScenario() {}
 
+  /// The mixed scenes draw one element in this many. An odd number keeps the
+  /// mix of kinds.
+  static int oneIn = 1;
+
   /// How many unused glyphs [shiftGlyphs] puts on the glyph atlas.
   static int glyphShift = 0;
 
@@ -728,7 +732,7 @@ class MixedElementsBenchScenario({
     final phase = step * 0.04;
 
     // 0..599: Basic shapes (rect, rrect, circle, ellipse, arc, triangle, quad)
-    for (var i = 0; i < 600; i++) {
+    for (var i = 0; i < 600; i += BenchScenario.oneIn) {
       final dx = math.sin(phase + i * 0.13) * 3.0;
       final dy = math.cos(phase + i * 0.11) * 3.0;
       final x = _xs[i] + dx;
@@ -762,7 +766,7 @@ class MixedElementsBenchScenario({
 
     // 600..999: Custom shapes (beginShape / vertex / curveVertex / endShape)
     blendMode(BLEND);
-    for (var i = 600; i < 1000; i++) {
+    for (var i = 600; i < 1000; i += BenchScenario.oneIn) {
       final x = _xs[i] + math.sin(phase + i * 0.07) * 2.5;
       final y = _ys[i] + math.cos(phase + i * 0.09) * 2.5;
       final s = _sizes[i] * 0.6;
@@ -795,7 +799,7 @@ class MixedElementsBenchScenario({
 
     // 1000..1499: Points
     noFill();
-    for (var i = 1000; i < 1500; i++) {
+    for (var i = 1000; i < 1500; i += BenchScenario.oneIn) {
       blendMode(_blendModes[_blendIdx[i]]);
       stroke(_strokes[i]);
       strokeWeight(_weights[i] + 1.5);
@@ -803,7 +807,7 @@ class MixedElementsBenchScenario({
     }
 
     // 1500..1999: Lines
-    for (var i = 1500; i < 2000; i++) {
+    for (var i = 1500; i < 2000; i += BenchScenario.oneIn) {
       blendMode(_blendModes[_blendIdx[i]]);
       stroke(_strokes[i]);
       strokeWeight(_weights[i]);
@@ -814,7 +818,7 @@ class MixedElementsBenchScenario({
 
     // 2000..2499: Images
     final imgs = _sprites.all;
-    for (var i = 2000; i < 2500; i++) {
+    for (var i = 2000; i < 2500; i += BenchScenario.oneIn) {
       final img = imgs[i & 3];
       final x = _xs[i] + math.sin(phase + i * 0.1) * 2;
       final y = _ys[i];
@@ -842,7 +846,7 @@ class MixedElementsBenchScenario({
     noStroke();
     textAlign(TextAlign.left);
     textWeight(600);
-    for (var i = 2500; i < 3000; i++) {
+    for (var i = 2500; i < 3000; i += BenchScenario.oneIn) {
       final idx = i - 2500;
       fill(_fills[i]);
       textSize(10.0 + (i % 5) * 3.0);

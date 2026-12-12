@@ -1125,6 +1125,16 @@ function runSceneInMacosApp(scenarioId, opts) {
   });
 }
 
+/**
+ * macOS stops the frames of a window it takes for covered, for example while
+ * the person at the screen changes spaces. Frames then come at a fraction of
+ * the rate their build and raster times allow.
+ */
+function displayWasPaused(run) {
+  const { avg_fps: measured, theoretical_fps: possible } = run.fps;
+  return measured < 10 && measured < possible / 3;
+}
+
 async function runMacosMode(opts) {
   if (!opts.skipBuild) buildMacosApp();
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
@@ -1142,9 +1152,14 @@ async function runMacosMode(opts) {
         continue;
       }
       const runs = [];
-      for (let i = 0; i < opts.repeat; i++) {
+      let pausedRuns = 0;
+      while (runs.length < opts.repeat) {
         const files = await runSceneInMacosApp(scenarioId, opts);
         const r = JSON.parse(files.get(`${scenarioId}.json`));
+        if (displayWasPaused(r) && pausedRuns++ < 3) {
+          console.log(`  macOS paused the hidden window (${r.fps.avg_fps} fps), running again`);
+          continue;
+        }
         runs.push(r);
         console.log(
           `  fps=${r.fps.avg_fps} (theo=${r.fps.theoretical_fps}) ` +

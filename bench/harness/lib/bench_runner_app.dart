@@ -46,6 +46,9 @@ class BenchConfig({
   /// See [BenchScenario.glyphShift].
   required final int glyphShift,
 
+  /// See [BenchScenario.oneIn].
+  required final int oneIn,
+
   /// Frame rate to hold a benchmark at, or `0` to let it run as fast as it can.
   required final double frameRateCap,
 }) {
@@ -87,6 +90,7 @@ class BenchConfig({
       trailBatch: readInt('trailBatch', 0),
       trailFactor: readDouble('trailFactor', 0),
       glyphShift: readInt('glyphShift', 0),
+      oneIn: readInt('oneIn', 1),
       frameRateCap: readDouble('cap', 0),
     );
   }
@@ -284,6 +288,10 @@ class _BenchHostSketch({
   final Stopwatch _measureWall = Stopwatch();
   final Stopwatch _drawWatch = Stopwatch();
   final List<double> _drawMs = [];
+
+  /// Times between one draw and the next: how evenly a scene runs.
+  final List<double> _intervalMs = [];
+  final Stopwatch _intervalWatch = Stopwatch();
   final Map<String, List<double>> _subTimings = {};
   Map<String, Object>? _drawCallSummary;
   int _queueItemCount = 0;
@@ -296,6 +304,7 @@ class _BenchHostSketch({
   Future<void> setup() async {
     Flut5TextCache.instance.clear();
     BenchScenario.glyphShift = config.glyphShift;
+    BenchScenario.oneIn = config.oneIn;
     BenchScenario.shiftGlyphs();
     _scenario = spec.create();
     await _scenario.setupScenario();
@@ -453,6 +462,12 @@ class _BenchHostSketch({
     }
 
     if (_measuring) {
+      if (_intervalWatch.isRunning) {
+        _intervalMs.add(_intervalWatch.elapsedMicroseconds / 1000.0);
+      }
+      _intervalWatch
+        ..reset()
+        ..start();
       _drawWatch
         ..reset()
         ..start();
@@ -582,6 +597,7 @@ class _BenchHostSketch({
         'raster': rasterStats,
         'total_span': totalStats,
         'draw': drawStats,
+        'interval': _stats(_intervalMs),
         if (subStats.isNotEmpty) 'sub_phases': subStats,
       },
       'draw_calls': {
