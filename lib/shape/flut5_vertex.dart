@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWasm;
 import 'package:flutter/widgets.dart';
 
 import '../core/flut5_console.dart';
@@ -234,7 +235,7 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
   /// The path to build the current shape into: the scratch path when the
   /// queue will only copy from it, a pooled queue path when the queue keeps it.
   Path _shapePath(Paint? fill, Paint? stroke) =>
-      renderQueue.mergesShapePath(fill, stroke)
+      (!kIsWasm && renderQueue.mergesShapePath(fill, stroke))
       ? (_scratchPath..reset())
       : renderQueue.takeBatchPath();
 

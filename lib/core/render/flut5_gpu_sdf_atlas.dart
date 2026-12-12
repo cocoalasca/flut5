@@ -69,6 +69,7 @@ abstract final class Flut5GpuSdfAtlas() {
 
   static ui.Image? _image;
   static ui.Image? _retiredFallbackImage;
+  static ui.Image? _retiredFallbackImagePrev;
   static ui.ImageShader? _shader;
   static bool _bakedWithShader = false;
   static final Map<BlendMode, Paint> _paints = {};
@@ -130,12 +131,18 @@ abstract final class Flut5GpuSdfAtlas() {
     );
   }
 
-  /// Releases any retired fallback image once a subsequent frame has completed.
+  /// Releases any retired fallback image after two subsequent frames have
+  /// completed (safe for multi-threaded skwasm worker rasterization).
   static void noteFrameEnded() {
+    final prev = _retiredFallbackImagePrev;
+    if (prev != null) {
+      _retiredFallbackImagePrev = null;
+      prev.dispose();
+    }
     final retired = _retiredFallbackImage;
     if (retired != null) {
       _retiredFallbackImage = null;
-      retired.dispose();
+      _retiredFallbackImagePrev = retired;
     }
   }
 

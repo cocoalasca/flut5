@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../flut5_console.dart';
@@ -116,6 +116,7 @@ class Flut5RenderQueue() {
   final Flut5GpuBatchBuilder _gpuBatch = Flut5GpuBatchBuilder();
   final List<ui.Vertices> _currentFrameGpuVertices = [];
   final List<ui.Vertices> _retiredGpuVertices = [];
+  final List<ui.Vertices> _retiredGpuVerticesPrev = [];
 
   /// Number of standard-path 2D primitive calls (`circle`, `ellipse`, `rect`,
   /// `triangle`, `quad`, `line`, `point`) queued this frame. Read by
@@ -1019,6 +1020,11 @@ class Flut5RenderQueue() {
   Path takeBatchPath() => _takeBatchPath();
 
   Path _takeBatchPath() {
+    // Flutter 3.50's EnginePath.reset() calls collect() immediately, freeing
+    // native SkwasmPath handles while skwasm.worker.js may still be rasterizing
+    // the previous frame concurrently. Fresh Path() instances defer collection
+    // safely to FrameArena at end-of-frame.
+    if (kIsWasm) return Path();
     if (_batchPathsInUse < _batchPaths.length) {
       return _batchPaths[_batchPathsInUse++]..reset();
     }
@@ -1027,6 +1033,8 @@ class Flut5RenderQueue() {
     _batchPathsInUse++;
     return path;
   }
+
+  Path _takeTransformPath() => kIsWasm ? Path() : (_transformPath..reset());
 
   /// Hands every path taken this frame back for the next one.
   void _releaseBatchPaths() {
@@ -2404,11 +2412,9 @@ class Flut5RenderQueue() {
         path.close();
         _pendingShapeHasContent = true;
       } else {
-        _transformPath
-          ..reset()
-          ..addRRect(rrect);
+        final tPath = _takeTransformPath()..addRRect(rrect);
         _appendTransformedPath(
-          _transformPath,
+          tPath,
           fill,
           stroke,
           localBounds: rrect.outerRect,
@@ -2584,11 +2590,9 @@ class Flut5RenderQueue() {
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (stroke == null) rect = _clockwise(rect);
-      _transformPath
-        ..reset()
-        ..addOval(rect);
+      final tPath = _takeTransformPath()..addOval(rect);
       _appendTransformedPath(
-        _transformPath,
+        tPath,
         fill,
         stroke,
         localBounds: rect,
@@ -2646,7 +2650,7 @@ class Flut5RenderQueue() {
     // A backwards sweep (or a mirrored oval) traces the arc counter-clockwise.
     final oriented = sweepAngle >= 0 && rect.width >= 0 && rect.height >= 0;
     if (_foldHasLinear) {
-      final path = _transformPath..reset();
+      final path = _takeTransformPath();
       if (useCenter) path.moveTo(rect.center.dx, rect.center.dy);
       path.arcTo(rect, startAngle, sweepAngle, !useCenter);
       if (useCenter) path.close();
@@ -4833,10 +4837,14 @@ class Flut5RenderQueue() {
     _trailReplayCost = 0;
     _gpuBatchablePrimitiveItems = 0;
     _gpuBatch.reset();
-    if (_retiredGpuVertices.isNotEmpty) {
-      for (final v in _retiredGpuVertices) {
+    if (_retiredGpuVerticesPrev.isNotEmpty) {
+      for (final v in _retiredGpuVerticesPrev) {
         v.dispose();
       }
+      _retiredGpuVerticesPrev.clear();
+    }
+    if (_retiredGpuVertices.isNotEmpty) {
+      _retiredGpuVerticesPrev.addAll(_retiredGpuVertices);
       _retiredGpuVertices.clear();
     }
     if (_currentFrameGpuVertices.isNotEmpty) {
