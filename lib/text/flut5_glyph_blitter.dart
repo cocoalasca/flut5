@@ -53,6 +53,7 @@ final class Flut5GlyphAtlasBlitter._() {
     }
     _queued = 0;
     _page = null;
+    if (_roomRight > _roomLeft) _drawRoom(canvas);
   }
 
   /// Draws the queued sprites from [start] up to [end] out of [image].
@@ -135,6 +136,87 @@ final class Flut5GlyphAtlasBlitter._() {
     rects[offset + 2] = slot._right;
     rects[offset + 3] = slot._bottom;
     _colors[sprite] = color;
+    if (_openLayers > 0) _keepRoom(slot, unitsPerPixel, x, y);
+  }
+
+  // ── Room in blurred layers ────────────────────────────────────────────
+
+  /// How many layers are open that Impeller sizes by what is drawn into them
+  /// and then blurs.
+  int _openLayers = 0;
+
+  // What the whole rasters of the queued sprites cover.
+  double _roomLeft = double.infinity;
+  double _roomTop = double.infinity;
+  double _roomRight = double.negativeInfinity;
+  double _roomBottom = double.negativeInfinity;
+
+  final Paint _roomPaint = Paint();
+
+  /// An image, because see-through shapes don't count for a layer's size.
+  late final ui.Image _clearPixel = _makeClearPixel();
+
+  static ui.Image _makeClearPixel() {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(1, 1);
+    picture.dispose();
+    return image;
+  }
+
+  /// Tells that a layer was opened which Impeller sizes by what is drawn into
+  /// it and then blurs. [closeLayer] follows.
+  ///
+  /// Impeller moves such a layer onto whole pixels, by up to half of one,
+  /// depending on where the things in it begin. Glyphs are cropped a few
+  /// frames after they are first drawn, so blurred text would move then. To
+  /// keep it in place, text goes on taking the room of its whole rasters.
+  void openLayer() => _openLayers++;
+
+  void closeLayer() => _openLayers--;
+
+  /// Adds the whole raster of [slot] to the room the queued sprites take. Its
+  /// cropped pixels have their corner at ([x], [y]).
+  void _keepRoom(
+    Flut5GlyphAtlasSlot slot,
+    double unitsPerPixel,
+    double x,
+    double y,
+  ) {
+    final a = _foldA * unitsPerPixel;
+    final b = _foldB * unitsPerPixel;
+    final left = -slot.rasterLeft;
+    final top = -slot.rasterTop;
+    final right = left + slot._rasterWidth;
+    final bottom = top + slot._rasterHeight;
+    _roomLeft = math.min(
+      _roomLeft,
+      x + math.min(a * left, a * right) - math.max(b * top, b * bottom),
+    );
+    _roomTop = math.min(
+      _roomTop,
+      y + math.min(b * left, b * right) + math.min(a * top, a * bottom),
+    );
+    _roomRight = math.max(
+      _roomRight,
+      x + math.max(a * left, a * right) - math.min(b * top, b * bottom),
+    );
+    _roomBottom = math.max(
+      _roomBottom,
+      y + math.max(b * left, b * right) + math.max(a * top, a * bottom),
+    );
+  }
+
+  void _drawRoom(Canvas canvas) {
+    canvas.drawImageRect(
+      _clearPixel,
+      const Rect.fromLTWH(0, 0, 1, 1),
+      Rect.fromLTRB(_roomLeft, _roomTop, _roomRight, _roomBottom),
+      _roomPaint,
+    );
+    _roomLeft = _roomTop = double.infinity;
+    _roomRight = _roomBottom = double.negativeInfinity;
   }
 
   // ── Where the text being queued goes ──────────────────────────────────

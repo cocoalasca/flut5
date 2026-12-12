@@ -354,6 +354,10 @@ class Flut5GlyphAtlasSlot(
   required final double rasterLeft,
   required final double rasterTop,
 
+  /// The size of [raster], which outlives it.
+  required final double _rasterWidth,
+  required final double _rasterHeight,
+
   /// How much was cropped off the left and top of the raster, in logical
   /// pixels.
   final double _cropLeft = 0.0,
@@ -1381,6 +1385,8 @@ class Flut5TextCache._() {
       raster: raster,
       rasterLeft: rasterLeft.toDouble(),
       rasterTop: rasterTop.toDouble(),
+      rasterWidth: raster.width.toDouble(),
+      rasterHeight: raster.height.toDouble(),
       cropLeft: cropLeft,
       cropTop: cropTop,
     );

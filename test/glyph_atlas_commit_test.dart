@@ -5,7 +5,8 @@
 // * until then a sprite comes from its own raster, looking the same;
 // * rasters that queued sprites still need outlive their eviction;
 // * on engines whose images replay their pictures, a page never holds the one
-//   before it.
+//   before it;
+// * a blurred layer stays in place when its glyphs lose their empty margins.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -132,7 +133,10 @@ void main() {
 
       paint((e) => drawOften(e, 'XYZ'));
       expect(cache.atlasSlotFor(glyph('X', 20))!.isOnPage, isTrue);
-      expect(worstDifference(mixed, await pixelsOf(sketch)), lessThanOrEqualTo(2));
+      expect(
+        worstDifference(mixed, await pixelsOf(sketch)),
+        lessThanOrEqualTo(2),
+      );
     });
 
     test('a few new ones each frame seldom redraw the page', () {
@@ -185,6 +189,82 @@ void main() {
       }
       expect(worst, lessThanOrEqualTo(2), reason: 'shadow $i');
     }
+  });
+
+  group('Blurred text whose glyphs lose their empty margins', () {
+    const size = 64.0;
+
+    // In the font tests use, all of a "p" is below the baseline.
+    void tilted(Flut5Engine e) => e
+      ..rotate(0.3)
+      ..textDynamic('ppp', 70.3, 10.6);
+
+    /// Ends frames until the raster of the "p" is cropped.
+    Future<void> waitForCrop() async {
+      for (var i = 0; i < 200; i++) {
+        final raster = glyph('p', size);
+        final slot = cache.atlasSlotFor(raster)!;
+        if (slot.bottom - slot.top < raster.image.height) return;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        cache.finishFrame();
+      }
+      fail('The raster was never cropped.');
+    }
+
+    /// What the images drawn by [sketch] cover.
+    Rect coverOf(void Function(Flut5Engine e) sketch) {
+      final e = engine(size);
+      sketch(e);
+      final recorder = ui.PictureRecorder();
+      final canvas = _CoverCanvas(Canvas(recorder));
+      e.renderQueue.execute(canvas);
+      recorder.endRecording().dispose();
+      return canvas.cover!;
+    }
+
+    test('covers as much as before in a layer sized by it', () async {
+      final blitter = Flut5GlyphAtlasBlitter.instance;
+      final whole = coverOf(tilted);
+      await waitForCrop();
+      final cropped = coverOf(tilted);
+      blitter.openLayer();
+      final inLayer = coverOf(tilted);
+      blitter.closeLayer();
+
+      expect(cropped.height, lessThan(whole.height - 20));
+      expect(inLayer.left, moreOrLessEquals(whole.left, epsilon: 0.001));
+      expect(inLayer.top, moreOrLessEquals(whole.top, epsilon: 0.001));
+      expect(inLayer.right, moreOrLessEquals(whole.right, epsilon: 0.001));
+      expect(inLayer.bottom, moreOrLessEquals(whole.bottom, epsilon: 0.001));
+      expect(coverOf(tilted), cropped);
+    });
+
+    test('stays in place', () async {
+      void blurred(Flut5Engine e) {
+        e.blur(2);
+        tilted(e);
+      }
+
+      void blurredTogether(Flut5Engine e) {
+        e.beginBlur(2);
+        tilted(e);
+        e.endBlur();
+      }
+
+      for (final sketch in [blurred, blurredTogether]) {
+        cache.clear();
+        final whole = await pixelsOf(sketch, size: size);
+        await waitForCrop();
+        final cropped = await pixelsOf(sketch, size: size);
+        expect(whole.any((byte) => byte < 128), isTrue);
+        expect(
+          worstDifference(whole, cropped),
+          // The software GPU of `flutter test --enable-impeller` samples a
+          // large texture a few levels off.
+          lessThanOrEqualTo(ui.ImageFilter.isShaderFilterSupported ? 4 : 2),
+        );
+      }
+    });
   });
 
   group('Where images replay their pictures', () {
@@ -242,4 +322,84 @@ void main() {
       expect(first.image.debugDisposed, isTrue);
     });
   });
+}
+
+/// Draws on [_target] and keeps the part of the sketch that images and
+/// sprites cover.
+class _CoverCanvas(final Canvas _target) implements Canvas {
+  Rect? cover;
+
+  void _add(Rect rect) {
+    final placed = MatrixUtils.transformRect(
+      Matrix4.fromFloat64List(_target.getTransform()),
+      rect,
+    );
+    cover = cover?.expandToInclude(placed) ?? placed;
+  }
+
+  @override
+  void drawRawAtlas(
+    ui.Image atlas,
+    Float32List rstTransforms,
+    Float32List rects,
+    Int32List? colors,
+    BlendMode? blendMode,
+    Rect? cullRect,
+    Paint paint,
+  ) {
+    Rect? sprites;
+    for (var i = 0; i < rects.length; i += 4) {
+      final a = rstTransforms[i], b = rstTransforms[i + 1];
+      final sprite = MatrixUtils.transformRect(
+        Matrix4(
+          a,
+          b,
+          0,
+          0, //
+          -b,
+          a,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          rstTransforms[i + 2],
+          rstTransforms[i + 3],
+          0,
+          1,
+        ),
+        Offset.zero &
+            Size(rects[i + 2] - rects[i], rects[i + 3] - rects[i + 1]),
+      );
+      sprites = sprites?.expandToInclude(sprite) ?? sprite;
+    }
+    _add(sprites!);
+  }
+
+  @override
+  void drawImageRect(ui.Image image, Rect src, Rect dst, Paint paint) =>
+      _add(dst);
+
+  @override
+  void save() => _target.save();
+  @override
+  void restore() => _target.restore();
+  @override
+  void restoreToCount(int count) => _target.restoreToCount(count);
+  @override
+  int getSaveCount() => _target.getSaveCount();
+  @override
+  Float64List getTransform() => _target.getTransform();
+  @override
+  void transform(Float64List matrix4) => _target.transform(matrix4);
+  @override
+  void translate(double dx, double dy) => _target.translate(dx, dy);
+  @override
+  void scale(double sx, [double? sy]) => _target.scale(sx, sy);
+  @override
+  void rotate(double radians) => _target.rotate(radians);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

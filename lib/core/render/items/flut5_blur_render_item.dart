@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
+import '../../../text/flut5_text_cache.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
 
@@ -45,11 +46,20 @@ class BlurRenderItem(
   @override
   void execute(Canvas canvas) {
     canvas.saveLayer(_boundLayers ? _layerBounds(canvas) : null, layerPaint);
+    final text = _textInLayers;
+    text?.openLayer();
     for (final item in items) {
       item.execute(canvas);
     }
+    text?.closeLayer();
     canvas.restore();
   }
+
+  /// The text that has to know when it is drawn into a layer, where a layer's
+  /// size depends on what is drawn into it.
+  static final Flut5GlyphAtlasBlitter? _textInLayers = _boundLayers
+      ? null
+      : Flut5GlyphAtlasBlitter.instance;
 
   /// Everything [items] paint and the blur spreads them over, or `null`
   /// when one of them can't say. The bounds clip the blurred result too, so
@@ -122,6 +132,7 @@ class BlurBeginRenderItem(
         paint,
       );
     }
+    BlurRenderItem._textInLayers?.openLayer();
   }
 
   Rect? _scopeLayerBounds(Canvas canvas) {
@@ -138,5 +149,8 @@ class BlurBeginRenderItem(
 /// Closes the innermost [BlurBeginRenderItem] scope.
 class BlurEndRenderItem() extends Flut5RenderItem {
   @override
-  void execute(Canvas canvas) => canvas.restore();
+  void execute(Canvas canvas) {
+    BlurRenderItem._textInLayers?.closeLayer();
+    canvas.restore();
+  }
 }
