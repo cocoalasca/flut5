@@ -140,7 +140,7 @@ class Flut5RenderQueue() {
   // that labels its shapes draws all the shapes and then all the labels. A
   // shape drawn after a label goes under it, so it only joins while it keeps
   // clear of every label queued so far ([_keepShapesBeneathText]).
-  final List<Flut5TextDynamicEntry> _pendingTextEntries = [];
+  List<Flut5TextDynamicEntry> _pendingTextEntries = [];
   final Flut5OverlapIndex _pendingTextBoxes = Flut5OverlapIndex();
   int _textBoxesFiled = 0;
 
@@ -3262,116 +3262,119 @@ class Flut5RenderQueue() {
   /// uniform scales — coalesce into a single [TextDynamicBatchRenderItem]
   /// drawn via `Canvas.drawRawAtlas`. Pure translations are also folded for
   /// non-batched dynamic text without materializing canvas transforms.
-  void appendTextDynamic({
-    required String text,
-    required double x,
-    required double y,
+  ///
+  /// [leading] is in multiples of the font size. [fillArgb] and [strokeArgb]
+  /// are the colours of the paints, and [isPlain] says the paints hold
+  /// nothing but those: no shader, filter or blend mode. A gradient given
+  /// here is fitted to the text when it is drawn.
+  ///
+  /// What every call passes is positional, as a sketch may make one for every
+  /// character: in debug builds, named arguments cost more than the rest of
+  /// the call.
+  void appendTextDynamic(
+    String text,
+    double x,
+    double y,
+    Flut5GlyphFont font,
+    TextAlign align,
     double? maxWidth,
-    double? maxHeight,
-    required String fontFamily,
-    required double fontSize,
-    required FontWeight fontWeight,
-    required FontStyle fontStyle,
-    required TextAlign textAlign,
-    required double? textLeading,
+    double? leading,
     double? letterSpacing,
     Paint? fillPaint,
     Paint? strokePaint,
+    int fillArgb,
+    int strokeArgb,
+    bool isPlain, {
+    double? maxHeight,
     Gradient? fillGradient,
     Gradient? strokeGradient,
-    List<FontVariation>? fontVariations,
-    String fontVariationKey = '',
   }) {
     if (text.isEmpty) return;
     _trailReplayCost += _activeShadow != null ? 2 : 1;
 
-    final canBatch =
-        (fillPaint != null || strokePaint != null) &&
-        _blurLayer == null &&
-        maxHeight == null &&
-        fillGradient == null &&
-        strokeGradient == null &&
-        (fillPaint == null || _plainPaint(fillPaint)) &&
-        (strokePaint == null || _plainPaint(strokePaint));
-
-    final font = Flut5GlyphFont(
-      family: fontFamily,
-      size: fontSize,
-      weight: fontWeight,
-      style: fontStyle,
-      variations: fontVariations,
-      variationKey: fontVariationKey,
-    );
-    Flut5TextDynamicEntry entryAt(
-      double x,
-      double y, {
-      double foldA = 1,
-      double foldB = 0,
-      double foldDx = 0,
-      double foldDy = 0,
-      double foldScale = 1,
-    }) => Flut5TextDynamicEntry(
-      text,
-      x,
-      y,
-      font,
-      textAlign,
-      maxWidth,
-      textLeading,
-      letterSpacing,
-      fillPaint,
-      strokePaint,
-      fillPaint?.color.toARGB32() ?? 0,
-      strokePaint?.color.toARGB32() ?? 0,
-      strokePaint?.strokeWidth ?? 0,
-      _activeShadow,
-      foldA,
-      foldB,
-      foldDx,
-      foldDy,
-      foldScale,
-    );
-
-    if (canBatch) {
-      _flushPoints();
-      _flushLines();
-      _flushImages();
-      if (_pendingShapeHasContent && _textMayCrossShapes) {
-        _textCrossedShapes = true;
-      } else {
-        _flushShapes();
-      }
+    final strokeWidth = strokePaint?.strokeWidth ?? 0;
+    if (isPlain && maxHeight == null && _blurLayer == null) {
+      _makeWayForText();
       _pendingTextEntries.add(
-        entryAt(
+        Flut5TextDynamicEntry(
+          text,
           x,
           y,
-          foldA: _foldA,
-          foldB: _foldB,
-          foldDx: _foldDx,
-          foldDy: _foldDy,
-          foldScale: _foldScale,
+          font,
+          align,
+          maxWidth,
+          leading,
+          letterSpacing,
+          fillPaint,
+          strokePaint,
+          fillArgb,
+          strokeArgb,
+          strokeWidth,
+          _activeShadow,
+          _foldA,
+          _foldB,
+          _foldDx,
+          _foldDy,
+          _foldScale,
         ),
       );
       return;
     }
 
-    final hasCanvasShader =
-        fillPaint?.shader != null || strokePaint?.shader != null;
-    final Flut5TextDynamicEntry entry;
-    if (!_foldHasLinear && !hasCanvasShader) {
-      entry = entryAt(x + _foldDx, y + _foldDy);
-    } else {
+    if (_foldHasLinear ||
+        fillPaint?.shader != null ||
+        strokePaint?.shader != null) {
       _materializeTransforms();
-      entry = entryAt(x, y);
+    } else {
+      x += _foldDx;
+      y += _foldDy;
     }
     _addItem(
       TextDynamicRenderItem.of(
-        entry,
+        Flut5TextDynamicEntry(
+          text,
+          x,
+          y,
+          font,
+          align,
+          maxWidth,
+          leading,
+          letterSpacing,
+          fillPaint,
+          strokePaint,
+          fillArgb,
+          strokeArgb,
+          strokeWidth,
+          _activeShadow,
+          1,
+          0,
+          0,
+          0,
+          1,
+        ),
         maxHeight: maxHeight,
         fillGradient: fillGradient,
         strokeGradient: strokeGradient,
       ),
     );
+  }
+
+  /// Closes the batches that text can't wait behind.
+  void _makeWayForText() {
+    if (_pendingTextEntries.isEmpty) {
+      // While text is queued none of these is open: each queues the text
+      // before it starts.
+      _flushPoints();
+      _flushLines();
+      _flushImages();
+    } else if (!_pendingShapeHasContent) {
+      return;
+    }
+    if (_pendingShapeHasContent && _textMayCrossShapes) {
+      _textCrossedShapes = true;
+    } else {
+      _flushShapes();
+    }
   }
 
   /// Appends a static text draw, folding pure 2D translations directly into
@@ -3528,12 +3531,8 @@ class Flut5RenderQueue() {
       );
       return;
     }
-    _items.add(
-      TextDynamicBatchRenderItem(
-        List<Flut5TextDynamicEntry>.of(_pendingTextEntries, growable: false),
-      ),
-    );
-    _pendingTextEntries.clear();
+    _items.add(TextDynamicBatchRenderItem(_pendingTextEntries));
+    _pendingTextEntries = [];
   }
 
   /// Forces pending batches (shapes/points/lines/images/text) to materialize

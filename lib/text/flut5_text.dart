@@ -178,14 +178,41 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   double _fontWeightValue = 400.0;
   FontStyle _fontStyle = FontStyle.normal;
 
+  /// The font of the settings above, until one of them changes.
+  Flut5GlyphFont? _keptFont;
+
+  /// The font rasterized text is drawn in. The same object while the settings
+  /// stay the same, so a draw call takes it as it is.
+  Flut5GlyphFont get _font {
+    final kept = _keptFont;
+    if (kept != null && _textCache.isInUse(kept)) return kept;
+    return _keptFont = _fontOfSize(_fontSize);
+  }
+
+  Flut5GlyphFont _fontOfSize(double size) => _textCache.fontFor(
+    _fontFamily,
+    size,
+    _nearestFontWeight,
+    _fontStyle,
+    _rasterFontVariations,
+    _rasterFontVariationKey,
+  );
+
   /// Discrete `FontWeight` derived from [_fontWeightValue], used by Flutter's
   /// rasterized text pipeline alongside [_rasterFontVariations] for variable
   /// fonts.
-  FontWeight get _fontWeight {
-    final clamped = _fontWeightValue.clamp(100.0, 900.0);
-    final idx = ((clamped / 100).round() - 1).clamp(0, 8);
-    return FontWeight.values[idx];
+  FontWeight get _nearestFontWeight {
+    if (_nearestWeightOf != _fontWeightValue) {
+      final clamped = _fontWeightValue.clamp(100.0, 900.0);
+      final idx = ((clamped / 100).round() - 1).clamp(0, 8);
+      _nearestWeight = FontWeight.values[idx];
+      _nearestWeightOf = _fontWeightValue;
+    }
+    return _nearestWeight;
   }
+
+  double _nearestWeightOf = 400.0;
+  FontWeight _nearestWeight = FontWeight.w400;
 
   bool _variationsDirty = true;
   List<FontVariation>? _cachedFontVariations;
@@ -193,11 +220,24 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
 
   void _invalidateFontVariations() {
     _variationsDirty = true;
+    _keptFont = null;
+  }
+
+  /// The outline font the variations were last worked out from.
+  Flut5Font? _variationsFont;
+
+  /// Whether setting the weight again would change nothing. A font with axes
+  /// is always asked: its values can be changed on the font itself.
+  bool get _weightIsApplied {
+    final font = _loadedFont;
+    if (font != null && font.isVariable) return false;
+    return _variationsDirty || identical(font, _variationsFont);
   }
 
   void _refreshFontVariations() {
     if (!_variationsDirty) return;
     _variationsDirty = false;
+    _variationsFont = _loadedFont;
 
     final axes = _loadedFont?.axisValues;
     final hasAxes = axes != null && axes.isNotEmpty;
@@ -308,6 +348,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
           '(e.g. FontWeight.bold). Got ${weight.runtimeType}.',
         );
       }
+      if (value == _fontWeightValue && _weightIsApplied) return value;
       _fontWeightValue = value;
       final font = _loadedFont;
       if (font != null && font.axisByTag('wght') != null) {
@@ -323,7 +364,9 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
 
   /// Sets the font style (e.g. `FontStyle.italic`).
   void textStyle(FontStyle style) {
+    if (style == _fontStyle) return;
     _fontStyle = style;
+    _keptFont = null;
   }
 
   /// Sets a single variation-axis value on the active outline font.
@@ -387,7 +430,9 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
 
   /// Sets the font size in pixels.
   void textSize(double size) {
+    if (size == _fontSize) return;
     _fontSize = size;
+    _keptFont = null;
   }
 
   /// Sets horizontal text alignment. The `x` in [text] becomes the
@@ -625,19 +670,26 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     double? maxWidth,
     double? maxHeight,
   ]) {
+    if (!_drawsAsText('text', content, x, y)) return;
+    if (_textCacheMode == .dynamic) {
+      _drawDynamic(content, x, y, maxWidth, maxHeight);
+    } else {
+      _drawStatic(content, x, y, maxWidth, maxHeight);
+    }
+  }
+
+  /// Whether [content], given to [method], is to be drawn. Inside a `clip()`
+  /// callback it goes into the mask instead.
+  bool _drawsAsText(String method, String content, double x, double y) {
     if (batchPath != null) {
       // Rasterized text is a GPU texture op and cannot merge into a `Path`.
-      throw FlutterError('text() cannot be called inside beginBatch/endBatch');
+      throw FlutterError(
+        '$method() cannot be called inside beginBatch/endBatch',
+      );
     }
-    if (renderQueue.isRecordingClip) {
-      _appendTextToClipMask(content, x, y);
-      return;
-    }
-    if (_textCacheMode == .dynamic) {
-      textDynamic(content, x, y, maxWidth, maxHeight);
-    } else {
-      textStatic(content, x, y, maxWidth, maxHeight);
-    }
+    if (!renderQueue.isRecordingClip) return true;
+    _appendTextToClipMask(content, x, y);
+    return false;
   }
 
   /// Routes a `text()` call made inside a `clip()` callback through the
@@ -673,67 +725,102 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     double? maxWidth,
     double? maxHeight,
   ]) {
-    if (batchPath != null) {
-      throw FlutterError(
-        'textDynamic() cannot be called inside beginBatch/endBatch',
-      );
-    }
-    if (renderQueue.isRecordingClip) {
-      _appendTextToClipMask(content, x, y);
-      return;
-    }
+    if (!_drawsAsText('textDynamic', content, x, y)) return;
+    _drawDynamic(content, x, y, maxWidth, maxHeight);
+  }
+
+  void _drawDynamic(
+    String content,
+    double x,
+    double y,
+    double? maxWidth,
+    double? maxHeight,
+  ) {
     // Scripts whose letters join or reorder, combining marks and emoji
     // sequences only come out right shaped as one string.
     if (flut5TextNeedsShaping(content)) {
-      textStatic(content, x, y, maxWidth, maxHeight);
+      _drawStatic(content, x, y, maxWidth, maxHeight);
       return;
     }
-    final bool hasFill = fillColor != flut5Transparent;
-    final bool hasStroke = strokeColor != flut5Transparent;
-    if (!hasFill && !hasStroke) return;
+    if (fillGradient != null || strokeGradient != null) {
+      _drawDynamicGradient(content, x, y, maxWidth, maxHeight);
+      return;
+    }
+    // Identity-stable snapshots — no per-call Paint clone.
+    final fill = snapshotFillPaint();
+    final stroke = snapshotStrokePaint();
+    if (fill == null && stroke == null) return;
+    final isPlain = currentBlendMode == BlendMode.srcOver;
+    if (maxHeight == null) {
+      renderQueue.appendTextDynamic(
+        content,
+        x,
+        y,
+        _font,
+        _textAlign,
+        maxWidth,
+        _textLeading,
+        _letterSpacing,
+        fill,
+        stroke,
+        snapshotFillArgb,
+        snapshotStrokeArgb,
+        isPlain,
+      );
+    } else {
+      renderQueue.appendTextDynamic(
+        content,
+        x,
+        y,
+        _font,
+        _textAlign,
+        maxWidth,
+        _textLeading,
+        _letterSpacing,
+        fill,
+        stroke,
+        snapshotFillArgb,
+        snapshotStrokeArgb,
+        isPlain,
+        maxHeight: maxHeight,
+      );
+    }
+  }
 
-    final Gradient? autoFillGrad =
-        (fillGradient != null && fillGradientRect == null)
-        ? fillGradient
-        : null;
-    final Gradient? autoStrokeGrad =
-        (strokeGradient != null && strokeGradientRect == null)
-        ? strokeGradient
-        : null;
-
-    // Identity-stable snapshots — no per-call Paint clone. When bounds will
-    // be resolved at render time (auto gradient), the shaderless variant
-    // rides along so the render item's own bounds logic takes over.
-    final Paint? queuedFill = !hasFill
-        ? null
-        : autoFillGrad != null
-        ? snapshotFillPaintNoShader()
-        : snapshotFillPaint();
-    final Paint? queuedStroke = !hasStroke
-        ? null
-        : autoStrokeGrad != null
+  void _drawDynamicGradient(
+    String content,
+    double x,
+    double y,
+    double? maxWidth,
+    double? maxHeight,
+  ) {
+    // Without a box of its own a gradient is fitted to the text when it is
+    // drawn. The paint then goes without a shader, for the render item to
+    // make one.
+    final fitsFill = fillGradientRect == null;
+    final fitsStroke = strokeGradientRect == null;
+    final fill = fitsFill ? snapshotFillPaintNoShader() : snapshotFillPaint();
+    final stroke = fitsStroke
         ? snapshotStrokePaintNoShader()
         : snapshotStrokePaint();
-
+    if (fill == null && stroke == null) return;
     renderQueue.appendTextDynamic(
-      text: content,
-      x: x,
-      y: y,
-      maxWidth: maxWidth,
+      content,
+      x,
+      y,
+      _font,
+      _textAlign,
+      maxWidth,
+      _textLeading,
+      _letterSpacing,
+      fill,
+      stroke,
+      snapshotFillArgb,
+      snapshotStrokeArgb,
+      false,
       maxHeight: maxHeight,
-      fontFamily: _fontFamily,
-      fontSize: _fontSize,
-      fontWeight: _fontWeight,
-      fontStyle: _fontStyle,
-      textAlign: _textAlign,
-      textLeading: _textLeading,
-      letterSpacing: _letterSpacing,
-      fillPaint: queuedFill,
-      strokePaint: queuedStroke,
-      fillGradient: autoFillGrad,
-      strokeGradient: autoStrokeGrad,
-      fontVariations: _rasterFontVariations,
-      fontVariationKey: _rasterFontVariationKey,
+      fillGradient: fitsFill ? fillGradient : null,
+      strokeGradient: fitsStroke ? strokeGradient : null,
     );
   }
 
@@ -748,15 +835,17 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     double? maxWidth,
     double? maxHeight,
   ]) {
-    if (batchPath != null) {
-      throw FlutterError(
-        'textStatic() cannot be called inside beginBatch/endBatch',
-      );
-    }
-    if (renderQueue.isRecordingClip) {
-      _appendTextToClipMask(content, x, y);
-      return;
-    }
+    if (!_drawsAsText('textStatic', content, x, y)) return;
+    _drawStatic(content, x, y, maxWidth, maxHeight);
+  }
+
+  void _drawStatic(
+    String content,
+    double x,
+    double y,
+    double? maxWidth,
+    double? maxHeight,
+  ) {
     final bool hasFill = fillColor != flut5Transparent;
     final bool hasStroke = strokeColor != flut5Transparent;
     if (!hasFill && !hasStroke) return;
@@ -790,7 +879,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
       maxHeight: maxHeight,
       fontFamily: _fontFamily,
       fontSize: _fontSize,
-      fontWeight: _fontWeight,
+      fontWeight: _nearestFontWeight,
       fontStyle: _fontStyle,
       textAlign: _textAlign,
       textLeading: _textLeading,
@@ -862,6 +951,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
       final registered = fonts[source];
       if (registered != null) {
         _fontFamily = source;
+        _keptFont = null;
         _loadedFont = registered.font;
         return registered.font;
       }
@@ -1331,14 +1421,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     if (!content.contains('\n') && !content.contains('\r')) return null;
     // An explicit outline font may have no registered Flutter family.
     if (_argFont(args, method) != null) return size;
-    return _textCache.measureLineHeight(
-      fontFamily: _fontFamily,
-      fontSize: size,
-      fontWeight: _fontWeight,
-      fontStyle: _fontStyle,
-      fontVariations: _rasterFontVariations,
-      fontVariationKey: _rasterFontVariationKey,
-    );
+    return _textCache.lineHeightOf(_fontOfSize(size));
   }
 
   // ── Measurement ───────────────────────────────────────────────────────
@@ -1356,19 +1439,10 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   double textWidth(String content) {
     if (content.isEmpty) return 0;
     final double spacing = _letterSpacing ?? 0.0;
-    final variations = _rasterFontVariations;
-    final variationKey = _rasterFontVariationKey;
+    final font = _font;
 
     if (!content.contains('\n')) {
-      double w = _textCache.measureWidth(
-        text: content,
-        fontFamily: _fontFamily,
-        fontSize: _fontSize,
-        fontWeight: _fontWeight,
-        fontStyle: _fontStyle,
-        fontVariations: variations,
-        fontVariationKey: variationKey,
-      );
+      double w = _textCache.widthOf(font, content);
       if (spacing != 0.0) {
         final n = content.runes.length;
         if (n > 1) w += spacing * (n - 1);
@@ -1379,15 +1453,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     double maxWidth = 0;
     for (final line in content.split('\n')) {
       if (line.isEmpty) continue;
-      double w = _textCache.measureWidth(
-        text: line,
-        fontFamily: _fontFamily,
-        fontSize: _fontSize,
-        fontWeight: _fontWeight,
-        fontStyle: _fontStyle,
-        fontVariations: variations,
-        fontVariationKey: variationKey,
-      );
+      double w = _textCache.widthOf(font, line);
       if (spacing != 0.0) {
         final n = line.runes.length;
         if (n > 1) w += spacing * (n - 1);
@@ -1411,30 +1477,12 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// final grid = textToGrid('H', 0, 0);  // sampled with baseline at y = 0
   /// text('H', 0, -textAscent());         // raster baseline lands at y = 0
   /// ```
-  double textAscent() => _textCache
-      .measureAscentDescent(
-        fontFamily: _fontFamily,
-        fontSize: _fontSize,
-        fontWeight: _fontWeight,
-        fontStyle: _fontStyle,
-        fontVariations: _rasterFontVariations,
-        fontVariationKey: _rasterFontVariationKey,
-      )
-      .$1;
+  double textAscent() => _textCache.ascentDescentOf(_font).$1;
 
   /// Returns the descent of the current font at the current [textSize] — how
   /// far the font extends below the baseline, in pixels.
   ///
   /// Matches p5.js `textDescent()`. See [textAscent] for the baseline
   /// relationship to rasterized [text].
-  double textDescent() => _textCache
-      .measureAscentDescent(
-        fontFamily: _fontFamily,
-        fontSize: _fontSize,
-        fontWeight: _fontWeight,
-        fontStyle: _fontStyle,
-        fontVariations: _rasterFontVariations,
-        fontVariationKey: _rasterFontVariationKey,
-      )
-      .$2;
+  double textDescent() => _textCache.ascentDescentOf(_font).$2;
 }

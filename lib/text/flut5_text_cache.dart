@@ -2462,15 +2462,19 @@ class Flut5TextCache._() {
     required FontStyle fontStyle,
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
-  }) {
-    final font = fontFor(
+  }) => ascentDescentOf(
+    fontFor(
       fontFamily,
       fontSize,
       fontWeight,
       fontStyle,
       fontVariations,
       fontVariationKey,
-    );
+    ),
+  );
+
+  /// [measureAscentDescent] of [font].
+  (double, double) ascentDescentOf(Flut5GlyphFont font) {
     final cached = _ascentDescentCache[font];
     if (cached != null) return cached;
 

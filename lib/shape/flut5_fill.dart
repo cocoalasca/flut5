@@ -280,6 +280,10 @@ mixin Flut5Fill {
     return c != flut5Transparent;
   }
 
+  /// Internal: the colour of [snapshotFillPaint] as a 32-bit number.
+  int get snapshotFillArgb =>
+      _appliedFillArgb >= 0 ? _appliedFillArgb : _appliedFillColor.toARGB32();
+
   /// Like [snapshotFillPaint] but builds the gradient shader against
   /// [shapeBounds] when no explicit [fillGradientRect] has been set.
   /// Gradient shapes never batch, but the per-shape paint (and its shader)

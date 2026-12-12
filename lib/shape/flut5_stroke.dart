@@ -464,6 +464,11 @@ mixin Flut5Stroke {
     return c != flut5Transparent;
   }
 
+  /// Internal: the colour of [snapshotStrokePaint] as a 32-bit number.
+  int get snapshotStrokeArgb => _appliedStrokeArgb >= 0
+      ? _appliedStrokeArgb
+      : _appliedStrokeColor.toARGB32();
+
   /// Like [snapshotStrokePaint] but builds the gradient shader against
   /// [shapeBounds] when no explicit [strokeGradientRect] has been set.
   /// Gradient shapes never batch, but the per-shape paint (and its shader)
