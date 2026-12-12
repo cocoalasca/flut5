@@ -120,7 +120,7 @@ class const Flut5Canvas({
   }
 
   /// Optional test override for `(kIsWeb && !kIsWasm)` inside
-  /// [Flut5Painter]'s low-FPS console advisor.
+  /// [Flut5Painter]: its low-FPS console advisor and how it keeps a trail.
   @visibleForTesting
   static bool? debugIsJsWebOverride;
 }
@@ -628,7 +628,13 @@ class Flut5Painter({
   final Matrix4? Function()? screenTransform,
 }) extends CustomPainter {
   /// Draws the frames that let earlier ones show through.
-  late final Flut5TrailRenderer _trail = Flut5TrailRenderer(sketch.flut5);
+  late final Flut5TrailRenderer _trail = Flut5TrailRenderer(
+    sketch.flut5,
+    isCanvasKit: _isCanvasKit,
+  );
+
+  static bool get _isCanvasKit =>
+      Flut5Canvas.debugIsJsWebOverride ?? (kIsWeb && !kIsWasm);
 
   /// Cached HUD text layout. [_paintSnapshotHud] rebuilds the [TextPainter]
   /// only when the rendered string actually changes — the HUD's numbers move
@@ -802,8 +808,7 @@ class Flut5Painter({
     _lowFpsStreak++;
     if (_lowFpsStreak < 10) return;
 
-    final isJsWeb = Flut5Canvas.debugIsJsWebOverride ?? (kIsWeb && !kIsWasm);
-    if (isJsWeb && !_wasmAdviceShown) {
+    if (_isCanvasKit && !_wasmAdviceShown) {
       _wasmAdviceShown = true;
       Flut5Console.printLater(
         'Flut5: low framerate detected (${avgFps.toStringAsFixed(1)} fps vs '
@@ -895,7 +900,8 @@ class Flut5Painter({
           '$factorSuffix',
       'dropped ${engine.frameSnapshotDroppedCount}',
       intervalLine,
-      if (_trail.framesPerSnapshot > 1) 'batch ${_trail.framesPerSnapshot}',
+      if (engine.effectiveFrameSnapshotBatchFrames > 1)
+        'batch ${engine.effectiveFrameSnapshotBatchFrames}',
       if (calibrationActive) calibrationLine,
       'throttle ${engine.adaptiveSnapshotThrottle ? 'auto' : 'manual'}',
       'layered ${engine.useLayeredTrails}',

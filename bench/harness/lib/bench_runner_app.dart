@@ -510,8 +510,12 @@ class _BenchHostSketch({
     // Warmup phase.
     _scenario.drawScenario(_step);
     _step++;
+    // A trail's resolution is still being tried out in the first frames.
+    final isTrailSettled =
+        flut5.frameSnapshotLastPhysicalSize == null ||
+        !flut5.frameSnapshotCalibrating;
     final warmupDone =
-        _step >= config.warmupFrames ||
+        (_step >= config.warmupFrames && isTrailSettled) ||
         (_step >= 5 && _warmupWall.elapsedMilliseconds >= config.maxWarmupMs);
     if (warmupDone) {
       _warmupWall.stop();

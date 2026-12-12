@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
 import 'flut5_render_queue.dart';
 import 'flut5_snapshot_size.dart';
+import 'flut5_trail_planner.dart';
 
 /// Draws the frames of a sketch whose earlier frames still show: one without a
 /// background, or with one that lets them shine through (a trail).
@@ -13,25 +15,35 @@ import 'flut5_snapshot_size.dart';
 /// Flutter hands a painter an empty canvas every frame, so what was drawn
 /// before has to be kept and drawn again first. It is kept as a stored
 /// picture, [Flut5Engine.frameSnapshot], plus the frames that aren't part of
-/// it yet. Storing a picture is slow and every frame that isn't stored yet has
-/// to be drawn again, so [framesPerSnapshot] weighs one against the other.
-class Flut5TrailRenderer(final Flut5Engine _engine) {
+/// it yet.
+class Flut5TrailRenderer(
+  final Flut5Engine _engine, {
+
+  /// Whether pictures are stored by CanvasKit, which is slow at it.
+  required final bool _isCanvasKit,
+}) {
   static final Paint _snapshotPaint = Paint()
     ..filterQuality = FilterQuality.low;
 
   /// Frames the snapshot doesn't hold yet, oldest first, in logical pixels.
   final List<ui.Picture> _unstoredFrames = [];
 
+  /// Frames that share the snapshot being stored, shown until it is there.
+  final List<ui.Picture> _framesBeingStored = [];
+
   /// Pictures the frame on screen was composed from, kept until the next
   /// paint.
   final List<ui.Picture> _shownPictures = [];
 
-  /// The [Flut5Engine.frameSnapshotEpoch] that [_unstoredFrames] belong to.
+  /// The [Flut5Engine.frameSnapshotEpoch] the kept frames belong to.
   int _epoch = -1;
 
-  /// How many frames the last one was set to share a snapshot with.
-  int get framesPerSnapshot => _framesPerSnapshot;
-  int _framesPerSnapshot = 1;
+  /// How many frames share a snapshot on CanvasKit, and whether it is being
+  /// told how long they take.
+  final Flut5TrailPlanner _planner = Flut5TrailPlanner();
+  bool _usesPlanner = false;
+  bool _timesFrames = false;
+  int _calibrationRun = 0;
 
   /// Lets go of the pictures the last frame was composed from, which is on
   /// screen by the time the next one is painted.
@@ -43,21 +55,23 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
   }
 
   void dispose() {
+    _stopTimingFrames();
     releaseShownPictures();
-    _dropUnstoredFrames();
+    _dropKeptFrames();
   }
 
   /// Shows the trail as it is, for a frame that draws nothing.
   void redraw(Canvas canvas, Size size) {
     _followEpoch();
     // In layered mode the layer below shows it.
-    if (!_engine.useLayeredTrails) _drawTrail(canvas);
+    if (!_engine.useLayeredTrails) _drawTrail(canvas, size);
   }
 
   /// Ends the trail: an opaque background covers it.
   void clear() {
     _followEpoch();
-    _dropUnstoredFrames();
+    _stopTimingFrames();
+    _dropKeptFrames();
     _engine
       ..noteTrailBatchPending(false)
       ..clearFrameSnapshot();
@@ -66,7 +80,8 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
   /// Draws [queue] over the trail and makes it part of the trail.
   void drawFrame(Canvas canvas, Size size, Flut5RenderQueue queue) {
     _followEpoch();
-    if (queue.hasOpaqueFullCanvasBackground) _dropUnstoredFrames();
+    _usesPlanner = false;
+    if (queue.hasOpaqueFullCanvasBackground) _dropKeptFrames();
     if (_engine.useLayeredTrails) {
       _drawLayeredFrame(canvas, size, queue);
       return;
@@ -76,16 +91,19 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
     // Text then lands on the same pixel grid in both.
     final frame = _record(size, queue.execute);
     final showsTrail = !queue.hasOpaqueFullCanvasBackground;
-    if (showsTrail) _drawTrail(canvas);
+    if (showsTrail) _drawTrail(canvas, size);
     canvas.drawPicture(frame);
 
-    _framesPerSnapshot = _framesPerSnapshotFor(queue);
-    if (!_storesThisFrame()) {
+    final framesPerSnapshot = _framesPerSnapshotFor(queue);
+    _engine.noteFramesPerSnapshot(framesPerSnapshot);
+    final isStoring = _engine.isFrameSnapshotInFlight;
+    if (!_isOnInterval || (isStoring && framesPerSnapshot == 1)) {
+      if (_isOnInterval) _engine.noteFrameSnapshotDropped();
       _shownPictures.add(frame);
       return;
     }
     _unstoredFrames.add(frame);
-    if (_unstoredFrames.length < _framesPerSnapshot) {
+    if (isStoring || _unstoredFrames.length < framesPerSnapshot) {
       _engine.noteTrailBatchPending(true);
       return;
     }
@@ -95,9 +113,9 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
   /// Draws the frame without its background over the layer that shows the
   /// snapshot, see [Flut5Engine.useLayeredTrails].
   void _drawLayeredFrame(Canvas canvas, Size size, Flut5RenderQueue queue) {
-    final stores = _storesThisFrame();
     _drawSyntheticFade(canvas, queue);
-    if (!stores) {
+    if (!_isOnInterval || _engine.isFrameSnapshotInFlight) {
+      if (_isOnInterval) _engine.noteFrameSnapshotDropped();
       queue.executeForeground(canvas);
       return;
     }
@@ -145,16 +163,18 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
     );
   }
 
-  /// Whether this frame becomes part of the trail: it does on the configured
-  /// interval, unless the snapshot before it is still being stored.
-  bool _storesThisFrame() {
+  /// Whether this is one of the frames that become part of the trail, see
+  /// [Flut5Engine.frameSnapshotInterval].
+  bool get _isOnInterval {
     final interval = _engine.effectiveFrameSnapshotInterval;
-    if (interval > 1 && _engine.frameCount % interval != 0) return false;
-    if (!_engine.isFrameSnapshotInFlight) return true;
-    _engine.noteFrameSnapshotDropped();
-    return false;
+    return interval <= 1 || _engine.frameCount % interval == 0;
   }
 
+  /// How many frames to collect before they are stored together.
+  ///
+  /// The frame that stores them takes longer than the others. That pays off in
+  /// a sketch that runs as fast as it can, but one that keeps to a frame rate
+  /// would stutter, so it stores every frame.
   int _framesPerSnapshotFor(Flut5RenderQueue queue) {
     final fade = queue.trailFadeColor;
     if (fade == null ||
@@ -163,26 +183,32 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
         _engine.effectiveFrameSnapshotInterval > 1) {
       return 1;
     }
-    return _engine.frameSnapshotBatchFrames ??
-        autoFramesPerSnapshot(
-          _engine.effectiveFrameSnapshotBatchFrames,
-          queue.trailReplayCost,
-        );
+    final configured = _engine.frameSnapshotBatchFrames;
+    if (configured != null) return configured;
+    if (!_isCanvasKit || _engine.frameRateCap != null) return 1;
+    if (_calibrationRun != _engine.frameSnapshotCalibrationRun) {
+      _calibrationRun = _engine.frameSnapshotCalibrationRun;
+      _planner.reset();
+    }
+    _usesPlanner = true;
+    _timeThisFrame();
+    return _planner.framesPerSnapshot;
   }
 
-  /// The most frames, up to [maxFrames], that pay for sharing a snapshot when
-  /// drawing one again costs [frameCost].
-  ///
-  /// Minimizes `C / N + R * (N + 3) / 2` (`N * (N - 1) * cost <= 115000`).
-  @visibleForTesting
-  static int autoFramesPerSnapshot(int maxFrames, int frameCost) {
-    if (maxFrames <= 1 || frameCost <= 0) return maxFrames;
-    var best = 1;
-    for (var n = 2; n <= maxFrames; n++) {
-      if (n * (n - 1) * frameCost > 115000) break;
-      best = n;
+  void _timeThisFrame() {
+    if (!_timesFrames) {
+      _timesFrames = true;
+      SchedulerBinding.instance.addTimingsCallback(_planner.addTimings);
     }
-    return best;
+    _planner.frameDrawn(
+      SchedulerBinding.instance.platformDispatcher.frameData.frameNumber,
+    );
+  }
+
+  void _stopTimingFrames() {
+    if (!_timesFrames) return;
+    _timesFrames = false;
+    SchedulerBinding.instance.removeTimingsCallback(_planner.addTimings);
   }
 
   /// Stores a new snapshot: the old one, unless a frame covers it, with the
@@ -205,7 +231,8 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
       _unstoredFrames.forEach(canvas.drawPicture);
       drawOnTop?.call(canvas);
     });
-    _shownPictures.addAll(_unstoredFrames);
+    final isShared = _unstoredFrames.length > 1;
+    (isShared ? _framesBeingStored : _shownPictures).addAll(_unstoredFrames);
     _unstoredFrames.clear();
     _engine.noteTrailBatchPending(false);
 
@@ -216,6 +243,9 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
       floorResolutionRatio: target.floorRatio,
     );
     final epoch = _engine.frameSnapshotEpoch;
+    // One thing at a time: a finer snapshot takes longer to store, which would
+    // look like a bad number of frames.
+    final calibrates = !(_usesPlanner && _planner.isSearching);
     if (_engine.useSyncSnapshotCapture) {
       // Returns a handle at once and leaves the raster thread to fill it
       // during this frame: the snapshot is current on the next frame, and the
@@ -240,7 +270,14 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
     }
     void complete(ui.Image? image) {
       picture.dispose();
-      _engine.completeFrameSnapshotCapture(image, size, epoch);
+      _shownPictures.addAll(_framesBeingStored);
+      _framesBeingStored.clear();
+      _engine.completeFrameSnapshotCapture(
+        image,
+        size,
+        epoch,
+        calibrates: calibrates,
+      );
     }
 
     picture
@@ -249,10 +286,17 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
   }
 
   /// Draws the snapshot and the frames it doesn't hold yet.
-  void _drawTrail(Canvas canvas) {
+  void _drawTrail(Canvas canvas, Size size) {
     final ratio = _engine.devicePixelRatio;
     drawSnapshot(canvas, _engine, pixelRatio: ratio > 0 ? ratio : 1.0);
+    if (_framesBeingStored.isEmpty && _unstoredFrames.isEmpty) return;
+    // What they draw past the canvas's edges isn't part of the trail.
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size);
+    _framesBeingStored.forEach(canvas.drawPicture);
     _unstoredFrames.forEach(canvas.drawPicture);
+    canvas.restore();
   }
 
   /// Draws [engine]'s snapshot at the top left of [canvas], which has
@@ -291,19 +335,20 @@ class Flut5TrailRenderer(final Flut5Engine _engine) {
     return recorder.endRecording();
   }
 
-  /// Drops the unstored frames once [Flut5Engine.clearFrameSnapshot] or a
-  /// change of resolution has ended the trail they belong to.
+  /// Drops the kept frames once [Flut5Engine.clearFrameSnapshot] or a change
+  /// of resolution has ended the trail they belong to.
   void _followEpoch() {
     final epoch = _engine.frameSnapshotEpoch;
     if (_epoch == epoch) return;
     _epoch = epoch;
-    _dropUnstoredFrames();
+    _dropKeptFrames();
   }
 
-  void _dropUnstoredFrames() {
-    for (final frame in _unstoredFrames) {
+  void _dropKeptFrames() {
+    for (final frame in _framesBeingStored.followedBy(_unstoredFrames)) {
       frame.dispose();
     }
+    _framesBeingStored.clear();
     _unstoredFrames.clear();
   }
 }

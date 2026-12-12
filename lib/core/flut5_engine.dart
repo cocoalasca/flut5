@@ -1071,6 +1071,7 @@ final class Flut5Engine()
   /// capture spent calibrating is one spent at less than the final quality.
   static const int _calibrationCaptureBudget = 48;
 
+  int _calibrationRun = 0;
   int _calibrationIndex = 0;
   int _calibrationTotalCaptures = 0;
   int _calibrationSkip = _calibrationWarmupCaptures;
@@ -1139,6 +1140,7 @@ final class Flut5Engine()
   /// the cost at another. Safe to call directly to re-measure after a sketch
   /// changes what it draws.
   void resetSnapshotCalibration() {
+    _calibrationRun++;
     _calibrationIndex = 0;
     _calibrationTotalCaptures = 0;
     _calibrationSkip = _calibrationWarmupCaptures;
@@ -1146,6 +1148,10 @@ final class Flut5Engine()
     _calibrationDone = false;
     _calibrationOutcome = null;
   }
+
+  /// Internal: counts the calls to [resetSnapshotCalibration], for the painter
+  /// to start its own measurements over as well.
+  int get frameSnapshotCalibrationRun => _calibrationRun;
 
   String? _calibrationOutcome;
 
@@ -1542,25 +1548,20 @@ final class Flut5Engine()
     return frameSnapshotInterval;
   }
 
-  /// Default number of semi-transparent trail frames accumulated as full-DPR
-  /// `ui.Picture`s on CanvasKit (`kIsWeb && !kIsWasm`) before baking into the
-  /// trail snapshot via `Picture.toImage()`.
-  ///
-  /// CanvasKit's `Picture.toImage()` performs a synchronous GPU-to-CPU
-  /// `readPixels` round-trip (~9–12 ms per call). Batching 8 frames amortizes
-  /// that readback 8× while keeping the newest trail frames at full device
-  /// pixel ratio with 8× fewer downscaled resampling generations.
-  static const int _defaultCanvasKitTrailBatchFrames = 8;
-
   int? _frameSnapshotBatchFrames;
+  int _framesPerSnapshot = 1;
 
   /// Number of consecutive semi-transparent trail frames kept as full-DPR
   /// `ui.Picture`s before baking into the carried-over trail snapshot.
   ///
-  /// `null` (the default) selects the platform default: `8` on CanvasKit JS
-  /// web (amortizing its synchronous `readPixels` cost) and `1` on Impeller,
-  /// skwasm, and native Skia. Set to `1` to bake every frame, or `> 1` to
-  /// explicitly batch frames on any backend.
+  /// `null` (the default) bakes every frame, except on CanvasKit JS web while
+  /// [frameRateCap] is `null`. Baking is slow there, so a sketch that runs as
+  /// fast as it can shares a snapshot between up to 8 frames, whichever number
+  /// measures fastest. The frame that bakes takes longer than the others, so a
+  /// sketch held at a frame rate bakes every one to run evenly.
+  ///
+  /// Set to `1` to bake every frame, or `> 1` to explicitly batch frames on
+  /// any backend.
   int? get frameSnapshotBatchFrames => _frameSnapshotBatchFrames;
   set frameSnapshotBatchFrames(int? value) {
     if (value != null && value < 1) {
@@ -1581,11 +1582,13 @@ final class Flut5Engine()
   }
 
   /// Resolved trail-picture batch depth: the explicit
-  /// [frameSnapshotBatchFrames] when set, otherwise `8` on CanvasKit JS web
-  /// and `1` elsewhere.
+  /// [frameSnapshotBatchFrames] when set, otherwise the number in use.
   int get effectiveFrameSnapshotBatchFrames =>
-      _frameSnapshotBatchFrames ??
-      (_isJsWeb ? _defaultCanvasKitTrailBatchFrames : 1);
+      _frameSnapshotBatchFrames ?? _framesPerSnapshot;
+
+  /// Internal: records how many frames the last one shares a snapshot with.
+  /// Painter only.
+  void noteFramesPerSnapshot(int frames) => _framesPerSnapshot = frames;
 
   /// Enables the adaptive throttle. The engine measures snapshot capture
   /// cost and, when recent captures exceed [frameSnapshotBudgetMs],
@@ -1995,11 +1998,15 @@ final class Flut5Engine()
   /// deferred rasterization — a near-zero reading that would tell the
   /// adaptive throttle captures are free and let it recover resolution it
   /// cannot afford.
+  ///
+  /// [calibrates] is `false` while the painter is still trying out how often
+  /// to capture: the startup calibration waits for that.
   void completeFrameSnapshotCapture(
     dart_ui.Image? image,
     Size logicalSize,
     int epoch, {
     bool recordCost = true,
+    bool calibrates = true,
   }) {
     _frameSnapshotInFlight = false;
     final start = _frameSnapshotCaptureStartMicros;
@@ -2007,7 +2014,7 @@ final class Flut5Engine()
       if (recordCost) {
         final ms = (_frameSnapshotClock.elapsedMicroseconds - start) / 1000.0;
         _frameSnapshotLastCaptureMs = ms;
-        _updateCalibration(ms);
+        if (calibrates) _updateCalibration(ms);
         _updateAdaptiveThrottle(ms);
       }
       _frameSnapshotCaptureStartMicros = null;

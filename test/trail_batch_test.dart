@@ -1,13 +1,13 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
-import 'package:flut5/core/render/flut5_trail_renderer.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _TrailBatchSketch({required final int batchFrames}) extends Flut5Sketch {
+class _TrailBatchSketch({required final int? batchFrames}) extends Flut5Sketch {
   int step = 0;
   bool drawOpaqueOnce = false;
   bool skipDraw = false;
@@ -89,16 +89,6 @@ void main() {
       expect(() => sketch.setFrameSnapshotBatchFrames(-2), throwsArgumentError);
     });
 
-    test('autoFramesPerSnapshot scales down for heavy frames', () {
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(1, 10), 1);
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 0), 8);
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 8), 8);
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 2000), 8);
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 5000), 5);
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 20000), 2);
-      expect(Flut5TrailRenderer.autoFramesPerSnapshot(8, 60000), 1);
-    });
-
     testWidgets(
       'batched trail ring buffer matches per-frame capture at full resolution',
       (tester) async {
@@ -145,6 +135,130 @@ void main() {
         expect(maxDiff, lessThanOrEqualTo(1));
       },
     );
+
+    /// What the sketch looks like after [frames] frames on a canvas that covers
+    /// the middle of a white page. Circles cross its right edge.
+    Future<Uint8List> renderOnPage(
+      WidgetTester tester, {
+      required int batchFrames,
+      required int frames,
+    }) async {
+      tester.view.physicalSize = const Size(240, 160);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final key = GlobalKey();
+      final sketch = _TrailBatchSketch(batchFrames: batchFrames);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: key,
+            child: ColoredBox(
+              color: const Color(0xFFFFFFFF),
+              child: Center(
+                child: SizedBox(
+                  width: 100,
+                  height: 120,
+                  child: Flut5Canvas(sketch: sketch),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      for (var i = 0; i < frames; i++) {
+        await _pumpAndWaitCapture(tester, sketch);
+      }
+      final rgba = await _captureBoundaryRgba(tester, key);
+      await tester.pumpWidget(const SizedBox.shrink());
+      return rgba;
+    }
+
+    int worstDifference(Uint8List a, Uint8List b) {
+      expect(a.length, b.length);
+      var worst = 0;
+      for (var i = 0; i < a.length; i++) {
+        worst = math.max(worst, (a[i] - b[i]).abs());
+      }
+      return worst;
+    }
+
+    testWidgets("the trail ends at the canvas's edges", (tester) async {
+      for (final frames in [3, 4, 6]) {
+        final single = await renderOnPage(
+          tester,
+          batchFrames: 1,
+          frames: frames,
+        );
+        final batched = await renderOnPage(
+          tester,
+          batchFrames: 4,
+          frames: frames,
+        );
+        // Each way rounds the see-through trail over the page differently.
+        expect(worstDifference(single, batched), lessThanOrEqualTo(3));
+      }
+    });
+
+    test(
+      'frames stay on screen while their snapshot is being stored',
+      () async {
+        const size = Size(100, 120);
+
+        /// The fifth frame, painted with or without time in between for a
+        /// snapshot to be finished.
+        Future<Uint8List> fifthFrame({
+          required int batchFrames,
+          required bool pauses,
+        }) async {
+          final sketch = _TrailBatchSketch(batchFrames: batchFrames)
+            ..setup()
+            ..isReady = true;
+          final painter = Flut5Painter(sketch: sketch);
+          late ui.Picture picture;
+          for (var i = 0; i < 5; i++) {
+            final recorder = ui.PictureRecorder();
+            painter.paint(Canvas(recorder), size);
+            picture = recorder.endRecording();
+            while (pauses && sketch.flut5.isFrameSnapshotInFlight) {
+              await Future<void>.delayed(const Duration(milliseconds: 1));
+            }
+          }
+          final image = await picture.toImage(100, 120);
+          final data = await image.toByteData();
+          painter.dispose();
+          sketch.dispose();
+          return data!.buffer.asUint8List();
+        }
+
+        final expected = await fifthFrame(batchFrames: 1, pauses: true);
+        for (final pauses in [true, false]) {
+          final batched = await fifthFrame(batchFrames: 2, pauses: pauses);
+          expect(worstDifference(expected, batched), lessThanOrEqualTo(3));
+        }
+      },
+    );
+
+    testWidgets('only a sketch without a frame rate cap shares snapshots', (
+      tester,
+    ) async {
+      Flut5Canvas.debugIsJsWebOverride = true;
+      addTearDown(() => Flut5Canvas.debugIsJsWebOverride = null);
+      final sketch = _TrailBatchSketch(batchFrames: null);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Flut5Canvas(sketch: sketch),
+        ),
+      );
+      await tester.pump();
+      await _pumpAndWaitCapture(tester, sketch);
+      expect(sketch.frameRateCap, 60);
+      expect(sketch.effectiveFrameSnapshotBatchFrames, 1);
+      expect(sketch.flut5.frameSnapshot, isNotNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
 
     testWidgets(
       'clearFrameSnapshot, opaque background, and empty frames handle pending trail pictures cleanly',

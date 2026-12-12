@@ -1,0 +1,150 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flut5/core/render/flut5_trail_planner.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// A sketch on CanvasKit, as far as the time its frames take goes.
+class _TimedSketch({
+  /// Milliseconds it takes to store a picture, and to draw a frame once.
+  required var double storeMs,
+  required var double frameMs,
+}) {
+  final Flut5TrailPlanner planner = Flut5TrailPlanner();
+  int _frameNumber = 0;
+  int _framesWaiting = 0;
+
+  /// Mean time of a frame when [frames] of them share a snapshot: the sketch's
+  /// own millisecond, the frames that aren't stored yet, and the picture.
+  double meanMs(int frames) =>
+      1 + frameMs * (frames + 1) / 2 + (storeMs + frames * frameMs) / frames;
+
+  /// The number of frames per snapshot that is fastest among those tried.
+  int get fastest =>
+      [1, 2, 4, 8].reduce((a, b) => meanMs(a) <= meanMs(b) * 1.03 ? a : b);
+
+  /// Draws [count] frames; [pauseAt] takes 80 ms longer.
+  void run(int count, {int? pauseAt}) {
+    for (var i = 0; i < count; i++) {
+      _frameNumber++;
+      planner.frameDrawn(_frameNumber);
+      _framesWaiting++;
+      var buildMs = 1.0;
+      final rasterMs = _framesWaiting * frameMs;
+      if (_framesWaiting >= planner.framesPerSnapshot) {
+        buildMs += storeMs + _framesWaiting * frameMs;
+        _framesWaiting = 0;
+      }
+      if (i == pauseAt) buildMs += 80;
+      planner.addTimings([
+        _timing(_frameNumber, buildMs: buildMs, rasterMs: rasterMs),
+      ]);
+    }
+  }
+}
+
+FrameTiming _timing(
+  int frameNumber, {
+  required double buildMs,
+  required double rasterMs,
+}) {
+  final buildFinish = (buildMs * 1000).round();
+  return FrameTiming(
+    vsyncStart: 0,
+    buildStart: 0,
+    buildFinish: buildFinish,
+    rasterStart: buildFinish,
+    rasterFinish: buildFinish + (rasterMs * 1000).round(),
+    rasterFinishWallTime: 0,
+    frameNumber: frameNumber,
+  );
+}
+
+void main() {
+  group('Flut5TrailPlanner', () {
+    test('starts with a snapshot per frame', () {
+      expect(Flut5TrailPlanner().framesPerSnapshot, 1);
+    });
+
+    test('finds the fastest number of frames', () {
+      for (final frameMs in [0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 30.0]) {
+        final sketch = _TimedSketch(storeMs: 6, frameMs: frameMs)..run(200);
+        expect(
+          sketch.planner.framesPerSnapshot,
+          sketch.fastest,
+          reason: 'a frame that takes $frameMs ms',
+        );
+      }
+    });
+
+    test('a single pause does not decide', () {
+      for (var pauseAt = 0; pauseAt < 120; pauseAt += 7) {
+        final sketch = _TimedSketch(storeMs: 6, frameMs: 0.1)
+          ..run(200, pauseAt: pauseAt);
+        expect(sketch.planner.framesPerSnapshot, 8, reason: 'at $pauseAt');
+      }
+    });
+
+    test('follows a sketch that gets heavier, and lighter again', () {
+      final sketch = _TimedSketch(storeMs: 6, frameMs: 0.1)..run(200);
+      expect(sketch.planner.framesPerSnapshot, 8);
+
+      sketch
+        ..frameMs = 12
+        ..run(200);
+      expect(sketch.planner.framesPerSnapshot, 1);
+
+      sketch
+        ..frameMs = 0.1
+        ..run(200);
+      expect(sketch.planner.framesPerSnapshot, 8);
+    });
+
+    test('leaves out frames drawn before a change', () {
+      // On the web, times arrive in batches: these frames were all drawn one
+      // per snapshot, also the ones after the verdict on that.
+      final planner = Flut5TrailPlanner();
+      final timings = <FrameTiming>[];
+      for (var frame = 1; frame <= 90; frame++) {
+        planner.frameDrawn(frame);
+        timings.add(_timing(frame, buildMs: 6, rasterMs: 1));
+      }
+      planner.addTimings(timings);
+      expect(planner.framesPerSnapshot, 2);
+    });
+
+    test('ignores frames it was not told about', () {
+      final planner = Flut5TrailPlanner();
+      planner.addTimings([
+        for (var frame = 1; frame <= 200; frame++)
+          _timing(frame, buildMs: 6, rasterMs: 1),
+      ]);
+      expect(planner.framesPerSnapshot, 1);
+    });
+
+    test('reset starts over', () {
+      final sketch = _TimedSketch(storeMs: 6, frameMs: 0.1)..run(200);
+      expect(sketch.planner.framesPerSnapshot, 8);
+      sketch.planner.reset();
+      expect(sketch.planner.framesPerSnapshot, 1);
+      sketch.run(200);
+      expect(sketch.planner.framesPerSnapshot, 8);
+    });
+
+    test('settles whatever the times are', () {
+      final random = math.Random(5);
+      final planner = Flut5TrailPlanner();
+      for (var frame = 1; frame <= 3000; frame++) {
+        planner.frameDrawn(frame);
+        planner.addTimings([
+          _timing(
+            frame,
+            buildMs: random.nextDouble() * 30,
+            rasterMs: random.nextDouble() * 30,
+          ),
+        ]);
+        expect([1, 2, 4, 8], contains(planner.framesPerSnapshot));
+      }
+    });
+  });
+}
