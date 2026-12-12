@@ -157,7 +157,6 @@ Future<Uint8List> _decodePngToRgba(Uint8List pngBytes) async {
 
 void main() {
   for (final spec in benchScenarioCatalog) {
-    if (spec.category == 'gpu_batch') continue;
     final passes = spec.isTrail
         ? [(suffix: '_fullres', fullRes: true), (suffix: '_default', fullRes: false)]
         : [(suffix: '', fullRes: false)];

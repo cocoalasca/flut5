@@ -659,7 +659,6 @@ final class Flut5Engine()
   /// hosting widget's [MediaQuery] so the snapshot is captured at the
   /// physical resolution of the display, preserving anti-aliased edges
   /// when blitted back. Defaults to 1.0 before the first paint.
-  @override
   double devicePixelRatio = 1.0;
 
   /// Whether the trail snapshot survives a canvas resize.
@@ -1581,51 +1580,6 @@ final class Flut5Engine()
   int get effectiveFrameSnapshotBatchFrames =>
       _frameSnapshotBatchFrames ??
       (_isJsWeb ? _defaultCanvasKitTrailBatchFrames : 1);
-
-  bool _useGpuBatchDraw = false;
-
-  /// Opt-in GPU vertex batching for 2D primitives (`circle`, `ellipse`, `rect`,
-  /// `square`, `triangle`, `quad`, `line`, `point`).
-  ///
-  /// When enabled, consecutive varied-color primitives sharing a blend mode
-  /// collapse into a single `Canvas.drawVertices` draw call backed by a
-  /// fragment-shader-baked SDF anti-aliasing atlas, eliminating per-shape
-  /// `Canvas` calls on Web and Native. Defaults to `false` so standard Skia /
-  /// Impeller vector rasterization remains pixel-exact by default.
-  @override
-  bool get useGpuBatchDraw => _useGpuBatchDraw;
-  set useGpuBatchDraw(bool value) {
-    if (_useGpuBatchDraw == value) return;
-    if (!value) renderQueue.flushGpuBatch();
-    _useGpuBatchDraw = value;
-  }
-
-  /// Minimum consecutive same-blend-mode primitives before [useGpuBatchDraw]
-  /// promotes a run into a GPU vertex batch (defaults to `24`).
-  ///
-  /// Short runs (such as shapes interleaved with `text()` or containers) and
-  /// monochrome runs stay on the standard exact Skia/Impeller path. Set to `1`
-  /// to emit GPU vertex batches from the first primitive.
-  int get gpuBatchMinPrimitives => renderQueue.gpuBatchMinPrimitives;
-  set gpuBatchMinPrimitives(int value) =>
-      renderQueue.gpuBatchMinPrimitives = value;
-
-  /// Get-or-set p5-style accessor for [useGpuBatchDraw].
-  ///
-  /// Call `gpuBatchDraw(true)` in `setup()` to enable GPU vertex batching for
-  /// heavy varied-color 2D primitive sketches, `gpuBatchDraw(false)` to disable
-  /// it, or `gpuBatchDraw()` to read the current state. Pass optional
-  /// [minBatch] (`>= 1`) to override [gpuBatchMinPrimitives] (default `24`).
-  bool gpuBatchDraw([bool? enabled, int? minBatch]) {
-    if (minBatch != null) gpuBatchMinPrimitives = minBatch;
-    if (enabled != null) useGpuBatchDraw = enabled;
-    return _useGpuBatchDraw;
-  }
-
-  /// Disables opt-in GPU vertex batching (equivalent to `gpuBatchDraw(false)`).
-  void noGpuBatchDraw() {
-    useGpuBatchDraw = false;
-  }
 
   /// Enables the adaptive throttle. The engine measures snapshot capture
   /// cost and, when recent captures exceed [frameSnapshotBudgetMs],

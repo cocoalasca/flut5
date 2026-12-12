@@ -25,7 +25,6 @@ class BenchConfig({
   required final double refPixelRatio,
   required final String trailRefMode,
   required final String captureMode,
-  required final bool forceGpuBatch,
 }) {
   factory BenchConfig.fromEnvironment() {
     final qp = kIsWeb ? Uri.base.queryParameters : const <String, String>{};
@@ -96,14 +95,6 @@ class BenchConfig({
         'capture',
         const String.fromEnvironment('BENCH_CAPTURE_MODE', defaultValue: 'boundary'),
       ),
-      forceGpuBatch:
-          readStr(
-            'gpuBatch',
-            const bool.fromEnvironment('BENCH_GPU_BATCH', defaultValue: false)
-                ? '1'
-                : '0',
-          ) ==
-          '1',
     );
   }
 }
@@ -303,9 +294,6 @@ class _BenchHostSketch({
     Flut5TextCache.instance.clear();
     _scenario = spec.create();
     await _scenario.setupScenario();
-    if (config.forceGpuBatch) {
-      flut5.gpuBatchDraw(true);
-    }
 
     if (config.mode == 'reference') {
       noLoop();

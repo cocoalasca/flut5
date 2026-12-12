@@ -35,8 +35,6 @@ const ALL_SCENARIOS = [
   'transparent_bg_2000',
   'demo8_trail_arcs',
   'scroll_container_2000',
-  'standard_primitives_5000',
-  'gpu_batch_primitives_5000',
 ];
 
 const PROFILE_SCENARIOS = [
@@ -62,7 +60,6 @@ function parseArgs(argv) {
     warmup: null,
     measured: null,
     minMeasured: null,
-    gpuBatch: false,
     noCoi: false,
     refDir: null,
   };
@@ -77,7 +74,6 @@ function parseArgs(argv) {
     else if (arg.startsWith('--warmup=')) opts.warmup = Number(arg.slice('--warmup='.length));
     else if (arg.startsWith('--measured=')) opts.measured = Number(arg.slice('--measured='.length));
     else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
-    else if (arg === '--gpu-batch') opts.gpuBatch = true;
     else if (arg === '--no-coi') opts.noCoi = true;
     else if (arg.startsWith('--ref-dir=')) opts.refDir = path.resolve(REPO_ROOT, arg.slice('--ref-dir='.length));
   }
@@ -431,7 +427,6 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   if (opts.warmup != null) params.set('warmup', String(opts.warmup));
   if (opts.measured != null) params.set('measured', String(opts.measured));
   if (opts.minMeasured != null) params.set('minMeasured', String(opts.minMeasured));
-  if (opts.gpuBatch) params.set('gpuBatch', '1');
   if (action === 'reference' || action === 'diff') {
     params.set('refFrames', String(opts.refFrames));
     if (isWasm) params.set('capture', 'cdp');
