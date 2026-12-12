@@ -1087,7 +1087,12 @@ function buildMacosApp() {
   }
   const ours = path.join(__dirname, 'macos_runner');
   for (const file of fs.readdirSync(ours)) {
-    fs.copyFileSync(path.join(ours, file), path.join(project, 'Runner', file));
+    const wanted = fs.readFileSync(path.join(ours, file));
+    const target = path.join(project, 'Runner', file);
+    // Xcode refuses to build again once the entitlements have been rewritten,
+    // even with the same contents.
+    if (fs.existsSync(target) && fs.readFileSync(target).equals(wanted)) continue;
+    fs.writeFileSync(target, wanted);
   }
   flutter(APP_DIR, 'build', 'macos', '--profile', '-t', 'lib/main.dart');
 }

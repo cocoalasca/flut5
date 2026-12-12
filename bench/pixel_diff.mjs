@@ -16,9 +16,12 @@ function paethPredictor(a, b, c) {
 }
 
 /**
- * Decodes an 8-bit non-interlaced PNG (colorType 0, 2, 4, or 6) into RGBA bytes.
+ * Decodes a non-interlaced PNG (colorType 0, 2, 4, or 6) into RGBA samples.
+ *
+ * It may have 8 or 16 bits per channel: macOS stores what it shows on a screen
+ * with wide colours in 16.
  * @param {Buffer} buf
- * @returns {{ width: number, height: number, rgba: Uint8Array }}
+ * @returns {{ width: number, height: number, rgba: Uint8Array | Uint16Array, opaque: number }}
  */
 export function decodePng(buf) {
   if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) {
@@ -56,17 +59,18 @@ export function decodePng(buf) {
   if (width <= 0 || height <= 0) {
     throw new Error('Missing IHDR chunk');
   }
-  if (bitDepth !== 8 || interlace !== 0) {
+  if ((bitDepth !== 8 && bitDepth !== 16) || interlace !== 0) {
     throw new Error(`Unsupported PNG format: bitDepth=${bitDepth}, interlace=${interlace}`);
   }
+  const sampleBytes = bitDepth / 8;
   const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0;
   if (channels === 0) {
     throw new Error(`Unsupported PNG colorType=${colorType}`);
   }
 
   const raw = zlib.inflateSync(Buffer.concat(idatChunks));
-  const stride = width * channels;
-  const bpp = channels;
+  const stride = width * channels * sampleBytes;
+  const bpp = channels * sampleBytes;
   const recon = new Uint8Array(height * stride);
 
   let inPos = 0;
@@ -90,40 +94,52 @@ export function decodePng(buf) {
     }
   }
 
+  const opaque = 2 ** bitDepth - 1;
+  const samples = bitDepth === 8 ? recon : bigEndianSamples(recon);
   if (colorType === 6) {
-    return { width, height, rgba: recon };
+    return { width, height, rgba: samples, opaque };
   }
-  const rgba = new Uint8Array(width * height * 4);
+  const rgba = new samples.constructor(width * height * 4);
   for (let i = 0, p = 0; i < width * height; i++, p += 4) {
     if (colorType === 2) {
       const s = i * 3;
-      rgba[p] = recon[s];
-      rgba[p + 1] = recon[s + 1];
-      rgba[p + 2] = recon[s + 2];
-      rgba[p + 3] = 255;
+      rgba[p] = samples[s];
+      rgba[p + 1] = samples[s + 1];
+      rgba[p + 2] = samples[s + 2];
+      rgba[p + 3] = opaque;
     } else if (colorType === 4) {
       const s = i * 2;
-      rgba[p] = recon[s];
-      rgba[p + 1] = recon[s];
-      rgba[p + 2] = recon[s];
-      rgba[p + 3] = recon[s + 1];
+      rgba[p] = samples[s];
+      rgba[p + 1] = samples[s];
+      rgba[p + 2] = samples[s];
+      rgba[p + 3] = samples[s + 1];
     } else {
-      const v = recon[i];
+      const v = samples[i];
       rgba[p] = v;
       rgba[p + 1] = v;
       rgba[p + 2] = v;
-      rgba[p + 3] = 255;
+      rgba[p + 3] = opaque;
     }
   }
-  return { width, height, rgba };
+  return { width, height, rgba, opaque };
+}
+
+function bigEndianSamples(bytes) {
+  const samples = new Uint16Array(bytes.length / 2);
+  for (let i = 0; i < samples.length; i++) samples[i] = (bytes[2 * i] << 8) | bytes[2 * i + 1];
+  return samples;
 }
 
 /**
- * Compares two RGBA buffers pixel-by-pixel.
+ * Compares two PNGs pixel by pixel. Every difference counts, however small;
+ * its size is given in steps of 1/255.
  */
 export function diffPngBuffers(bufA, bufB) {
   const a = decodePng(bufA);
   const b = decodePng(bufB);
+  if (a.opaque !== b.opaque) {
+    throw new Error(`Can't compare ${a.opaque + 1} with ${b.opaque + 1} steps per channel`);
+  }
   if (a.width !== b.width || a.height !== b.height) {
     return {
       width: a.width,
@@ -159,15 +175,16 @@ export function diffPngBuffers(bufA, bufB) {
     sumSq += dr * dr + dg * dg + dd * dd + dal * dal;
   }
   const channels = totalPixels * 4;
-  const mae = channels > 0 ? sumAbs / channels : 0;
-  const mse = channels > 0 ? sumSq / channels : 0;
+  const step = 255 / a.opaque;
+  const mae = channels > 0 ? (sumAbs * step) / channels : 0;
+  const mse = channels > 0 ? (sumSq * step * step) / channels : 0;
   const psnr = mse === 0 ? Infinity : 10 * Math.log10((255 * 255) / mse);
   return {
     width: a.width,
     height: a.height,
     total_pixels: totalPixels,
     differing_pixels: differingPixels,
-    max_channel_diff: maxDiff,
+    max_channel_diff: Number((maxDiff * step).toFixed(2)),
     mean_abs_error: Number(mae.toFixed(6)),
     psnr_db: mse === 0 ? null : Number(psnr.toFixed(2)),
     exact_match: differingPixels === 0,
