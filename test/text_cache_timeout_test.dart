@@ -70,6 +70,13 @@ void _unusedFrames(int count) {
   }
 }
 
+void _framesWithOtherText(int count) {
+  for (var i = 0; i < count; i++) {
+    _measure();
+    Flut5TextCache.instance.finishFrame();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final cache = Flut5TextCache.instance;
@@ -109,10 +116,18 @@ void main() {
 
   test('a layout no later frame asks for is dropped after a short trial', () {
     _layout();
-    _unusedFrames(7);
+    _framesWithOtherText(7);
     expect(cache.layoutCacheLength, 1);
-    _unusedFrames(1);
+    _framesWithOtherText(1);
     expect(cache.layoutCacheLength, 0);
+  });
+
+  test('frames without text do not count towards the trial', () {
+    // A sketch that draws ten times a second, next to an animation that has
+    // Flutter draw more often.
+    final layout = _layout();
+    _unusedFrames(12);
+    expect(_layout(), same(layout));
   });
 
   test('a layout asked for again in a later frame outlives its trial', () {
@@ -123,6 +138,37 @@ void main() {
     cache.finishFrame();
     _unusedFrames(100);
     expect(_layout(), same(layout));
+  });
+
+  group('whether text sizes are animating', () {
+    void drawText(double size) {
+      final engine = Flut5Engine()
+        ..textSize(size)
+        ..text('size', 10, 30);
+      final recorder = ui.PictureRecorder();
+      engine.renderQueue.execute(Canvas(recorder));
+      recorder.endRecording().dispose();
+      cache.finishFrame();
+    }
+
+    test('is told from the frames that draw text', () {
+      for (var frame = 0; frame < 4; frame++) {
+        drawText(20 + frame * 1.5);
+        // Frames some other widget asked for.
+        _unusedFrames(frame);
+      }
+      expect(cache.stylesAreAnimating, isTrue);
+      drawText(24.5);
+      expect(cache.stylesAreAnimating, isFalse);
+    });
+
+    test('is not assumed when a sketch draws the same text now and then', () {
+      for (var frame = 0; frame < 6; frame++) {
+        drawText(20);
+        _unusedFrames(11);
+        expect(cache.stylesAreAnimating, isFalse);
+      }
+    });
   });
 
   test('strings that change every frame leave only a few layouts', () {

@@ -665,6 +665,12 @@ class Flut5TextCache._() {
   int _timeoutFrames = 600;
   bool _trackingFrames = false;
 
+  /// Counts the frames that use text. A sketch may draw less often than
+  /// Flutter does, next to another animation for example, so what its text
+  /// does from one frame to the next shows in these only.
+  int _textFrame = 0;
+  bool _usesTextThisFrame = false;
+
   /// Sliding lifetime in completed, unused Flutter frames. Shared by sketches.
   int get timeoutFrames => _timeoutFrames;
   set timeoutFrames(int frames) {
@@ -684,7 +690,6 @@ class Flut5TextCache._() {
 
   void _syncCacheFrames(int frame) {
     _cache.syncFrame(frame);
-    _recentStyles.syncFrame(frame);
     _pairCache.syncFrame(frame);
     _widthCache.syncFrame(frame);
     _lineHeightCache.syncFrame(frame);
@@ -700,10 +705,9 @@ class Flut5TextCache._() {
   void finishFrame() {
     _freeDroppedRasters();
     _followPixelRatio();
+    if (_usesTextThisFrame) _finishTextFrame();
     _cache.expire(_timeoutFrames);
-    _dropLayoutsNeverUsedAgain();
     _layoutCache.expire(_timeoutFrames);
-    _dropTokensNeverUsedAgain();
     _tokenCache.expire(_timeoutFrames);
     _pairCache.expire(_timeoutFrames);
     _widthCache.expire(_timeoutFrames);
@@ -711,10 +715,7 @@ class Flut5TextCache._() {
     _blockCache.expire(_timeoutFrames);
     _ascentDescentCache.expire(_timeoutFrames);
     _charStrings.expire(_timeoutFrames);
-    _recentStyles.expire(_styleMemoryFrames);
     _dropFontsOutOfUse();
-    _framesWithNewStyles = _newStyleThisFrame ? _framesWithNewStyles + 1 : 0;
-    _newStyleThisFrame = false;
     if (_cache.isEmpty && _atlasPages.isNotEmpty) {
       _clearAtlas();
     } else if (_atlasNeedsCompaction) {
@@ -733,6 +734,18 @@ class Flut5TextCache._() {
     _lookupKey.fontFamily = '';
     _frame++;
     _syncCacheFrames(_frame);
+  }
+
+  /// Draws the conclusions from what text this frame used.
+  void _finishTextFrame() {
+    _dropLayoutsNeverUsedAgain();
+    _dropTokensNeverUsedAgain();
+    _recentStyles.expire(_styleMemoryFrames);
+    _framesWithNewStyles = _newStyleThisFrame ? _framesWithNewStyles + 1 : 0;
+    _newStyleThisFrame = false;
+    _usesTextThisFrame = false;
+    _textFrame++;
+    _recentStyles.syncFrame(_textFrame);
   }
 
   /// Counts all entry categories without refreshing their lifetime.
@@ -1585,8 +1598,8 @@ class Flut5TextCache._() {
   int _framesWithNewStyles = 0;
   bool _newStyleThisFrame = false;
 
-  /// The first frame that drew each style: a font, pass, stroke width and
-  /// density.
+  /// The first frame with text that drew each style: a font, pass, stroke
+  /// width and density.
   final Flut5ExpiringCache<(Flut5GlyphFont, int, double, double), int>
   _recentStyles = Flut5ExpiringCache(null);
 
@@ -1618,11 +1631,11 @@ class Flut5TextCache._() {
     final firstFrame = _recentStyles[style];
     final bool isNative;
     if (firstFrame == null) {
-      _recentStyles[style] = _frame;
+      _recentStyles[style] = _textFrame;
       _newStyleThisFrame = true;
       isNative = animated;
     } else {
-      isNative = animated && firstFrame == _frame;
+      isNative = animated && firstFrame == _textFrame;
     }
     last
       .._frame = _frame
@@ -1654,6 +1667,7 @@ class Flut5TextCache._() {
     List<FontVariation>? variations,
     String variationKey,
   ) {
+    _usesTextThisFrame = true;
     final chain = _fontChainOf(size, weight);
     for (var font = _fontChains[chain]; font != null; font = font._next) {
       if (font.size == size &&
@@ -1855,7 +1869,7 @@ class Flut5TextCache._() {
   /// Ends the trial of the layouts made [_newLayoutTrialFrames] - 1 frames
   /// ago, dropping the ones never used in a later frame.
   void _dropLayoutsNeverUsedAgain() {
-    final tried = _newLayouts[(_frame + 1) % _newLayoutTrialFrames];
+    final tried = _newLayouts[(_textFrame + 1) % _newLayoutTrialFrames];
     for (final layout in tried) {
       final entry = layout._entry!;
       // Still in the cache, and not replaced by a newer one.
@@ -1871,7 +1885,7 @@ class Flut5TextCache._() {
   /// Ends the trial of the tokenizations made [_newLayoutTrialFrames] - 1
   /// frames ago, dropping the ones never used in a later frame.
   void _dropTokensNeverUsedAgain() {
-    final tried = _newTokens[(_frame + 1) % _newLayoutTrialFrames];
+    final tried = _newTokens[(_textFrame + 1) % _newLayoutTrialFrames];
     for (final (key, tokenized) in tried) {
       if (!tokenized._usedAgain &&
           identical(_tokenCache.peek(key), tokenized)) {
@@ -2599,7 +2613,7 @@ class Flut5TextCache._() {
       .._entry = _layoutCache.entryOf(key)
       .._lastUsedTick = ++_accessTick
       .._usedFrame = _frame;
-    _newLayouts[_frame % _newLayoutTrialFrames].add(layout);
+    _newLayouts[_textFrame % _newLayoutTrialFrames].add(layout);
     _enforceLayoutLimits();
     return layout;
   }
@@ -2731,7 +2745,7 @@ class Flut5TextCache._() {
     final tokenized = _TokenizedText(segments, hasLigatures: foundLigature)
       .._createdFrame = _frame;
     _tokenCache[key] = tokenized;
-    _newTokens[_frame % _newLayoutTrialFrames].add((key, tokenized));
+    _newTokens[_textFrame % _newLayoutTrialFrames].add((key, tokenized));
     final tokenCap = math.max(layoutGrowthLimit, 4096);
     if (_tokenCache.length > tokenCap) {
       _tokenCache.trimOldest(tokenCap - (tokenCap >> 3));
