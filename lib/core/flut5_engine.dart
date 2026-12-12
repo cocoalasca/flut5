@@ -1600,12 +1600,24 @@ final class Flut5Engine()
     _useGpuBatchDraw = value;
   }
 
+  /// Minimum consecutive same-blend-mode primitives before [useGpuBatchDraw]
+  /// promotes a run into a GPU vertex batch (defaults to `24`).
+  ///
+  /// Short runs (such as shapes interleaved with `text()` or containers) and
+  /// monochrome runs stay on the standard exact Skia/Impeller path. Set to `1`
+  /// to emit GPU vertex batches from the first primitive.
+  int get gpuBatchMinPrimitives => renderQueue.gpuBatchMinPrimitives;
+  set gpuBatchMinPrimitives(int value) =>
+      renderQueue.gpuBatchMinPrimitives = value;
+
   /// Get-or-set p5-style accessor for [useGpuBatchDraw].
   ///
   /// Call `gpuBatchDraw(true)` in `setup()` to enable GPU vertex batching for
   /// heavy varied-color 2D primitive sketches, `gpuBatchDraw(false)` to disable
-  /// it, or `gpuBatchDraw()` to read the current state.
-  bool gpuBatchDraw([bool? enabled]) {
+  /// it, or `gpuBatchDraw()` to read the current state. Pass optional
+  /// [minBatch] (`>= 1`) to override [gpuBatchMinPrimitives] (default `24`).
+  bool gpuBatchDraw([bool? enabled, int? minBatch]) {
+    if (minBatch != null) gpuBatchMinPrimitives = minBatch;
     if (enabled != null) useGpuBatchDraw = enabled;
     return _useGpuBatchDraw;
   }

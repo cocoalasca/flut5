@@ -353,7 +353,10 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
       flut5.effectiveFrameSnapshotBatchFrames;
   bool get useGpuBatchDraw => flut5.useGpuBatchDraw;
   set useGpuBatchDraw(bool v) => flut5.useGpuBatchDraw = v;
-  bool gpuBatchDraw([bool? enabled]) => flut5.gpuBatchDraw(enabled);
+  int get gpuBatchMinPrimitives => flut5.gpuBatchMinPrimitives;
+  set gpuBatchMinPrimitives(int v) => flut5.gpuBatchMinPrimitives = v;
+  bool gpuBatchDraw([bool? enabled, int? minBatch]) =>
+      flut5.gpuBatchDraw(enabled, minBatch);
   void noGpuBatchDraw() => flut5.noGpuBatchDraw();
   bool get showFrameSnapshotDebug => flut5.showFrameSnapshotDebug;
   set showFrameSnapshotDebug(bool v) => flut5.showFrameSnapshotDebug = v;

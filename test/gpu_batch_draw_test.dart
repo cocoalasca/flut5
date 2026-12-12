@@ -123,7 +123,7 @@ Future<Uint8List> _renderSceneRgba({
   final engine = Flut5Engine()
     ..devicePixelRatio = dpr
     ..updateEnvironmentSize(Size(logicalSize, logicalSize))
-    ..gpuBatchDraw(gpuBatch);
+    ..gpuBatchDraw(gpuBatch, gpuBatch ? 1 : null);
   drawScene(engine);
 
   final phys = (logicalSize * dpr).round();
@@ -240,7 +240,7 @@ void main() {
       final engine = Flut5Engine()
         ..devicePixelRatio = 1.0
         ..updateEnvironmentSize(const Size(300, 300))
-        ..gpuBatchDraw(true)
+        ..gpuBatchDraw(true, 1)
         ..noStroke();
 
       engine.blendMode(BlendMode.srcOver);
@@ -281,7 +281,7 @@ void main() {
       final engine = Flut5Engine()
         ..devicePixelRatio = 1.0
         ..updateEnvironmentSize(const Size(300, 300))
-        ..gpuBatchDraw(true)
+        ..gpuBatchDraw(true, 1)
         ..noStroke();
 
       engine.fill(const Color(0xFFFF0000));
@@ -342,6 +342,137 @@ void main() {
       expect(engine.renderQueue.items[1], isA<Flut5GpuBatchRenderItem>());
       engine.renderQueue.clear();
       engine.renderQueue.clear();
+    });
+
+    test('auto-threshold skips short interleaved runs and stays 0/255 exact', () async {
+      await Flut5Shaders.load();
+      void drawInterleaved(Flut5Engine e) {
+        e.background(const Color(0xFF141824));
+        for (var row = 0; row < 20; row++) {
+          final y = 10.0 + row * 11.0;
+          e.noStroke();
+          e.fill(Color.fromARGB(255, (row * 41) & 255, (row * 83) & 255, 210));
+          e.rect(8, y, 40, 8, 2);
+          e.circle(60, y + 4, 6);
+          e.circle(72, y + 4, 6);
+          e.stroke(Color.fromARGB(255, 255, (row * 53) & 255, 90));
+          e.strokeWeight(2);
+          e.point(84, y + 4);
+          e.line(92, y + 4, 112, y + 4);
+          e.noStroke();
+          e.fill(const Color(0xFFFFFFFF));
+          e.text('R$row', 120, y);
+        }
+      }
+
+      final eCheck = Flut5Engine()
+        ..devicePixelRatio = 1.0
+        ..updateEnvironmentSize(const Size(240, 240))
+        ..gpuBatchDraw(true);
+      expect(eCheck.gpuBatchMinPrimitives, 24);
+      drawInterleaved(eCheck);
+      eCheck.renderQueue.flushPending();
+      expect(
+        eCheck.renderQueue.items.whereType<Flut5GpuBatchRenderItem>(),
+        isEmpty,
+      );
+      eCheck.renderQueue.clear();
+
+      Future<Uint8List> renderWith(bool gpu) async {
+        final e = Flut5Engine()
+          ..devicePixelRatio = 1.0
+          ..updateEnvironmentSize(const Size(240, 240))
+          ..gpuBatchDraw(gpu);
+        drawInterleaved(e);
+        final rec = ui.PictureRecorder();
+        e.renderQueue.execute(Canvas(rec));
+        final pic = rec.endRecording();
+        final img = await pic.toImage(240, 240);
+        pic.dispose();
+        e.renderQueue.clear();
+        final bd = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        img.dispose();
+        return bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+      }
+
+      final ref = await renderWith(false);
+      final gpu = await renderWith(true);
+      final m = _compareRgba(ref, gpu, 240, 240);
+      expect(m.differingPixels, 0);
+    });
+
+    test('auto-threshold keeps monochrome runs on standard exact path', () async {
+      await Flut5Shaders.load();
+      final e = Flut5Engine()
+        ..devicePixelRatio = 1.0
+        ..updateEnvironmentSize(const Size(200, 200))
+        ..gpuBatchDraw(true)
+        ..noStroke()
+        ..fill(const Color(0xFF44AAFF));
+      for (var i = 0; i < 100; i++) {
+        e.circle(10.0 + (i % 10) * 18.0, 10.0 + (i ~/ 10) * 18.0, 10.0);
+      }
+      e.renderQueue.flushPending();
+      expect(e.renderQueue.items.whereType<Flut5GpuBatchRenderItem>(), isEmpty);
+      e.renderQueue.clear();
+    });
+
+    test('auto-threshold promotes >= 24 varied-color primitives into 1 GPU batch', () {
+      final e = Flut5Engine()
+        ..devicePixelRatio = 1.0
+        ..updateEnvironmentSize(const Size(300, 300))
+        ..gpuBatchDraw(true)
+        ..noStroke();
+      for (var i = 0; i < 50; i++) {
+        e.fill(Color.fromARGB(255, (i * 37) & 255, (i * 73) & 255, 190));
+        e.circle(15.0 + (i % 10) * 26.0, 15.0 + (i ~/ 10) * 26.0, 14.0);
+      }
+      e.renderQueue.flushPending();
+      expect(e.renderQueue.items.length, 1);
+      expect(e.renderQueue.items.single, isA<Flut5GpuBatchRenderItem>());
+      e.renderQueue.clear();
+      e.renderQueue.clear();
+    });
+
+    test('auto-threshold preserves folded transforms when flushing short runs to standard', () async {
+      await Flut5Shaders.load();
+      void drawTransformed(Flut5Engine e) {
+        e.background(const Color(0xFF10141C));
+        e.noStroke();
+        for (var i = 0; i < 5; i++) {
+          e.push();
+          e.translate(30.0 + i * 32.0, 60.0 + i * 12.0);
+          e.rotate(0.25 * (i + 1));
+          e.scale(1.0 + i * 0.15);
+          e.fill(Color.fromARGB(255, 60 + i * 40, 180, 255 - i * 35));
+          e.rect(-12, -8, 24, 16);
+          e.pop();
+        }
+        e.fill(const Color(0xFFFFFFFF));
+        e.text('ok', 10, 10);
+      }
+
+      Future<Uint8List> renderWith(bool gpu) async {
+        final e = Flut5Engine()
+          ..devicePixelRatio = 1.0
+          ..updateEnvironmentSize(const Size(200, 160))
+          ..gpuBatchDraw(gpu);
+        drawTransformed(e);
+        final rec = ui.PictureRecorder();
+        e.renderQueue.execute(Canvas(rec));
+        final pic = rec.endRecording();
+        final img = await pic.toImage(200, 160);
+        pic.dispose();
+        e.renderQueue.clear();
+        final bd = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        img.dispose();
+        return bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+      }
+
+      final ref = await renderWith(false);
+      final gpu = await renderWith(true);
+      final m = _compareRgba(ref, gpu, 200, 160);
+      expect(m.differingPixels, 0);
     });
   });
 

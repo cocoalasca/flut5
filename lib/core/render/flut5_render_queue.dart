@@ -118,6 +118,137 @@ class Flut5RenderQueue() {
   final List<ui.Vertices> _retiredGpuVertices = [];
   final List<ui.Vertices> _retiredGpuVerticesPrev = [];
 
+  /// Minimum consecutive same-blend-mode primitives before promoting a run to
+  /// `Canvas.drawVertices` (`1` = immediate GPU batching from primitive #1;
+  /// default `24` avoids creating tiny vertex buffers on text/container-
+  /// interleaved sketches like `scroll_container_2000`).
+  int _gpuBatchMinPrimitives = 24;
+  static const int _gpuBatchMinStyleChanges = 4;
+
+  /// Minimum consecutive same-blend-mode primitives required before promoting
+  /// a run into a GPU vertex batch. Defaults to `24`.
+  int get gpuBatchMinPrimitives => _gpuBatchMinPrimitives;
+  set gpuBatchMinPrimitives(int value) {
+    if (value < 1) {
+      throw ArgumentError.value(value, 'value', 'must be >= 1');
+    }
+    if (_gpuBatchMinPrimitives == value) return;
+    flushGpuBatch();
+    _gpuBatchMinPrimitives = value;
+  }
+
+  // Reusable zero-allocation staging buffers for runs shorter than
+  // `_gpuBatchMinPrimitives`.
+  static const int _stageCircle = 0;
+  static const int _stageEllipse = 1;
+  static const int _stageRect = 2;
+  static const int _stageRRect = 3;
+  static const int _stageTriangle = 4;
+  static const int _stageQuad = 5;
+  static const int _stageLine = 6;
+  static const int _stagePoint = 7;
+  static const int _stageStride = 16;
+
+  Uint8List _stageKind = Uint8List(32);
+  Float64List _stageArgs = Float64List(32 * _stageStride);
+  Int32List _stageFillArgb = Int32List(32);
+  Int32List _stageStrokeArgb = Int32List(32);
+  Uint8List _stageCapJoin = Uint8List(32);
+  BlendMode? _stageBlendMode;
+  int _stageCount = 0;
+  int _stageStyleChanges = 0;
+  int _stageLastFill = 0;
+  int _stageLastStroke = 0;
+  double _stageLastSw = 0.0;
+
+  // Small immutable plain-paint caches used when replaying staged short runs
+  // through the standard exact Skia path so open-batch paint identity holds
+  // without per-frame Paint allocations.
+  final Map<int, Paint> _stagedFillPaints = {};
+  final Map<int, Paint> _stagedStrokePaints = {};
+  final Map<int, Paint> _stagedPointPaints = {};
+  static const int _stagedPaintCacheCap = 256;
+
+  Paint? _stagedFillPaint(int argb, BlendMode mode) {
+    if (argb == 0) return null;
+    final key = (argb << 5) ^ mode.index;
+    final cached = _stagedFillPaints[key];
+    if (cached != null) return cached;
+    if (_stagedFillPaints.length >= _stagedPaintCacheCap) {
+      _stagedFillPaints.clear();
+    }
+    return _stagedFillPaints[key] = Paint()
+      ..color = Color(argb)
+      ..style = PaintingStyle.fill
+      ..blendMode = mode;
+  }
+
+  Paint? _stagedStrokePaint(
+    int argb,
+    double sw,
+    StrokeCap cap,
+    StrokeJoin join,
+    BlendMode mode,
+  ) {
+    if (argb == 0) return null;
+    final key = Object.hash(argb, sw, cap.index, join.index, mode.index);
+    final cached = _stagedStrokePaints[key];
+    if (cached != null &&
+        cached.color.toARGB32() == argb &&
+        cached.strokeWidth == sw &&
+        cached.strokeCap == cap &&
+        cached.strokeJoin == join &&
+        cached.blendMode == mode) {
+      return cached;
+    }
+    if (_stagedStrokePaints.length >= _stagedPaintCacheCap) {
+      _stagedStrokePaints.clear();
+    }
+    return _stagedStrokePaints[key] = Paint()
+      ..color = Color(argb)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = sw
+      ..strokeCap = cap
+      ..strokeJoin = join
+      ..blendMode = mode;
+  }
+
+  Paint _stagedPointPaint(int argb, double sw, BlendMode mode) {
+    final key = Object.hash(argb, sw, mode.index);
+    final cached = _stagedPointPaints[key];
+    if (cached != null &&
+        cached.color.toARGB32() == argb &&
+        cached.strokeWidth == sw &&
+        cached.blendMode == mode) {
+      return cached;
+    }
+    if (_stagedPointPaints.length >= _stagedPaintCacheCap) {
+      _stagedPointPaints.clear();
+    }
+    return _stagedPointPaints[key] = Paint()
+      ..color = Color(argb)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = sw
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.miter
+      ..blendMode = mode;
+  }
+
+  void _ensureStageCapacity(int requiredSlots) {
+    if (_stageKind.length >= requiredSlots) return;
+    var cap = _stageKind.length * 2;
+    while (cap < requiredSlots) {
+      cap *= 2;
+    }
+    _stageKind = Uint8List(cap)..setRange(0, _stageCount, _stageKind);
+    _stageArgs = Float64List(cap * _stageStride)
+      ..setRange(0, _stageCount * _stageStride, _stageArgs);
+    _stageFillArgb = Int32List(cap)..setRange(0, _stageCount, _stageFillArgb);
+    _stageStrokeArgb = Int32List(cap)
+      ..setRange(0, _stageCount, _stageStrokeArgb);
+    _stageCapJoin = Uint8List(cap)..setRange(0, _stageCount, _stageCapJoin);
+  }
+
   /// Number of standard-path 2D primitive calls (`circle`, `ellipse`, `rect`,
   /// `triangle`, `quad`, `line`, `point`) queued this frame. Read by
   /// `Flut5Painter` to decide whether to suggest `gpuBatchDraw(true)` on
@@ -143,17 +274,21 @@ class Flut5RenderQueue() {
   /// the canvas.
   bool get hasMaterializedLinearTransform => _canvasLinear;
 
-  /// Whether the opt-in GPU batch builder currently holds pending vertices.
-  bool get hasPendingGpuBatch => _gpuBatch.isNotEmpty;
+  /// Whether the opt-in GPU batch builder or its staging buffer holds pending
+  /// primitives.
+  bool get hasPendingGpuBatch => _gpuBatch.isNotEmpty || _stageCount > 0;
 
   void _recordGpuBatchItem(Flut5GpuBatchRenderItem item) {
     _currentFrameGpuVertices.add(item.vertices);
     _items.add(item);
   }
 
-  /// Flushes any pending `gpuBatchDraw(true)` vertices into a
-  /// [Flut5GpuBatchRenderItem] on the queue.
+  /// Flushes any staged short run to the standard path and any promoted
+  /// `gpuBatchDraw(true)` vertices into a [Flut5GpuBatchRenderItem].
   void flushGpuBatch() {
+    if (_stageCount > 0) {
+      _flushStagedToStandard();
+    }
     if (!_gpuBatch.isNotEmpty) return;
     final item = _gpuBatch.flush();
     if (item != null) {
@@ -172,6 +307,424 @@ class Flut5RenderQueue() {
   bool _canUseGpuBatch(BlendMode blendMode) =>
       !_canvasLinear && Flut5GpuSdfAtlas.isGpuBatchableBlendMode(blendMode);
 
+  bool _shouldWriteDirectlyToGpu(BlendMode blendMode) =>
+      _gpuBatchMinPrimitives <= 1 ||
+      (_gpuBatch.isNotEmpty && _gpuBatch.activeBlendMode == blendMode);
+
+  void _stagePrimitive({
+    required int kind,
+    required BlendMode blendMode,
+    required int fillArgb,
+    required int strokeArgb,
+    required double strokeWeight,
+    required StrokeCap cap,
+    required StrokeJoin join,
+    required double dpr,
+    double a0 = 0.0,
+    double a1 = 0.0,
+    double a2 = 0.0,
+    double a3 = 0.0,
+    double a4 = 0.0,
+    double a5 = 0.0,
+    double a6 = 0.0,
+    double a7 = 0.0,
+  }) {
+    if (_gpuBatch.isNotEmpty) {
+      // Blend mode changed while promoted: flush old GPU run and start staging
+      // the new blend mode fresh so tiny runs stay on standard Skia.
+      final item = _gpuBatch.flush();
+      if (item != null) _recordGpuBatchItem(item);
+    }
+    if (_stageCount > 0 && _stageBlendMode != blendMode) {
+      _flushStagedToStandard();
+    }
+    _ensureStageCapacity(_stageCount + 1);
+    final idx = _stageCount;
+    if (idx == 0) {
+      _stageBlendMode = blendMode;
+      _stageStyleChanges = 0;
+    } else if (fillArgb != _stageLastFill ||
+        strokeArgb != _stageLastStroke ||
+        strokeWeight != _stageLastSw) {
+      _stageStyleChanges++;
+    }
+    _stageLastFill = fillArgb;
+    _stageLastStroke = strokeArgb;
+    _stageLastSw = strokeWeight;
+
+    _stageKind[idx] = kind;
+    _stageFillArgb[idx] = fillArgb;
+    _stageStrokeArgb[idx] = strokeArgb;
+    _stageCapJoin[idx] = cap.index | (join.index << 4);
+    final base = idx * _stageStride;
+    _stageArgs[base] = a0;
+    _stageArgs[base + 1] = a1;
+    _stageArgs[base + 2] = a2;
+    _stageArgs[base + 3] = a3;
+    _stageArgs[base + 4] = a4;
+    _stageArgs[base + 5] = a5;
+    _stageArgs[base + 6] = a6;
+    _stageArgs[base + 7] = a7;
+    _stageArgs[base + 8] = strokeWeight;
+    _stageArgs[base + 9] = dpr;
+    _stageArgs[base + 10] = _foldA;
+    _stageArgs[base + 11] = _foldB;
+    _stageArgs[base + 12] = _foldDx;
+    _stageArgs[base + 13] = _foldDy;
+    _stageArgs[base + 14] = _foldScale;
+    _stageCount = idx + 1;
+
+    if (_stageCount >= _gpuBatchMinPrimitives) {
+      if (_stageStyleChanges >= _gpuBatchMinStyleChanges) {
+        _promoteStagedToGpu();
+      } else {
+        // Low-variety / monochrome run: standard Skia auto-batching merges it
+        // with 1 draw call and exact 0/255 output.
+        _flushStagedToStandard();
+      }
+    }
+  }
+
+  void _replayStagedSlotToStandard(int i, BlendMode mode) {
+    final kind = _stageKind[i];
+    final fillArgb = _stageFillArgb[i];
+    final strokeArgb = _stageStrokeArgb[i];
+    final capJoin = _stageCapJoin[i];
+    final cap = StrokeCap.values[capJoin & 0x0F];
+    final join = StrokeJoin.values[capJoin >> 4];
+    final base = i * _stageStride;
+    final a0 = _stageArgs[base];
+    final a1 = _stageArgs[base + 1];
+    final a2 = _stageArgs[base + 2];
+    final a3 = _stageArgs[base + 3];
+    final a4 = _stageArgs[base + 4];
+    final a5 = _stageArgs[base + 5];
+    final a6 = _stageArgs[base + 6];
+    final a7 = _stageArgs[base + 7];
+    final sw = _stageArgs[base + 8];
+
+    _foldA = _stageArgs[base + 10];
+    _foldB = _stageArgs[base + 11];
+    _foldDx = _stageArgs[base + 12];
+    _foldDy = _stageArgs[base + 13];
+    _foldScale = _stageArgs[base + 14];
+
+    switch (kind) {
+      case _stageCircle:
+        appendCircleCoords(
+          a0,
+          a1,
+          a2,
+          _stagedFillPaint(fillArgb, mode),
+          _stagedStrokePaint(strokeArgb, sw, cap, join, mode),
+        );
+      case _stageEllipse:
+        appendEllipse(
+          Rect.fromCenter(
+            center: Offset(a0, a1),
+            width: a2 * 2.0,
+            height: a3 * 2.0,
+          ),
+          _stagedFillPaint(fillArgb, mode),
+          _stagedStrokePaint(strokeArgb, sw, cap, join, mode),
+        );
+      case _stageRect:
+        appendRect(
+          Rect.fromLTWH(a0, a1, a2, a3),
+          null,
+          _stagedFillPaint(fillArgb, mode),
+          _stagedStrokePaint(strokeArgb, sw, cap, join, mode),
+        );
+      case _stageRRect:
+        final rrect = RRect.fromRectAndCorners(
+          Rect.fromLTWH(a0, a1, a2, a3),
+          topLeft: Radius.circular(a4),
+          topRight: Radius.circular(a5),
+          bottomRight: Radius.circular(a6),
+          bottomLeft: Radius.circular(a7),
+        );
+        appendRect(
+          Rect.zero,
+          rrect,
+          _stagedFillPaint(fillArgb, mode),
+          _stagedStrokePaint(strokeArgb, sw, cap, join, mode),
+        );
+      case _stageTriangle:
+        appendTriangle(
+          a0,
+          a1,
+          a2,
+          a3,
+          a4,
+          a5,
+          _stagedFillPaint(fillArgb, mode),
+          _stagedStrokePaint(strokeArgb, sw, cap, join, mode),
+        );
+      case _stageQuad:
+        appendQuad(
+          a0,
+          a1,
+          a2,
+          a3,
+          a4,
+          a5,
+          a6,
+          a7,
+          _stagedFillPaint(fillArgb, mode),
+          _stagedStrokePaint(strokeArgb, sw, cap, join, mode),
+        );
+      case _stageLine:
+        final paint = _stagedStrokePaint(strokeArgb, sw, cap, join, mode);
+        if (paint != null) appendLine(a0, a1, a2, a3, paint);
+      case _stagePoint:
+        appendPoint(a0, a1, _stagedPointPaint(strokeArgb, sw, mode));
+    }
+  }
+
+  void _flushStagedToStandard() {
+    final count = _stageCount;
+    if (count == 0) return;
+    final mode = _stageBlendMode ?? BlendMode.srcOver;
+    _stageCount = 0;
+    _stageBlendMode = null;
+    _stageStyleChanges = 0;
+
+    final savedA = _foldA;
+    final savedB = _foldB;
+    final savedDx = _foldDx;
+    final savedDy = _foldDy;
+    final savedScale = _foldScale;
+    for (var i = 0; i < count; i++) {
+      _replayStagedSlotToStandard(i, mode);
+    }
+    _foldA = savedA;
+    _foldB = savedB;
+    _foldDx = savedDx;
+    _foldDy = savedDy;
+    _foldScale = savedScale;
+  }
+
+  void _promoteStagedToGpu() {
+    final count = _stageCount;
+    if (count == 0) return;
+    final mode = _stageBlendMode ?? BlendMode.srcOver;
+    _stageCount = 0;
+    _stageBlendMode = null;
+    _stageStyleChanges = 0;
+
+    _flushStandardForGpu();
+    final savedA = _foldA;
+    final savedB = _foldB;
+    final savedDx = _foldDx;
+    final savedDy = _foldDy;
+    final savedScale = _foldScale;
+
+    for (var i = 0; i < count; i++) {
+      final kind = _stageKind[i];
+      final fillRaw = _stageFillArgb[i];
+      final strokeRaw = _stageStrokeArgb[i];
+      final fillArgb = fillRaw == 0 ? null : fillRaw;
+      final strokeArgb = strokeRaw == 0 ? null : strokeRaw;
+      final capJoin = _stageCapJoin[i];
+      final cap = StrokeCap.values[capJoin & 0x0F];
+      final join = StrokeJoin.values[capJoin >> 4];
+      final base = i * _stageStride;
+      final a0 = _stageArgs[base];
+      final a1 = _stageArgs[base + 1];
+      final a2 = _stageArgs[base + 2];
+      final a3 = _stageArgs[base + 3];
+      final a4 = _stageArgs[base + 4];
+      final a5 = _stageArgs[base + 5];
+      final a6 = _stageArgs[base + 6];
+      final a7 = _stageArgs[base + 7];
+      final sw = _stageArgs[base + 8];
+      final dpr = _stageArgs[base + 9];
+      final fa = _stageArgs[base + 10];
+      final fb = _stageArgs[base + 11];
+      final fdx = _stageArgs[base + 12];
+      final fdy = _stageArgs[base + 13];
+      final fscale = _stageArgs[base + 14];
+
+      final bool ok;
+      switch (kind) {
+        case _stageCircle:
+          ok = _gpuBatch.addCircle(
+            cx: a0,
+            cy: a1,
+            radius: a2,
+            fillArgb: fillArgb,
+            strokeArgb: strokeArgb,
+            strokeWeight: sw,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stageEllipse:
+          ok = _gpuBatch.addEllipse(
+            cx: a0,
+            cy: a1,
+            rx: a2,
+            ry: a3,
+            fillArgb: fillArgb,
+            strokeArgb: strokeArgb,
+            strokeWeight: sw,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stageRect:
+          ok = _gpuBatch.addRect(
+            x: a0,
+            y: a1,
+            w: a2,
+            h: a3,
+            fillArgb: fillArgb,
+            strokeArgb: strokeArgb,
+            strokeWeight: sw,
+            strokeJoin: join,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stageRRect:
+          ok = _gpuBatch.addRRect(
+            x: a0,
+            y: a1,
+            w: a2,
+            h: a3,
+            tl: a4,
+            tr: a5,
+            br: a6,
+            bl: a7,
+            fillArgb: fillArgb,
+            strokeArgb: strokeArgb,
+            strokeWeight: sw,
+            strokeJoin: join,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stageTriangle:
+          ok = _gpuBatch.addTriangle(
+            x1: a0,
+            y1: a1,
+            x2: a2,
+            y2: a3,
+            x3: a4,
+            y3: a5,
+            fillArgb: fillArgb,
+            strokeArgb: strokeArgb,
+            strokeWeight: sw,
+            strokeJoin: join,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stageQuad:
+          ok = _gpuBatch.addQuad(
+            x1: a0,
+            y1: a1,
+            x2: a2,
+            y2: a3,
+            x3: a4,
+            y3: a5,
+            x4: a6,
+            y4: a7,
+            fillArgb: fillArgb,
+            strokeArgb: strokeArgb,
+            strokeWeight: sw,
+            strokeJoin: join,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stageLine:
+          ok = _gpuBatch.addLine(
+            x1: a0,
+            y1: a1,
+            x2: a2,
+            y2: a3,
+            argb: strokeRaw,
+            strokeWeight: sw,
+            cap: cap,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        case _stagePoint:
+          ok = _gpuBatch.addPoint(
+            x: a0,
+            y: a1,
+            argb: strokeRaw,
+            strokeWeight: sw,
+            cap: cap,
+            blendMode: mode,
+            a: fa,
+            b: fb,
+            dx: fdx,
+            dy: fdy,
+            foldScale: fscale,
+            dpr: dpr,
+            onFlush: _recordGpuBatchItem,
+          );
+        default:
+          ok = false;
+      }
+
+      if (ok) {
+        _trailReplayCost++;
+      } else {
+        // Rare geometry fallback (e.g. concave quad or sharp miter): flush
+        // preceding GPU vertices, replay this exact slot on the standard path,
+        // then flush standard batches so subsequent slots resume cleanly.
+        flushGpuBatch();
+        _replayStagedSlotToStandard(i, mode);
+        _flushStandardForGpu();
+      }
+    }
+
+    _foldA = savedA;
+    _foldB = savedB;
+    _foldDx = savedDx;
+    _foldDy = savedDy;
+    _foldScale = savedScale;
+  }
+
   /// Appends a circle to the opt-in GPU vertex batch.
   bool appendGpuCircle({
     required double cx,
@@ -185,6 +738,22 @@ class Flut5RenderQueue() {
   }) {
     if (!_canUseGpuBatch(blendMode)) return false;
     if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageCircle,
+        blendMode: blendMode,
+        fillArgb: fillArgb ?? 0,
+        strokeArgb: strokeArgb ?? 0,
+        strokeWeight: strokeWeight,
+        cap: StrokeCap.round,
+        join: StrokeJoin.miter,
+        dpr: dpr,
+        a0: cx,
+        a1: cy,
+        a2: radius,
+      );
       return true;
     }
     _flushStandardForGpu();
@@ -222,6 +791,23 @@ class Flut5RenderQueue() {
   }) {
     if (!_canUseGpuBatch(blendMode)) return false;
     if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageEllipse,
+        blendMode: blendMode,
+        fillArgb: fillArgb ?? 0,
+        strokeArgb: strokeArgb ?? 0,
+        strokeWeight: strokeWeight,
+        cap: StrokeCap.round,
+        join: StrokeJoin.miter,
+        dpr: dpr,
+        a0: cx,
+        a1: cy,
+        a2: rx,
+        a3: ry,
+      );
       return true;
     }
     _flushStandardForGpu();
@@ -268,6 +854,23 @@ class Flut5RenderQueue() {
         strokeJoin != StrokeJoin.miter) {
       return false;
     }
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageRect,
+        blendMode: blendMode,
+        fillArgb: fillArgb ?? 0,
+        strokeArgb: strokeArgb ?? 0,
+        strokeWeight: strokeWeight,
+        cap: StrokeCap.round,
+        join: strokeJoin,
+        dpr: dpr,
+        a0: x,
+        a1: y,
+        a2: w,
+        a3: h,
+      );
+      return true;
+    }
     _flushStandardForGpu();
     final ok = _gpuBatch.addRect(
       x: x,
@@ -310,6 +913,27 @@ class Flut5RenderQueue() {
   }) {
     if (!_canUseGpuBatch(blendMode)) return false;
     if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
+      return true;
+    }
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageRRect,
+        blendMode: blendMode,
+        fillArgb: fillArgb ?? 0,
+        strokeArgb: strokeArgb ?? 0,
+        strokeWeight: strokeWeight,
+        cap: StrokeCap.round,
+        join: strokeJoin,
+        dpr: dpr,
+        a0: x,
+        a1: y,
+        a2: w,
+        a3: h,
+        a4: tl,
+        a5: tr,
+        a6: br,
+        a7: bl,
+      );
       return true;
     }
     _flushStandardForGpu();
@@ -358,6 +982,30 @@ class Flut5RenderQueue() {
     if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
       return true;
     }
+    if (strokeArgb != null &&
+        strokeWeight > 0 &&
+        strokeJoin != StrokeJoin.miter) {
+      return false;
+    }
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageTriangle,
+        blendMode: blendMode,
+        fillArgb: fillArgb ?? 0,
+        strokeArgb: strokeArgb ?? 0,
+        strokeWeight: strokeWeight,
+        cap: StrokeCap.round,
+        join: strokeJoin,
+        dpr: dpr,
+        a0: x1,
+        a1: y1,
+        a2: x2,
+        a3: y2,
+        a4: x3,
+        a5: y3,
+      );
+      return true;
+    }
     _flushStandardForGpu();
     final ok = _gpuBatch.addTriangle(
       x1: x1,
@@ -404,6 +1052,32 @@ class Flut5RenderQueue() {
     if (fillArgb == null && (strokeArgb == null || strokeWeight <= 0)) {
       return true;
     }
+    if (strokeArgb != null &&
+        strokeWeight > 0 &&
+        strokeJoin != StrokeJoin.miter) {
+      return false;
+    }
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageQuad,
+        blendMode: blendMode,
+        fillArgb: fillArgb ?? 0,
+        strokeArgb: strokeArgb ?? 0,
+        strokeWeight: strokeWeight,
+        cap: StrokeCap.round,
+        join: strokeJoin,
+        dpr: dpr,
+        a0: x1,
+        a1: y1,
+        a2: x2,
+        a3: y2,
+        a4: x3,
+        a5: y3,
+        a6: x4,
+        a7: y4,
+      );
+      return true;
+    }
     _flushStandardForGpu();
     final ok = _gpuBatch.addQuad(
       x1: x1,
@@ -444,6 +1118,23 @@ class Flut5RenderQueue() {
     required double dpr,
   }) {
     if (!_canUseGpuBatch(blendMode)) return false;
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stageLine,
+        blendMode: blendMode,
+        fillArgb: 0,
+        strokeArgb: argb,
+        strokeWeight: strokeWeight,
+        cap: cap,
+        join: StrokeJoin.miter,
+        dpr: dpr,
+        a0: x1,
+        a1: y1,
+        a2: x2,
+        a3: y2,
+      );
+      return true;
+    }
     _flushStandardForGpu();
     final ok = _gpuBatch.addLine(
       x1: x1,
@@ -477,6 +1168,21 @@ class Flut5RenderQueue() {
     required double dpr,
   }) {
     if (!_canUseGpuBatch(blendMode)) return false;
+    if (!_shouldWriteDirectlyToGpu(blendMode)) {
+      _stagePrimitive(
+        kind: _stagePoint,
+        blendMode: blendMode,
+        fillArgb: 0,
+        strokeArgb: argb,
+        strokeWeight: strokeWeight,
+        cap: cap,
+        join: StrokeJoin.miter,
+        dpr: dpr,
+        a0: x,
+        a1: y,
+      );
+      return true;
+    }
     _flushStandardForGpu();
     final ok = _gpuBatch.addPoint(
       x: x,
@@ -2017,7 +2723,8 @@ class Flut5RenderQueue() {
       _openImageBatches.isEmpty &&
       _pendingTextEntries.isEmpty &&
       !_pendingShapeHasContent &&
-      !_gpuBatch.isNotEmpty;
+      !_gpuBatch.isNotEmpty &&
+      _stageCount == 0;
 
   /// Whether points painted with [paint] stand apart from the folded
   /// geometry — blurred, or a paint whose shader or filter is laid out in
@@ -4836,6 +5543,9 @@ class Flut5RenderQueue() {
     _items.clear();
     _trailReplayCost = 0;
     _gpuBatchablePrimitiveItems = 0;
+    _stageCount = 0;
+    _stageBlendMode = null;
+    _stageStyleChanges = 0;
     _gpuBatch.reset();
     if (_retiredGpuVerticesPrev.isNotEmpty) {
       for (final v in _retiredGpuVerticesPrev) {

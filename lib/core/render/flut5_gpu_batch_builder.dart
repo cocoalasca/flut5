@@ -49,6 +49,9 @@ class Flut5GpuBatchBuilder() {
   /// Whether any vertices are currently buffered.
   bool get isNotEmpty => _vertexCount > 0;
 
+  /// Active blend mode of the currently buffered chunk, or `null` when empty.
+  BlendMode? get activeBlendMode => _blendMode;
+
   /// Drops buffered vertices without building a [ui.Vertices] object.
   void reset() {
     _vertexCount = 0;
