@@ -20,15 +20,25 @@ class WasmOomError extends Error {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '..');
-const EXAMPLE_DIR = path.join(REPO_ROOT, 'example');
+// The checkout to benchmark. `--root=<dir>` points this runner at another one
+// (a git worktree of an older commit, say), so two versions of the library are
+// always measured by the same runner.
+const ROOT_ARG = process.argv.find((a) => a.startsWith('--root='));
+const REPO_ROOT = ROOT_ARG
+  ? path.resolve(ROOT_ARG.slice('--root='.length))
+  : path.resolve(__dirname, '..');
+// The harness is an app of its own, so a fresh clone can run it.
+const APP_DIR = path.join(REPO_ROOT, 'bench', 'harness');
 const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 const ALL_SCENARIOS = [
   'demo7_chars_10000',
   'demo7_chars_1000',
+  'demo11_slime_80000',
   'demo11_slime_40000',
   'mixed_elements_3000',
+  'mixed_trail_3000',
+  'particles_varied_5000',
   'custom_shapes_2000',
   'images_sprites_2000',
   'text_stress_600',
@@ -37,17 +47,9 @@ const ALL_SCENARIOS = [
   'scroll_container_2000',
 ];
 
-const PROFILE_SCENARIOS = [
-  'demo7_chars_10000',
-  'demo7_chars_1000',
-  'demo11_slime_40000',
-  'mixed_elements_3000',
-  'images_sprites_2000',
-  'text_stress_600',
-  'transparent_bg_2000',
-  'scroll_container_2000',
-  'demo8_trail_arcs',
-];
+// Seeded random sketches, only ever compared pixel by pixel.
+const FIDELITY_SCENARIOS = ['shapes', 'text', 'images', 'everything', 'containers']
+  .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`));
 
 function parseArgs(argv) {
   const opts = {
@@ -62,6 +64,13 @@ function parseArgs(argv) {
     minMeasured: null,
     noCoi: false,
     refDir: null,
+    headless: false,
+    repeat: 1,
+    note: null,
+    profileDir: null,
+    diffDir: null,
+    againstExact: false,
+    params: {},
   };
   for (const arg of argv) {
     if (arg.startsWith('--mode=')) opts.mode = arg.slice('--mode='.length);
@@ -75,6 +84,17 @@ function parseArgs(argv) {
     else if (arg.startsWith('--measured=')) opts.measured = Number(arg.slice('--measured='.length));
     else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
     else if (arg === '--no-coi') opts.noCoi = true;
+    else if (arg === '--headless') opts.headless = true;
+    else if (arg.startsWith('--repeat=')) opts.repeat = Math.max(1, Number(arg.slice('--repeat='.length)));
+    else if (arg.startsWith('--profile-dir=')) opts.profileDir = path.resolve(arg.slice('--profile-dir='.length));
+    else if (arg.startsWith('--diff-dir=')) opts.diffDir = path.resolve(arg.slice('--diff-dir='.length));
+    // Compares live trails with the exact ones rather than with live ones.
+    else if (arg === '--against-exact') opts.againstExact = true;
+    else if (arg.startsWith('--param=')) {
+      // Passed straight to the page, e.g. --param=trailBatch=4.
+      const [key, ...value] = arg.slice('--param='.length).split('=');
+      opts.params[key] = value.join('=');
+    } else if (arg.startsWith('--note=')) opts.note = arg.slice('--note='.length);
     else if (arg.startsWith('--ref-dir=')) opts.refDir = path.resolve(REPO_ROOT, arg.slice('--ref-dir='.length));
   }
   return opts;
@@ -174,9 +194,9 @@ function startFlutterWebDebugServer(port) {
         '--web-hostname=127.0.0.1',
         `--web-port=${port}`,
         '-t',
-        'lib/bench_main.dart',
+        'lib/main.dart',
       ],
-      { cwd: EXAMPLE_DIR, stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: APP_DIR, stdio: ['pipe', 'pipe', 'pipe'] },
     );
     let settled = false;
     let combined = '';
@@ -207,11 +227,11 @@ function startFlutterWebDebugServer(port) {
 }
 
 function buildFlutterWeb({ wasm }) {
-  const args = ['build', 'web', '--profile', '-t', 'lib/bench_main.dart'];
+  const args = ['build', 'web', '--profile', '-t', 'lib/main.dart'];
   if (wasm) args.push('--wasm');
   console.log(`[build] flutter ${args.join(' ')}`);
   const res = spawnSync('flutter', args, {
-    cwd: EXAMPLE_DIR,
+    cwd: APP_DIR,
     stdio: 'inherit',
   });
   if (res.status !== 0) {
@@ -276,7 +296,7 @@ class CdpClient {
   }
 }
 
-async function launchChrome(cdpPort) {
+async function launchChrome(cdpPort, { headless = false } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flut5-bench-chrome-'));
   const args = [
     `--user-data-dir=${userDataDir}`,
@@ -291,6 +311,11 @@ async function launchChrome(cdpPort) {
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
     '--autoplay-policy=no-user-gesture-required',
+    // Same GPU as a visible window (ANGLE on Metal here), without taking the
+    // desktop's focus while a run is going.
+    ...(headless
+      ? ['--headless=new', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
+      : []),
     'about:blank',
   ];
   const proc = spawn(CHROME_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -427,6 +452,7 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   if (opts.warmup != null) params.set('warmup', String(opts.warmup));
   if (opts.measured != null) params.set('measured', String(opts.measured));
   if (opts.minMeasured != null) params.set('minMeasured', String(opts.minMeasured));
+  for (const [key, value] of Object.entries(opts.params)) params.set(key, value);
   if (action === 'reference' || action === 'diff') {
     params.set('refFrames', String(opts.refFrames));
     if (isWasm) params.set('capture', 'cdp');
@@ -446,9 +472,7 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
 
   const onTraceData = (p) => {
     for (const ev of p.value || []) {
-      if (ev.cat && ev.cat.includes('v8.gc') && (ev.ph === 'X' || ev.ph === 'E')) {
-        gcEvents.push(ev);
-      }
+      if (ev.ph === 'X' && (ev.name === 'MinorGC' || ev.name === 'MajorGC')) gcEvents.push(ev);
     }
   };
   let traceCompleteResolve = null;
@@ -477,8 +501,8 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
         const m = await cdp.send('Performance.getMetrics');
         startMetrics = metricsArrayToMap(m.metrics);
         await cdp.send('Tracing.start', {
-          categories: 'v8.gc',
           transferMode: 'ReportEvents',
+          traceConfig: { includedCategories: ['v8', 'devtools.timeline'], excludedCategories: ['*'] },
         });
         tracingActive = true;
         if (action === 'profile') {
@@ -597,7 +621,7 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
   cdp.on('Tracing.dataCollected', onTraceData);
   cdp.on('Tracing.tracingComplete', onTraceComplete);
 
-  const timeoutMs = isDebug ? 300_000 : (action === 'reference' || action === 'diff' ? 180_000 : 120_000);
+  const timeoutMs = isDebug ? 300_000 : (action === 'reference' || action === 'diff' ? 90_000 : 120_000);
   const timer = setTimeout(() => {
     doneReject(new Error(`Timeout (${timeoutMs}ms) running ${scenarioId} (${action}); errors: ${consoleErrors.join('; ')}`));
   }, timeoutMs);
@@ -644,10 +668,15 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
           fs.writeFileSync(refPath, buf);
           outputs[name] = { width: pw, height: ph, bytes: buf.length, path: path.relative(REPO_ROOT, refPath) };
         } else {
-          if (!fs.existsSync(refPath)) {
-            throw new Error(`Missing baseline reference image: ${refPath}`);
+          const against = opts.againstExact ? refPath.replace('_live', '_exact') : refPath;
+          if (!fs.existsSync(against)) {
+            throw new Error(`Missing baseline reference image: ${against}`);
           }
-          outputs[name] = diffPngBuffers(buf, fs.readFileSync(refPath));
+          outputs[name] = diffPngBuffers(buf, fs.readFileSync(against));
+          if (opts.diffDir && outputs[name].differing_pixels > 0) {
+            fs.mkdirSync(opts.diffDir, { recursive: true });
+            fs.writeFileSync(path.join(opts.diffDir, `${name}.png`), buf);
+          }
         }
       }
       return { scenario: scenarioId, browserEnv, outputs, consoleErrors };
@@ -657,11 +686,13 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
     let gcMajor = 0;
     let gcMinor = 0;
     let gcTotalUs = 0;
+    let gcMaxUs = 0;
+    gcEvents.sort((a, b) => a.ts - b.ts);
     for (const ev of gcEvents) {
       const dur = ev.dur || 0;
       gcTotalUs += dur;
-      const name = String(ev.name || '');
-      if (name.includes('Scavenge') || name.includes('Minor')) gcMinor++;
+      gcMaxUs = Math.max(gcMaxUs, dur);
+      if (ev.name === 'MinorGC') gcMinor++;
       else gcMajor++;
     }
     const measuredFrames = benchResult?.frames?.measured || 0;
@@ -669,6 +700,21 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
     const heapEnd = endMetrics?.JSHeapUsedSize ?? null;
     const heapTotalEnd = endMetrics?.JSHeapTotalSize ?? null;
     const heapDelta = (heapStart != null && heapEnd != null) ? heapEnd - heapStart : null;
+    // Bytes allocated over the window: what the heap grew by between one
+    // collection and the next, since each event reports its size around it.
+    let allocated = null;
+    if (heapStart != null && heapEnd != null) {
+      allocated = 0;
+      let prev = heapStart;
+      for (const ev of gcEvents) {
+        const before = ev.args?.usedHeapSizeBefore;
+        const after = ev.args?.usedHeapSizeAfter;
+        if (before == null || after == null) continue;
+        allocated += Math.max(0, before - prev);
+        prev = after;
+      }
+      allocated += Math.max(0, heapEnd - prev);
+    }
     const memory = {
       js_heap_used_start_bytes: heapStart,
       js_heap_used_end_bytes: heapEnd,
@@ -679,6 +725,9 @@ async function runScenarioInChrome(cdp, { baseUrl, scenarioId, action, opts, bac
       gc_major_count: gcMajor,
       gc_minor_count: gcMinor,
       gc_total_ms: Number((gcTotalUs / 1000).toFixed(3)),
+      gc_max_pause_ms: Number((gcMaxUs / 1000).toFixed(3)),
+      js_allocated_bytes: allocated,
+      js_allocated_per_frame_bytes: allocated != null && measuredFrames > 0 ? Math.round(allocated / measuredFrames) : null,
       script_duration_s: (startMetrics?.ScriptDuration != null && endMetrics?.ScriptDuration != null)
         ? Number((endMetrics.ScriptDuration - startMetrics.ScriptDuration).toFixed(4))
         : null,
@@ -714,7 +763,9 @@ async function runWebMode(mode, opts) {
   const isDebug = mode === 'web_debug';
   const isWasm = mode === 'web_profile_skwasm';
   const backendTag = isWasm ? 'web_skwasm' : 'web_canvaskit';
-  const scenarios = opts.scenarios || (opts.action === 'profile' ? PROFILE_SCENARIOS : ALL_SCENARIOS);
+  const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
+  const scenarios = opts.scenarios ||
+    (comparesPixels ? [...ALL_SCENARIOS, ...FIDELITY_SCENARIOS] : ALL_SCENARIOS);
 
   const webPort = await getFreePort();
   const cdpPort = await getFreePort();
@@ -731,13 +782,13 @@ async function runWebMode(mode, opts) {
       if (!opts.skipBuild) {
         buildFlutterWeb({ wasm: isWasm });
       }
-      const webDir = path.join(EXAMPLE_DIR, 'build', 'web');
+      const webDir = path.join(APP_DIR, 'build', 'web');
       const useCoi = isWasm && !opts.noCoi;
       staticServer = await startStaticServer(webDir, webPort, { crossOriginIsolated: useCoi });
       console.log(`[${mode}] serving ${webDir} on 127.0.0.1:${webPort} (COOP/COEP=${useCoi})`);
     }
 
-    chrome = await launchChrome(cdpPort);
+    chrome = await launchChrome(cdpPort, { headless: opts.headless });
     cdp = new CdpClient(chrome.wsUrl);
     await cdp.connect();
     await cdp.send('Page.enable');
@@ -753,7 +804,9 @@ async function runWebMode(mode, opts) {
     const profileSummaries = {};
     let browserInfo = null;
 
-    for (const scenarioId of scenarios) {
+    const repeats = opts.action === 'bench' ? opts.repeat : 1;
+    const runsOf = {};
+    for (const scenarioId of scenarios.flatMap((id) => Array(repeats).fill(id))) {
       console.log(`[${mode}:${opts.action}] running ${scenarioId}...`);
       let res;
       let oomNote = null;
@@ -797,6 +850,13 @@ async function runWebMode(mode, opts) {
             await sleep(300);
             continue;
           }
+        } else if (comparesPixels) {
+          // A scene that breaks must not hide the ones after it.
+          console.error(`  FAILED ${scenarioId}: ${err.message.slice(0, 400)}`);
+          results[scenarioId] = { error: err.message.slice(0, 2000) };
+          await cdp.send('Page.navigate', { url: 'about:blank' });
+          await sleep(300);
+          continue;
         } else {
           throw err;
         }
@@ -807,11 +867,12 @@ async function runWebMode(mode, opts) {
       }
       if (opts.action === 'reference' || opts.action === 'diff') {
         results[scenarioId] = res.outputs;
+        for (const error of new Set(res.consoleErrors)) console.warn(`  [page] ${error.slice(0, 300)}`);
         for (const [k, v] of Object.entries(res.outputs)) {
           if (opts.action === 'reference') {
             console.log(`  captured ${k}: ${v.width}x${v.height} (${v.bytes} bytes)`);
           } else {
-            console.log(`  diff ${k}: differing_pixels=${v.differing_pixels} max_diff=${v.max_channel_diff}/255 mae=${v.mean_abs_error}`);
+            console.log(`  diff ${k}: differing_pixels=${v.differing_pixels} max_diff=${v.max_channel_diff}/255 mae=${v.mean_abs_error} psnr=${v.psnr_db ?? 'inf'}`);
           }
         }
       } else {
@@ -821,6 +882,15 @@ async function runWebMode(mode, opts) {
         }
         results[scenarioId] = res.benchResult;
         const r = res.benchResult;
+        if (r && repeats > 1) {
+          // Keep the median run, with every run's throughput beside it.
+          const runs = (runsOf[scenarioId] ||= []);
+          runs.push(r);
+          const sorted = [...runs].sort((a, b) => a.fps.avg_fps - b.fps.avg_fps);
+          const median = sorted[(sorted.length - 1) >> 1];
+          median.fps.runs = runs.map((x) => x.fps.avg_fps);
+          results[scenarioId] = median;
+        }
         if (r) {
           console.log(
             `  fps=${r.fps.avg_fps} (theo=${r.fps.theoretical_fps}) ` +
@@ -828,7 +898,7 @@ async function runWebMode(mode, opts) {
             `raster=${r.timings_ms.raster.avg}/${r.timings_ms.raster.p95}ms ` +
             `draw=${r.timings_ms.draw.avg}ms ` +
             `draws=${r.draw_calls.total_draw_calls} items=${r.draw_calls.queue_items} ` +
-            `gc=${r.memory_gc.gc_count}(${r.memory_gc.gc_total_ms}ms)` +
+            `gc=${r.memory_gc.gc_count}(${r.memory_gc.gc_total_ms}ms) alloc=${((r.memory_gc.js_allocated_per_frame_bytes || 0) / 1024).toFixed(0)}KB/f` +
             (oomNote ? ' [SHORT_WINDOW_AFTER_OOM]' : ''),
           );
           // Validate expected build mode flags.
@@ -841,6 +911,10 @@ async function runWebMode(mode, opts) {
           if (isWasm && !r.env.kIsWasm) {
             throw new Error(`Expected kIsWasm=true for web_profile_skwasm, got false`);
           }
+        }
+        if (opts.action === 'profile' && res.cpuProfile && opts.profileDir) {
+          fs.mkdirSync(opts.profileDir, { recursive: true });
+          fs.writeFileSync(path.join(opts.profileDir, `${mode}.${scenarioId}.cpuprofile`), JSON.stringify(res.cpuProfile));
         }
         if (opts.action === 'profile' && res.profileSummary) {
           profileSummaries[scenarioId] = {
@@ -886,12 +960,16 @@ async function runWebMode(mode, opts) {
 
 async function runMacosProfile(opts) {
   const scenarios = opts.scenarios || ALL_SCENARIOS;
+  if (!fs.existsSync(path.join(APP_DIR, 'macos'))) {
+    // Platform scaffolding is not checked in.
+    spawnSync('flutter', ['create', '--platforms=macos', '--project-name=flut5_bench', '.'], { cwd: APP_DIR, stdio: 'inherit' });
+  }
   const args = [
     'build',
     'macos',
     '--profile',
     '-t',
-    'lib/bench_main.dart',
+    'lib/main.dart',
     '--dart-define=BENCH_MODE=bench',
     '--dart-define=BENCH_AUTO_EXIT=true',
     `--dart-define=BENCH_SCENARIOS=${scenarios.join(',')}`,
@@ -899,17 +977,17 @@ async function runMacosProfile(opts) {
   if (opts.warmup != null) args.push(`--dart-define=BENCH_WARMUP=${opts.warmup}`);
   if (opts.measured != null) args.push(`--dart-define=BENCH_MEASURED=${opts.measured}`);
   console.log(`[macos_profile] flutter ${args.join(' ')}`);
-  const buildRes = spawnSync('flutter', args, { cwd: EXAMPLE_DIR, stdio: 'inherit' });
+  const buildRes = spawnSync('flutter', args, { cwd: APP_DIR, stdio: 'inherit' });
   if (buildRes.status !== 0) {
     throw new Error(`flutter build macos --profile failed (${buildRes.status})`);
   }
   const appBin = path.join(
-    EXAMPLE_DIR,
-    'build/macos/Build/Products/Profile/example.app/Contents/MacOS/example',
+    APP_DIR,
+    'build/macos/Build/Products/Profile/flut5_bench.app/Contents/MacOS/flut5_bench',
   );
   console.log(`[macos_profile] running ${appBin}...`);
   const runRes = spawnSync(appBin, [], {
-    cwd: EXAMPLE_DIR,
+    cwd: APP_DIR,
     encoding: 'utf8',
     timeout: 300_000,
   });
@@ -957,6 +1035,7 @@ async function main() {
     : [opts.mode];
 
   const meta = getGitInfo();
+  if (opts.note) meta.note = opts.note;
 
   for (const mode of modes) {
     if (mode === 'macos_profile') {
@@ -982,7 +1061,7 @@ async function main() {
         };
       });
     } else if (opts.action === 'profile') {
-      const profPath = path.join(__dirname, 'profiles', 'summary.json');
+      const profPath = opts.profileDir ? path.join(opts.profileDir, 'summary.json') : path.join(__dirname, 'profiles', 'summary.json');
       mergeJsonOut(profPath, (doc) => {
         doc.meta = meta;
         doc.modes = doc.modes || {};
@@ -1001,9 +1080,14 @@ async function main() {
       });
       let failed = false;
       for (const [scenarioId, map] of Object.entries(out.results)) {
+        if (map.error) {
+          console.error(`SCENE FAILURE in ${mode}/${scenarioId}`);
+          failed = true;
+          continue;
+        }
         for (const [name, d] of Object.entries(map)) {
-          const isTrail = name.endsWith('_default') || name.endsWith('_fullres');
-          if (!isTrail && d.differing_pixels > 0) {
+          // A live trail gives up some resolution on purpose.
+          if (!name.includes('_live') && d.differing_pixels > 0) {
             console.error(`PIXEL DIFF FAILURE in ${mode}/${name}: ${d.differing_pixels} differing pixels (max ${d.max_channel_diff}/255)`);
             failed = true;
           }

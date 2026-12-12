@@ -4,3 +4,4 @@ references/
 tmp/
 profiles/*.cpuprofile
 last_diff.json
+harness/macos/

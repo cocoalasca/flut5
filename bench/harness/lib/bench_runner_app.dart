@@ -12,6 +12,17 @@ import 'counting_canvas.dart';
 import 'exit_helper_stub.dart' if (dart.library.io) 'exit_helper_io.dart';
 import 'scenarios.dart';
 
+/// How trails are captured while reference images are taken.
+enum TrailPass() {
+  /// Full resolution, one synchronous capture per frame: what the trail should
+  /// look like.
+  exact,
+
+  /// What a running sketch does, unless `trailBatch` or `trailFactor` pin it.
+  /// Compared with [exact], it shows what the trail gives up for speed.
+  live,
+}
+
 /// Query/environment configuration for [BenchRunnerApp].
 class BenchConfig({
   required final String mode,
@@ -23,8 +34,17 @@ class BenchConfig({
   required final int minMeasuredFrames,
   required final int refFrames,
   required final double refPixelRatio,
-  required final String trailRefMode,
+  required final TrailPass trailPass,
   required final String captureMode,
+
+  /// Trail ring depth to pin, or `0` to leave the library's own choice.
+  required final int trailBatch,
+
+  /// Trail capture resolution to pin, or `0` to leave the library's default.
+  required final double trailFactor,
+
+  /// See [BenchScenario.glyphShift].
+  required final int glyphShift,
 }) {
   factory BenchConfig.fromEnvironment() {
     final qp = kIsWeb ? Uri.base.queryParameters : const <String, String>{};
@@ -87,14 +107,14 @@ class BenchConfig({
         'refDpr',
         const int.fromEnvironment('BENCH_REF_DPR_X10', defaultValue: 20) / 10.0,
       ),
-      trailRefMode: readStr(
-        'trailRefMode',
-        const String.fromEnvironment('BENCH_TRAIL_REF_MODE', defaultValue: 'both'),
-      ),
+      trailPass: TrailPass.values.byName(readStr('trailPass', 'exact')),
       captureMode: readStr(
         'capture',
         const String.fromEnvironment('BENCH_CAPTURE_MODE', defaultValue: 'boundary'),
       ),
+      trailBatch: readInt('trailBatch', 0),
+      trailFactor: readDouble('trailFactor', 0),
+      glyphShift: readInt('glyphShift', 0),
     );
   }
 }
@@ -245,7 +265,10 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
         backgroundColor: Colors.transparent,
         body: isRef
             ? Center(
-                child: SizedBox(width: 640, height: 400, child: canvas),
+                child: SizedBox.fromSize(
+                  size: _activeSketch.spec.referenceSize,
+                  child: canvas,
+                ),
               )
             : SizedBox.expand(child: canvas),
       ),
@@ -286,38 +309,53 @@ class _BenchHostSketch({
   bool _trailSnapshotActive = false;
 
   // Reference mode state.
-  bool _refFullResPass = false;
   bool _refStepping = false;
 
   @override
   Future<void> setup() async {
     Flut5TextCache.instance.clear();
+    BenchScenario.glyphShift = config.glyphShift;
+    BenchScenario.shiftGlyphs();
     _scenario = spec.create();
     await _scenario.setupScenario();
 
     if (config.mode == 'reference') {
       noLoop();
-      _refFullResPass = spec.isTrail && config.trailRefMode != 'default';
-      _configureTrailForRefPass();
+      _configureTrailForReference();
       _step = 0;
       _startRefDriver();
     } else {
       // Uncapped frame rate so benchmarks measure real throughput.
       flut5.frameRateCap = null;
+      _pinTrailSettings();
       _warmupWall.start();
     }
   }
 
-  void _configureTrailForRefPass() {
+  void _configureTrailForReference() {
     if (!spec.isTrail) return;
-    if (_refFullResPass) {
-      flut5.frameSnapshotResolutionFactor = 1.0;
-      flut5.frameSnapshotResolutionFactorMax = 1.0;
-      flut5.useSyncSnapshotCapture = true;
-    } else {
-      flut5.clearFrameSnapshotResolutionFactor();
-      flut5.frameSnapshotResolutionFactorMax = 1.0;
-      flut5.useSyncSnapshotCapture = true;
+    if (config.trailPass == TrailPass.live) {
+      _pinTrailSettings();
+      return;
+    }
+    flut5.frameSnapshotResolutionFactor = 1.0;
+    flut5.frameSnapshotResolutionFactorMax = 1.0;
+    flut5.useSyncSnapshotCapture = true;
+  }
+
+  void _pinTrailSettings() {
+    if (config.trailBatch > 0) {
+      // Looked up at run time, so the harness also builds against versions of
+      // the library that replay no frames.
+      try {
+        (flut5 as dynamic).frameSnapshotBatchFrames = config.trailBatch;
+      } on NoSuchMethodError catch (_) {
+        // This version has no such setting.
+      }
+    }
+    if (config.trailFactor > 0) {
+      flut5.frameSnapshotResolutionFactor = config.trailFactor;
+      flut5.frameSnapshotResolutionFactorMax = config.trailFactor;
     }
   }
 
@@ -330,35 +368,29 @@ class _BenchHostSketch({
   Future<void> _driveReferenceCapture() async {
     // Wait for frame 1 (triggered by Flut5Canvas after setup when noLoop() is set).
     await SchedulerBinding.instance.endOfFrame;
-    await _runSingleRefPass(
-      suffix: spec.isTrail ? (_refFullResPass ? '_fullres' : '_default') : '',
-    );
-
-    if (spec.isTrail && config.trailRefMode == 'both' && _refFullResPass) {
-      // Run second pass for default trail settings.
-      _refFullResPass = false;
-      _scenario.disposeScenario();
-      Flut5TextCache.instance.clear();
-      flut5.clearFrameSnapshot();
-      flut5.resetSnapshotCalibration();
-      _scenario = spec.create();
-      await _scenario.setupScenario();
-      _configureTrailForRefPass();
-      _step = 0;
-      redraw();
-      await SchedulerBinding.instance.endOfFrame;
-      await _runSingleRefPass(suffix: '_default');
+    final pass = spec.isTrail ? '_${config.trailPass.name}' : '';
+    final captureSteps = spec.captureSteps;
+    if (captureSteps == null) {
+      await _advanceTo(config.refFrames - 1);
+      await _captureReference('${spec.id}$pass');
+    } else {
+      for (final step in captureSteps) {
+        await _advanceTo(step);
+        await _captureReference('${spec.id}${pass}_f$step');
+      }
     }
-
     onFinished();
   }
 
-  Future<void> _runSingleRefPass({required String suffix}) async {
-    while (_step < config.refFrames) {
+  /// Draws frames until [step] is the one on the canvas.
+  Future<void> _advanceTo(int step) async {
+    while (_step <= step) {
       redraw();
       await SchedulerBinding.instance.endOfFrame;
     }
-    final name = '${spec.id}$suffix';
+  }
+
+  Future<void> _captureReference(String name) async {
     if (config.captureMode == 'cdp') {
       // Wait for skwasm worker presentation, then ask CDP driver to capture
       // the exact RepaintBoundary rect at full DPR.

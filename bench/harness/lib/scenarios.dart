@@ -5,6 +5,7 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 
+import 'fidelity_scenarios.dart';
 import 'procedural_assets.dart';
 
 /// Descriptor for one deterministic benchmark scenario.
@@ -16,7 +17,18 @@ class BenchScenarioSpec({
   required final int elementCount,
   required final bool isTrail,
   required final BenchScenario Function() create,
+
+  /// Frames (0-based) to keep as reference images, or `null` for only the
+  /// last one of the run.
+  final List<int>? captureSteps,
+
+  /// Logical size of the canvas in reference images.
+  final Size referenceSize = const Size(640, 400),
 });
+
+/// Frames kept from each trail scene. They land on different places in the
+/// run of frames the library replays between two captures.
+const List<int> _trailCaptureSteps = [9, 16, 23, 30];
 
 /// Base contract for all deterministic benchmark scenarios.
 ///
@@ -38,6 +50,34 @@ abstract class BenchScenario({super.flut5}) extends Flut5 {
   void drawScenario(int step);
 
   void disposeScenario() {}
+
+  /// How many unused glyphs [shiftGlyphs] puts on the glyph atlas.
+  static int glyphShift = 0;
+
+  /// Fills the start of the glyph atlas, so that every glyph drawn from here on
+  /// lands somewhere else on it.
+  ///
+  /// Text drawn off the pixel grid is sampled at other coordinates then, which
+  /// rounds some pixels the other way. Comparing a version of the library with
+  /// itself like this tells how much of a text difference is only that.
+  static void shiftGlyphs() {
+    final cache = Flut5TextCache.instance;
+    for (var i = 0; i < glyphShift; i++) {
+      cache.atlasSlotFor(
+        cache.getOrCreate(
+          text: String.fromCharCode(0x41 + i),
+          fontFamily: 'sans-serif',
+          fontSize: 21.0 + i * 5,
+          fontWeight: FontWeight.w300,
+          fontStyle: FontStyle.normal,
+          textLeading: null,
+          align: TextAlign.left,
+          paintingStyle: 0,
+          strokeWidth: 0,
+        ),
+      );
+    }
+  }
 }
 
 /// Complete ordered catalog of primary and secondary benchmark scenarios.
@@ -49,6 +89,7 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     seed: 7,
     elementCount: 10000,
     isTrail: true,
+    captureSteps: _trailCaptureSteps,
     create: () => Demo7BenchScenario(charCount: 10000),
   ),
   BenchScenarioSpec(
@@ -58,6 +99,7 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     seed: 7,
     elementCount: 1000,
     isTrail: true,
+    captureSteps: _trailCaptureSteps,
     create: () => Demo7BenchScenario(charCount: 1000),
   ),
   BenchScenarioSpec(
@@ -70,6 +112,15 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     create: () => Demo11BenchScenario(moldCount: 40000),
   ),
   BenchScenarioSpec(
+    id: 'demo11_slime_80000',
+    title: 'Demo 11 as shipped on desktop (80,000 slime molds + 1px trail grid)',
+    category: 'primary',
+    seed: 11,
+    elementCount: 80000,
+    isTrail: false,
+    create: () => Demo11BenchScenario(moldCount: 80000),
+  ),
+  BenchScenarioSpec(
     id: 'mixed_elements_3000',
     title: 'Mixed 3,000 elements (shapes, custom, points, images, text, blends)',
     category: 'secondary',
@@ -77,6 +128,25 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     elementCount: 3000,
     isTrail: false,
     create: () => MixedElementsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'mixed_trail_3000',
+    title: 'Mixed 3,000 elements over a translucent trail',
+    category: 'secondary',
+    seed: 42,
+    elementCount: 3000,
+    isTrail: true,
+    captureSteps: _trailCaptureSteps,
+    create: () => MixedElementsBenchScenario(trail: true),
+  ),
+  BenchScenarioSpec(
+    id: 'particles_varied_5000',
+    title: '5,000 particles, each with its own fill, stroke, weight and opacity',
+    category: 'secondary',
+    seed: 51,
+    elementCount: 5000,
+    isTrail: false,
+    create: () => VariedParticlesBenchScenario(),
   ),
   BenchScenarioSpec(
     id: 'custom_shapes_2000',
@@ -111,7 +181,9 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     category: 'secondary',
     seed: 77,
     elementCount: 2000,
-    isTrail: false,
+    // It clears nothing, so every frame adds to the last.
+    isTrail: true,
+    captureSteps: _trailCaptureSteps,
     create: () => TransparentBgBenchScenario(),
   ),
   BenchScenarioSpec(
@@ -121,6 +193,7 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
     seed: 8,
     elementCount: 8,
     isTrail: true,
+    captureSteps: _trailCaptureSteps,
     create: () => Demo8TrailBenchScenario(),
   ),
   BenchScenarioSpec(
@@ -135,7 +208,7 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
 ];
 
 BenchScenarioSpec? findBenchScenario(String id) {
-  for (final spec in benchScenarioCatalog) {
+  for (final spec in benchScenarioCatalog.followedBy(fidelityScenarioCatalog)) {
     if (spec.id == id) return spec;
   }
   return null;
@@ -555,7 +628,11 @@ class Demo11BenchScenario({required final int moldCount, super.flut5})
 //    images, text with varied fill, stroke, weight, opacity, blend modes
 // ════════════════════════════════════════════════════════════════════════════
 
-class MixedElementsBenchScenario({super.flut5}) extends BenchScenario {
+class MixedElementsBenchScenario({
+  /// Draws over a translucent background, so every frame adds to the last.
+  final bool trail = false,
+  super.flut5,
+}) extends BenchScenario {
   static const List<BlendMode> _blendModes = [
     BLEND,
     BLEND,
@@ -578,7 +655,10 @@ class MixedElementsBenchScenario({super.flut5}) extends BenchScenario {
   late List<String> _labels;
 
   @override
-  String get id => 'mixed_elements_3000';
+  String get id => trail ? 'mixed_trail_3000' : 'mixed_elements_3000';
+
+  @override
+  bool get isTrail => trail;
 
   @override
   int get seed => 42;
@@ -638,7 +718,9 @@ class MixedElementsBenchScenario({super.flut5}) extends BenchScenario {
 
   @override
   void drawScenario(int step) {
-    background(const Color(0xFF10151C));
+    background(
+      trail ? const Color(0x2610151C) : const Color(0xFF10151C),
+    );
     final phase = step * 0.04;
 
     // 0..599: Basic shapes (rect, rrect, circle, ellipse, arc, triangle, quad)
@@ -780,6 +862,114 @@ class MixedElementsBenchScenario({super.flut5}) extends BenchScenario {
   @override
   void disposeScenario() {
     _sprites.dispose();
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// 3b. Varied particles — the everyday p5 particle sketch: a class per particle,
+//     each moving and drawing itself in a colour, weight and opacity of its own
+// ════════════════════════════════════════════════════════════════════════════
+
+class _BenchParticle(
+  final int index,
+  math.Random rng,
+  double w,
+  double h, {
+  super.flut5,
+}) extends Flut5 {
+  final Flut5Vector position;
+  final Flut5Vector velocity;
+  final double extent;
+  final double weight;
+  final Color fillColour;
+  final Color strokeColour;
+
+  this
+    : position = Flut5Vector(rng.nextDouble() * w, rng.nextDouble() * h),
+      velocity = Flut5Vector(
+        rng.nextDouble() * 4 - 2,
+        rng.nextDouble() * 4 - 2,
+      ),
+      extent = 4 + rng.nextDouble() * 14,
+      weight = 0.5 + rng.nextDouble() * 2.5,
+      fillColour = Color.fromARGB(
+        index % 4 == 0 ? 90 + rng.nextInt(150) : 255,
+        40 + rng.nextInt(215),
+        40 + rng.nextInt(215),
+        40 + rng.nextInt(215),
+      ),
+      strokeColour = Color.fromARGB(
+        index % 5 == 0 ? 90 + rng.nextInt(150) : 255,
+        40 + rng.nextInt(215),
+        40 + rng.nextInt(215),
+        40 + rng.nextInt(215),
+      );
+
+  void update() {
+    position.add(velocity);
+    if (position.x < 0 || position.x > width) velocity.x = -velocity.x;
+    if (position.y < 0 || position.y > height) velocity.y = -velocity.y;
+  }
+
+  void display() {
+    fill(fillColour);
+    if (index.isEven) {
+      stroke(strokeColour);
+      strokeWeight(weight);
+    } else {
+      noStroke();
+    }
+    switch (index % 5) {
+      case 0 || 1:
+        circle(position.x, position.y, extent);
+      case 2:
+        rect(position.x, position.y, extent, extent * 0.8);
+      case 3:
+        ellipse(position.x, position.y, extent * 1.3, extent * 0.7);
+      default:
+        triangle(
+          position.x,
+          position.y - extent * 0.6,
+          position.x + extent * 0.6,
+          position.y + extent * 0.5,
+          position.x - extent * 0.6,
+          position.y + extent * 0.5,
+        );
+    }
+  }
+}
+
+class VariedParticlesBenchScenario({super.flut5}) extends BenchScenario {
+  List<_BenchParticle> _particles = const [];
+
+  @override
+  String get id => 'particles_varied_5000';
+
+  @override
+  int get seed => 51;
+
+  @override
+  int get elementCount => 5000;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    final w = width > 0 ? width : 1280.0;
+    final h = height > 0 ? height : 800.0;
+    _particles = List.generate(
+      elementCount,
+      (i) => _BenchParticle(i, rng, w, h, flut5: flut5),
+      growable: false,
+    );
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF15171C));
+    for (final particle in _particles) {
+      particle.update();
+      particle.display();
+    }
   }
 }
 
