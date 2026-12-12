@@ -66,6 +66,15 @@ class const Flut5SnapshotSize._({
     );
   }
 
+  /// The largest size [engine]'s settings allow, whatever it takes to store.
+  factory Flut5SnapshotSize.best(Flut5Engine engine, Size canvas) {
+    final factor = math.max(
+      engine.frameSnapshotResolutionFactorMax,
+      engine.frameSnapshotResolutionFactor,
+    );
+    return Flut5SnapshotSize._at(_scaleFor(engine, canvas, factor), canvas);
+  }
+
   /// Stored pixels per logical pixel at [factor] of the screen's resolution,
   /// within [Flut5Engine.frameSnapshotMaxResolution] (the longest side, which
   /// bounds how soft the trail gets) and [Flut5Engine.frameSnapshotMaxPixels]

@@ -60,6 +60,20 @@ class Flut5TrailRenderer(
     _dropKeptFrames();
   }
 
+  /// Stores what `setup()` drew, for the frames to be drawn over it.
+  ///
+  /// A sketch that draws nothing else keeps showing this one picture. It is
+  /// only stored once, so there is time for the best resolution.
+  void storeSetupDrawing(Size size, Flut5RenderQueue queue) {
+    final target = Flut5SnapshotSize.best(_engine, size);
+    final picture = _recordSnapshot(target, queue.execute);
+    _engine.setFrameSnapshot(
+      picture.toImageSync(target.width, target.height),
+      size,
+    );
+    picture.dispose();
+  }
+
   /// Shows the trail as it is, for a frame that draws nothing.
   void redraw(Canvas canvas, Size size) {
     _followEpoch();
@@ -221,12 +235,7 @@ class Flut5TrailRenderer(
     final target = Flut5SnapshotSize.current(_engine, size);
     final width = target.width;
     final height = target.height;
-    final picture = _record(Size(width.toDouble(), height.toDouble()), (
-      canvas,
-    ) {
-      if (target.scaleX != 1.0 || target.scaleY != 1.0) {
-        canvas.scale(target.scaleX, target.scaleY);
-      }
+    final picture = _recordSnapshot(target, (canvas) {
       if (keepsOldOne) drawSnapshot(canvas, _engine, pixelRatio: target.scaleX);
       _unstoredFrames.forEach(canvas.drawPicture);
       drawOnTop?.call(canvas);
@@ -326,6 +335,21 @@ class Flut5TrailRenderer(
       Offset.zero & size,
       _snapshotPaint,
     );
+  }
+
+  /// Records what [draw] draws, in logical pixels, for a snapshot of [target]'s
+  /// size.
+  static ui.Picture _recordSnapshot(
+    Flut5SnapshotSize target,
+    void Function(Canvas canvas) draw,
+  ) {
+    final pixels = Size(target.width.toDouble(), target.height.toDouble());
+    return _record(pixels, (canvas) {
+      if (target.scaleX != 1.0 || target.scaleY != 1.0) {
+        canvas.scale(target.scaleX, target.scaleY);
+      }
+      draw(canvas);
+    });
   }
 
   /// Records what [draw] draws onto a canvas of [size].

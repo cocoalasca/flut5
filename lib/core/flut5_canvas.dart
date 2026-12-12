@@ -8,7 +8,6 @@ import 'package:flutter/scheduler.dart';
 
 import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
-import 'render/flut5_snapshot_size.dart';
 import 'render/flut5_trail_renderer.dart';
 
 /// Notifier used to manually trigger repaints of the Flut5 canvas.
@@ -413,7 +412,7 @@ class _Flut5CanvasState()
     // background(Colors.blue)) enqueue render items. Without this, the first
     // paint frame would execute and clear them; if draw() is empty, every
     // subsequent frame paints nothing and the canvas appears blank.
-    _captureSetupSnapshot(width, height);
+    _painter.storeSetupDrawing(Size(width, height));
 
     // If setup() called noLoop(), still run draw() once for the initial frame
     // (matching Processing / p5.js) while keeping the continuous ticker paused.
@@ -421,33 +420,6 @@ class _Flut5CanvasState()
       if (_ticker.isActive) _ticker.stop();
       _repaint.refresh();
     }
-  }
-
-  void _captureSetupSnapshot(double width, double height) {
-    final engine = widget.sketch.flut5;
-    final queue = engine.renderQueue;
-    if (queue.isEmpty) return;
-
-    // At the resolution the frames' own snapshots get, so a setup-time
-    // snapshot isn't replaced by a coarser one a frame later.
-    final size = Size(width, height);
-    final target = Flut5SnapshotSize.current(engine, size);
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, target.width.toDouble(), target.height.toDouble()),
-    );
-    if (target.scaleX != 1.0 || target.scaleY != 1.0) {
-      c.scale(target.scaleX, target.scaleY);
-    }
-    queue.execute(c);
-    final picture = recorder.endRecording();
-    engine.setFrameSnapshot(
-      picture.toImageSync(target.width, target.height),
-      size,
-    );
-    picture.dispose();
-    queue.clear();
   }
 
   /// Schedules and calls the setup of the sketch and inits basic vars.
@@ -651,6 +623,14 @@ class Flut5Painter({
 
   /// Reused background paint for [_paintSnapshotHud].
   static final Paint _hudBgPaint = Paint();
+
+  /// Keeps what `setup()` drew on the canvas, under what `draw()` draws.
+  void storeSetupDrawing(Size size) {
+    final queue = sketch.flut5.renderQueue;
+    if (queue.isEmpty) return;
+    _trail.storeSetupDrawing(size, queue);
+    queue.clear();
+  }
 
   /// Releases the pictures this painter holds. Called when [Flut5Canvas]
   /// disposes or replaces it.
