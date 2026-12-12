@@ -64,9 +64,9 @@ mixin Flut5Fill {
     if (_fillPaintSyncedVersion == _fillVersion) return;
     _fillPaintSyncedVersion = _fillVersion;
     _fillPaint.color = _appliedFillColor;
-    if (fillGradient == null || fillGradientRect == null) {
-      _fillPaint.shader = null;
-    }
+    // A gradient's shader stays: [getFillPaint] only rebuilds it when the
+    // gradient or its rect changes.
+    if (fillGradient == null) _fillPaint.shader = null;
   }
 
   Gradient? _shaderGradient;

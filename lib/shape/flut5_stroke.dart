@@ -101,9 +101,9 @@ mixin Flut5Stroke {
       ..strokeWidth = _appliedStrokeWeight
       ..strokeCap = _appliedStrokeCap
       ..strokeJoin = _appliedStrokeJoin;
-    if (strokeGradient == null || strokeGradientRect == null) {
-      _strokePaint.shader = null;
-    }
+    // A gradient's shader stays: [_refreshStrokeShader] only rebuilds it when
+    // the gradient or its rect changes, not when the weight or cap does.
+    if (strokeGradient == null) _strokePaint.shader = null;
   }
 
   void _syncStrokeFillPaint() {
@@ -114,9 +114,9 @@ mixin Flut5Stroke {
       ..strokeWidth = _appliedStrokeWeight
       ..strokeCap = _appliedStrokeCap
       ..strokeJoin = _appliedStrokeJoin;
-    if (strokeGradient == null || strokeGradientRect == null) {
-      _strokeFillPaint.shader = null;
-    }
+    // A gradient's shader stays: [_refreshStrokeShader] only rebuilds it when
+    // the gradient or its rect changes, not when the weight or cap does.
+    if (strokeGradient == null) _strokeFillPaint.shader = null;
   }
 
   Gradient? _shaderGradient;

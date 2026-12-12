@@ -1630,6 +1630,29 @@ void main() {
       expect(_worst(capture, expected), lessThanOrEqualTo(2));
     });
 
+    test('points keep a gradient stroke when the rest of the stroke changes', () async {
+      const gradient = LinearGradient(
+        colors: [Color(0xFFFF0000), Color(0xFFFF8000)],
+      );
+      final engine = Flut5Engine()
+        ..updateEnvironmentSize(const Size(80, 20))
+        ..noFill()
+        ..stroke(gradient)
+        ..strokeWeight(6)
+        ..point(10, 10)
+        ..strokeWeight(12)
+        ..point(30, 10)
+        ..strokeCap(StrokeCap.butt)
+        ..point(50, 10)
+        ..strokeJoin(StrokeJoin.bevel)
+        ..point(70, 10);
+      final pixels = await _render(80, 20, engine.renderQueue.execute);
+      for (final x in [10, 30, 50, 70]) {
+        final red = pixels[(10 * 80 + x) * 4];
+        expect(red, greaterThan(250), reason: 'the point at x = $x');
+      }
+    });
+
     test('auto-scroll sweep runs even when frames skip multiples of 120', () {
       final e = Flut5Engine()..containerOverflow(Flut5ContainerOverflow.scroll);
       // Frame 1: create two unnamed scroll containers.
