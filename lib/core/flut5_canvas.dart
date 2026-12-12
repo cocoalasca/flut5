@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -7,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../flut5.dart';
+import 'flut5_frame_pacer.dart';
 
 /// Notifier used to manually trigger repaints of the Flut5 canvas.
 ///
@@ -133,8 +135,10 @@ class _Flut5CanvasState()
 
   bool _setupScheduled = false;
   Size _previousSize = Size.zero;
-  Duration _nextFrameTarget = Duration.zero;
-  static const Duration _frameRateTolerance = Duration(microseconds: 2000);
+  final Flut5FramePacer _pacer = Flut5FramePacer();
+
+  /// Ends the ticker's sleep between two draws.
+  Timer? _wakeTimer;
 
   /// Number of [Flut5Canvas] widgets currently mounted. Incremented in
   /// [initState] and decremented in [dispose] so [_maybeWarnMultipleCanvases]
@@ -188,17 +192,25 @@ class _Flut5CanvasState()
     engine.attachLoopControls(
       onLoopingChanged: _handleLoopingChanged,
       onRedrawRequested: _handleRedrawRequested,
+      onFrameRateCapChanged: _handleFrameRateCapChanged,
     );
   }
 
   void _handleLoopingChanged(bool looping) {
     if (!mounted) return;
     if (looping) {
-      _nextFrameTarget = Duration.zero;
+      _pacer.reset();
+      _wakeTicker();
       if (!_ticker.isActive) _ticker.start();
     } else {
       if (_ticker.isActive) _ticker.stop();
     }
+  }
+
+  /// A new rate applies from the next display frame, not from the end of a
+  /// sleep the old one asked for.
+  void _handleFrameRateCapChanged() {
+    if (_wakeTimer != null) _wakeTicker();
   }
 
   void _handleRedrawRequested() {
@@ -309,6 +321,7 @@ class _Flut5CanvasState()
     _liveCanvasCount--;
     widget.sketch.flut5.detachLoopControls();
     _painter.dispose();
+    _wakeTimer?.cancel();
     _ticker.dispose();
     _keyboardFocusNode.dispose();
     _repaint.dispose();
@@ -329,26 +342,25 @@ class _Flut5CanvasState()
     sketch.disposeFlut5();
   }
 
-  /// Ticker callback. When [Flut5Engine.frameRateCap] is null the tick is
-  /// delivered immediately. Otherwise we track an absolute next-target time
-  /// (`_nextFrameTarget`) and only deliver once `elapsed` reaches it, with a
-  /// small tolerance to absorb sub-millisecond vsync jitter — comparing
-  /// `elapsed - last < interval` directly drops legitimate ticks that arrive
-  /// a hair early and halves the effective framerate on a cap-matches-display
-  /// setup. Catch-up is suppressed so a backgrounded sketch doesn't fire a
-  /// burst of repaints on resume.
+  /// Draws on the display frames [Flut5Engine.frameRateCap] leaves, and has
+  /// the ticker sleep through the others.
   void _onTick(Duration elapsed) {
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
     final cap = widget.sketch.flut5.frameRateCap;
-    if (cap == null || cap <= 0) {
-      _nextFrameTarget = Duration.zero;
-      _repaint.refresh();
-      return;
+    if (_pacer.drawsAt(elapsed, cap)) _repaint.refresh();
+    final sleep = _pacer.sleepAfter(elapsed, cap);
+    if (sleep > Duration.zero) {
+      _ticker.muted = true;
+      _wakeTimer = Timer(sleep, _wakeTicker);
     }
-    if (elapsed + _frameRateTolerance < _nextFrameTarget) return;
-    final minInterval = Duration(microseconds: (1e6 / cap).round());
-    final candidate = _nextFrameTarget + minInterval;
-    _nextFrameTarget = candidate > elapsed ? candidate : elapsed + minInterval;
-    _repaint.refresh();
+  }
+
+  void _wakeTicker() {
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
+    if (!mounted) return;
+    _ticker.muted = !TickerMode.getValuesNotifier(context).value.enabled;
   }
 
   void _handlePointerDown(PointerDownEvent event) {

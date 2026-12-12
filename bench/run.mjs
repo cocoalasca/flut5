@@ -79,6 +79,7 @@ function parseArgs(argv) {
     profileDir: null,
     diffDir: null,
     againstExact: false,
+    displayHz: null,
     params: {},
   };
   for (const arg of argv) {
@@ -94,6 +95,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
     else if (arg === '--no-coi') opts.noCoi = true;
     else if (arg === '--headless') opts.headless = true;
+    else if (arg.startsWith('--display-hz=')) opts.displayHz = Number(arg.slice('--display-hz='.length));
     else if (arg.startsWith('--repeat=')) opts.repeat = Math.max(1, Number(arg.slice('--repeat='.length)));
     else if (arg.startsWith('--profile-dir=')) opts.profileDir = path.resolve(arg.slice('--profile-dir='.length));
     else if (arg.startsWith('--diff-dir=')) opts.diffDir = path.resolve(arg.slice('--diff-dir='.length));
@@ -350,6 +352,46 @@ async function launchChrome(cdpPort, { headless = false } = {}) {
     throw new Error('Failed to connect to Chrome DevTools Protocol');
   }
   return { proc, userDataDir, wsUrl: target.webSocketDebuggerUrl };
+}
+
+/**
+ * Runs in the page before anything else: hands out animation frames on the
+ * clock of a display of [hertz], where the benchmark's browser otherwise
+ * gives one as soon as the last is done.
+ */
+function paceAnimationFrames(hertz) {
+  const interval = 1000 / hertz;
+  const origin = performance.now();
+  // Messages to oneself arrive at once; timers come late by a millisecond or
+  // more, and the browser's own frames by up to a whole one.
+  const self = new MessageChannel();
+  const wake = () => self.port2.postMessage(null);
+  let waiting = new Map();
+  let lastId = 0;
+  let due = null;
+  self.port1.onmessage = () => {
+    const now = performance.now();
+    if (now < due) {
+      wake();
+      return;
+    }
+    due = null;
+    const callbacks = waiting;
+    waiting = new Map();
+    const frameTime = origin + Math.floor((now - origin) / interval) * interval;
+    for (const callback of callbacks.values()) callback(frameTime);
+  };
+  window.requestAnimationFrame = (callback) => {
+    waiting.set(++lastId, callback);
+    if (due === null) {
+      const now = performance.now();
+      due = origin + (Math.floor((now - origin) / interval) + 1) * interval;
+      if (due - now > 6) setTimeout(wake, due - now - 5);
+      else wake();
+    }
+    return lastId;
+  };
+  window.cancelAnimationFrame = (id) => waiting.delete(id);
 }
 
 async function killChrome({ proc, userDataDir }) {
@@ -830,6 +872,11 @@ async function runWebMode(mode, opts) {
       await cdp.send('Page.enable');
       await cdp.send('Runtime.enable');
       await cdp.send('Performance.enable');
+      if (opts.displayHz) {
+        await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `(${paceAnimationFrames})(${opts.displayHz})`,
+        });
+      }
       cdp.on('Target.attachedToTarget', ({ sessionId }) => {
         cdp.send('Runtime.enable', {}, sessionId).catch(() => {});
       });

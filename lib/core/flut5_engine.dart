@@ -560,18 +560,19 @@ final class Flut5Engine()
   /// The cap is enforced by the canvas widget's [Ticker] using cumulative
   /// next-target tracking with a small jitter tolerance, so legitimate
   /// vsync ticks aren't dropped when the cap matches the display rate.
+  ///
+  /// It can be changed at any time, and applies from the next display frame.
   double? get frameRateCap => _frameRateCap;
   set frameRateCap(double? value) {
-    if (value == null || value <= 0) {
-      _frameRateCap = null;
-    } else {
-      _frameRateCap = value;
-    }
+    final cap = value == null || value <= 0 ? null : value;
+    if (cap == _frameRateCap) return;
+    _frameRateCap = cap;
+    _onFrameRateCapChanged?.call();
   }
 
   /// Returns the measured frame rate of the sketch in frames per second.
-  /// When [fps] is provided, also sets [frameRateCap] — pass `0` or `null`
-  /// to remove the cap. Mirrors p5's overloaded `frameRate()` API.
+  /// When [fps] is provided, also sets [frameRateCap] — pass `0` to remove
+  /// the cap. Mirrors p5's overloaded `frameRate()` API.
   double frameRate([double? fps]) {
     if (fps != null) {
       frameRateCap = fps;
@@ -607,6 +608,7 @@ final class Flut5Engine()
   bool _isLooping = true;
   void Function(bool looping)? _onLoopingChanged;
   VoidCallback? _onRedrawRequested;
+  VoidCallback? _onFrameRateCapChanged;
 
   /// Whether the sketch's `draw()` loop is currently running continuously.
   bool get isLooping => _isLooping;
@@ -636,20 +638,24 @@ final class Flut5Engine()
     _onRedrawRequested?.call();
   }
 
-  /// Internal hook used by [Flut5Canvas] to connect [noLoop], [loop], and
-  /// [redraw] to the widget's [Ticker] and repaint controller.
+  /// Internal hook used by [Flut5Canvas] to connect [noLoop], [loop],
+  /// [redraw] and [frameRateCap] to the widget's [Ticker] and repaint
+  /// controller.
   void attachLoopControls({
     required void Function(bool looping) onLoopingChanged,
     required VoidCallback onRedrawRequested,
+    required VoidCallback onFrameRateCapChanged,
   }) {
     _onLoopingChanged = onLoopingChanged;
     _onRedrawRequested = onRedrawRequested;
+    _onFrameRateCapChanged = onFrameRateCapChanged;
   }
 
   /// Detaches the hosting [Flut5Canvas] loop hooks on widget swap or dispose.
   void detachLoopControls() {
     _onLoopingChanged = null;
     _onRedrawRequested = null;
+    _onFrameRateCapChanged = null;
   }
 
   // ── Frame snapshot (trail accumulation) ──────────────────────────────────
