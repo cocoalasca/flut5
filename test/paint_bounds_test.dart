@@ -78,9 +78,49 @@ void main() {
     'a blurred line': (
       BlurRenderItem,
       (e) {
-        e.blur(5);
+        e.blur(3);
         e.strokeWeight(9);
         e.line(80, 80, 150, 130);
+      },
+    ),
+    'a short line lost in its blur': (
+      SoftStrokeRenderItem,
+      (e) {
+        e.blur(6);
+        e.strokeWeight(4);
+        e.line(100, 100, 104, 103);
+      },
+    ),
+    'a point lost in its blur': (
+      SoftStrokeRenderItem,
+      (e) {
+        e.blur(9);
+        e.strokeWeight(12);
+        e.point(100, 100);
+      },
+    ),
+    'a blurred rect from its far corner': (
+      RectRenderItem,
+      (e) {
+        e.blur(7);
+        e.noStroke();
+        e.rect(150, 140, -60, -40);
+      },
+    ),
+    'a blurred card': (
+      RectRenderItem,
+      (e) {
+        e.blur(4);
+        e.noStroke();
+        e.rect(80, 90, 60, 40, 20, 4, 12, 0);
+      },
+    ),
+    'a triangle lost in its blur': (
+      PathRenderItem,
+      (e) {
+        e.blur(12);
+        e.noStroke();
+        e.triangle(100, 100, 125, 108, 104, 121);
       },
     ),
     'a blurred triangle with a shadow': (

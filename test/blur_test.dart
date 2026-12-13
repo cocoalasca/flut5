@@ -168,10 +168,11 @@ void main() {
 
   group('What blur wraps', () {
     test('points and lines draw one by one', () {
+      // Too thick for this blur to be drawn as something simpler.
       final e = Flut5Engine()
         ..stroke(Colors.white)
-        ..strokeWeight(4)
-        ..blur(2);
+        ..strokeWeight(8)
+        ..blur(1);
       e.point(0, 0);
       e.point(10, 0);
       e.line(0, 10, 20, 10);
@@ -432,7 +433,11 @@ void main() {
         e.noShadow();
         e.strokeWeight(9);
         e.strokeCap(StrokeCap.square);
-        e.line(30, 140, 170, 170);
+        e.noFill();
+        e.beginShape(); // a line() would be drawn as a blurred rect
+        e.vertex(30, 140);
+        e.vertex(170, 170);
+        e.endShape();
         e.point(100, 120);
       }
 

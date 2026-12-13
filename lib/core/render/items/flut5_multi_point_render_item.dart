@@ -23,17 +23,7 @@ class MultiPointRenderItem(
   @override
   void execute(Canvas canvas) {
     if (coords.isEmpty) return;
-    final s = shadow;
-    if (s != null) {
-      canvas.save();
-      canvas.translate(s.offset.dx, s.offset.dy);
-      canvas.drawRawPoints(
-        PointMode.points,
-        coords,
-        s.strokeShadowPaint(pointPaint),
-      );
-      canvas.restore();
-    }
+    shadow?.paintPoints(canvas, coords, pointPaint);
     canvas.drawRawPoints(PointMode.points, coords, pointPaint);
   }
 }

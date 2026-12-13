@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 
 import '../flut5_render_item.dart';
@@ -19,12 +21,10 @@ class LineRenderItem(
   void execute(Canvas canvas) {
     final stroke = strokePaint;
     if (stroke == null) return;
-    final s = shadow;
-    if (s != null) {
-      canvas.save();
-      canvas.translate(s.offset.dx, s.offset.dy);
-      canvas.drawLine(p1, p2, s.strokeShadowPaint(stroke));
-      canvas.restore();
+    final shadow = this.shadow;
+    if (shadow != null) {
+      final line = Float32List.fromList([p1.dx, p1.dy, p2.dx, p2.dy]);
+      shadow.paintLines(canvas, line, stroke);
     }
     canvas.drawLine(p1, p2, stroke);
   }

@@ -5,19 +5,15 @@ import 'package:flutter/widgets.dart';
 import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_render_item.dart';
-import 'items/flut5_arc_render_item.dart';
 import 'items/flut5_blur_render_item.dart';
-import 'items/flut5_circle_render_item.dart';
 import 'items/flut5_circle_run_render_item.dart';
-import 'items/flut5_ellipse_render_item.dart';
 import 'items/flut5_image_render_item.dart';
 import 'items/flut5_line_render_item.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
-import 'items/flut5_path_render_item.dart';
 import 'items/flut5_rect_outline_render_item.dart';
-import 'items/flut5_rect_render_item.dart';
 import 'items/flut5_rect_run_render_item.dart';
+import 'items/flut5_shape_render_item.dart';
 import 'items/flut5_turned_render_item.dart';
 
 /// Everything [item] can paint, in its own coordinates: its geometry grown by
@@ -32,15 +28,12 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
   final ink = item.inkBounds;
   if (ink != null) return ink.inflate(aa);
   final parts = switch (item) {
-    RectRenderItem(:final fillPaint, :final strokePaint, :final shadow) ||
-    CircleRenderItem(:final fillPaint, :final strokePaint, :final shadow) ||
-    EllipseRenderItem(:final fillPaint, :final strokePaint, :final shadow) ||
-    ArcRenderItem(:final fillPaint, :final strokePaint, :final shadow) ||
-    PathRenderItem(
-      :final fillPaint,
-      :final strokePaint,
-      :final shadow,
-    ) => (item.bounds, fillPaint, strokePaint, shadow),
+    ShapeRenderItem(:final fillPaint, :final strokePaint, :final shadow) => (
+      item.bounds,
+      fillPaint,
+      strokePaint,
+      shadow,
+    ),
     RectOutlineRenderItem(:final fillPaint, :final strokePaint) => (
       item.bounds,
       fillPaint,
@@ -74,11 +67,8 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
   if (parts == null) return null;
   final (geometry, fill, stroke, shadow) = parts;
   if (geometry == null) return null;
-  for (final p in [fill, stroke]) {
-    if (p != null && (p.maskFilter != null || p.imageFilter != null)) {
-      return null;
-    }
-  }
+  final fillBlur = item is ShapeRenderItem ? item.fillBlur : 0.0;
+  if (_hasFilter(stroke) || (fillBlur == 0 && _hasFilter(fill))) return null;
   final box = Rect.fromLTRB(
     math.min(geometry.left, geometry.right),
     math.min(geometry.top, geometry.bottom),
@@ -86,7 +76,7 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
     math.max(geometry.top, geometry.bottom),
   );
   final reach = stroke == null
-      ? 0.0
+      ? fillBlur * 3
       : flut5StrokeReach(stroke, stroke.strokeWidth);
   var result = box.inflate(reach + aa);
   if (shadow != null) {
@@ -106,6 +96,9 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
   }
   return result;
 }
+
+bool _hasFilter(Paint? paint) =>
+    paint != null && (paint.maskFilter != null || paint.imageFilter != null);
 
 /// How far a stroke of [width] painted with [stroke]'s joins and caps can
 /// reach past the outline: half its width, out to a miter's tip at sharp

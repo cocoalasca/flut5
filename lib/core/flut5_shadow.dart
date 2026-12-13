@@ -1,5 +1,6 @@
+import 'dart:typed_data';
 import 'dart:ui' as ui show Image;
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, PointMode;
 
 import 'package:flutter/widgets.dart';
 
@@ -10,6 +11,7 @@ import 'flut5_console.dart';
 import 'flut5_engine_colors.dart';
 import 'render/flut5_glyph_grid.dart';
 import 'render/flut5_render_queue.dart';
+import 'render/flut5_soft_fill.dart';
 import 'render/flut5_wide_gamut.dart';
 
 /// Immutable descriptor of an active drop shadow.
@@ -251,6 +253,59 @@ class Flut5ShadowSpec(
       if (sp != null) geometry(sp);
     } else if (sourceStroke != null) {
       geometry(strokeShadowPaint(sourceStroke));
+    }
+    canvas.restore();
+  }
+
+  /// Draws the shadows of separate lines stroked with [stroke], each from one
+  /// point of [coords] to the next.
+  ///
+  /// The engines blur every line by itself, in a pass or on the CPU. Most
+  /// soft ones are drawn as a blurred rect instead — see [Flut5SoftFill].
+  void paintLines(Canvas canvas, Float32List coords, Paint stroke) {
+    final paint = strokeShadowPaint(stroke);
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    if (blur > 0) {
+      for (var at = 0; at + 3 < coords.length; at += 4) {
+        final a = Offset(coords[at], coords[at + 1]);
+        final b = Offset(coords[at + 2], coords[at + 3]);
+        final standIn = Flut5SoftFill.ofLine(a, b, paint, _blurSigma);
+        if (standIn == null) {
+          canvas.drawLine(a, b, paint);
+        } else {
+          standIn.paint(canvas, fillPaint);
+        }
+      }
+    } else {
+      canvas.drawRawPoints(PointMode.lines, coords, paint);
+    }
+    canvas.restore();
+  }
+
+  /// Draws the shadows of points painted with [stroke] at [coords].
+  ///
+  /// Impeller blurs them together in a pass, which is too much for a single
+  /// one. The browser blurs dots fast.
+  void paintPoints(Canvas canvas, Float32List coords, Paint stroke) {
+    final paint = strokeShadowPaint(stroke);
+    final standIn =
+        blur > 0 &&
+            coords.length == 2 &&
+            Flut5SoftFill.onImpeller &&
+            paint.strokeCap == StrokeCap.round
+        ? Flut5SoftFill.ofDot(
+            Offset(coords[0], coords[1]),
+            paint.strokeWidth / 2,
+            _blurSigma,
+          )
+        : null;
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    if (standIn == null) {
+      canvas.drawRawPoints(PointMode.points, coords, paint);
+    } else {
+      standIn.paint(canvas, fillPaint);
     }
     canvas.restore();
   }

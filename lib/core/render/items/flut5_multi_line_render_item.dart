@@ -25,17 +25,7 @@ class MultiLineRenderItem(
   @override
   void execute(Canvas canvas) {
     if (coords.isEmpty) return;
-    final s = shadow;
-    if (s != null) {
-      canvas.save();
-      canvas.translate(s.offset.dx, s.offset.dy);
-      canvas.drawRawPoints(
-        PointMode.lines,
-        coords,
-        s.strokeShadowPaint(linePaint),
-      );
-      canvas.restore();
-    }
+    shadow?.paintLines(canvas, coords, linePaint);
     canvas.drawRawPoints(PointMode.lines, coords, linePaint);
   }
 }

@@ -729,7 +729,8 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
       fill,
       stroke,
       oriented: oriented,
-      blursAsIs: plain && renderQueue.polygonBlursAsIs(v._coords, v.count),
+      corners: v._coords,
+      cornerCount: plain ? v.count : 0,
     );
   }
 
