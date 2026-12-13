@@ -72,6 +72,16 @@ final List<BenchScenarioSpec> featureScenarioCatalog = [
     captureSteps: _movingCaptureSteps,
     create: () => ShapeRunsBenchScenario(),
   ),
+  BenchScenarioSpec(
+    id: 'plain_fills_7000',
+    title: 'Circles and rects in runs of one colour: loose, stacked, touching',
+    category: 'feature',
+    seed: 27,
+    elementCount: 7000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => PlainFillsBenchScenario(),
+  ),
 ];
 
 /// Blur by each of its routes: a mask filter for shapes with only a plain
@@ -664,6 +674,137 @@ class ShapeRunsBenchScenario({super.flut5}) extends BenchScenario {
       quadraticVertex(at.dx + bend, at.dy - size, at.dx + size, at.dy);
       quadraticVertex(at.dx + bend, at.dy + size, at.dx - size, at.dy);
       endShape(close: true);
+    }
+  }
+}
+
+/// Many plain shapes after one `fill()`, without an outline: dots of any
+/// size, squares, bars, turned and see-through ones, ellipses and cards. Two
+/// parts only look right when their shapes are treated as one area: a grid of
+/// touching cells and a brush stroke of overlapping circles.
+class PlainFillsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _dots = 2000;
+  static const int _squares = 1500;
+  static const int _bars = 1000;
+  static const int _turned = 600;
+  static const int _seeThrough = 600;
+  static const int _ellipses = 400;
+  static const int _cards = 300;
+  static const int _cells = 300;
+  static const int _strokeDots = 300;
+
+  late List<Offset> _spots;
+  late List<double> _sizes;
+
+  @override
+  String get id => 'plain_fills_7000';
+
+  @override
+  int get seed => 27;
+
+  @override
+  int get elementCount =>
+      _dots +
+      _squares +
+      _bars +
+      _turned +
+      _seeThrough +
+      _ellipses +
+      _cards +
+      _cells +
+      _strokeDots;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble() * width, rng.nextDouble() * height),
+    );
+    _sizes = List.generate(elementCount, (_) => 4 + rng.nextDouble() * 20);
+  }
+
+  @override
+  void drawScenario(int step) {
+    final phase = step * 0.04;
+    background(const Color(0xFFF8F4E3));
+    noStroke();
+    var next = 0;
+
+    fill(const Color(0xFF264653));
+    for (var i = 0; i < _dots; i++, next++) {
+      final at = _spots[next];
+      circle(at.dx + math.sin(phase + i) * 6, at.dy, _sizes[next]);
+    }
+
+    fill(const Color(0xFFE76F51));
+    for (var i = 0; i < _squares; i++, next++) {
+      final at = _spots[next];
+      square(at.dx, at.dy + math.cos(phase + i) * 6, 9);
+    }
+
+    // An equalizer: rows of bars with a gap between them.
+    fill(const Color(0xFF2A9D8F));
+    const perRow = 250;
+    final pitch = width / perRow;
+    for (var i = 0; i < _bars; i++, next++) {
+      final length = 6 + (1 + math.sin(phase * 2 + i * 0.37)) * 28;
+      final baseline = height * (1 + i ~/ perRow) / (_bars ~/ perRow + 1);
+      rect(i % perRow * pitch, baseline - length, pitch * 0.4, length);
+    }
+
+    fill(const Color(0xFFE9C46A));
+    for (var i = 0; i < _turned; i++, next++) {
+      final at = _spots[next];
+      push();
+      translate(at.dx, at.dy);
+      rotate(phase + i);
+      rect(-_sizes[next], -2, _sizes[next] * 2, 4);
+      pop();
+    }
+
+    fill(const Color(0x55D62828));
+    for (var i = 0; i < _seeThrough; i++, next++) {
+      final at = _spots[next];
+      push();
+      translate(at.dx, at.dy);
+      rotate(phase - i);
+      rect(-8, -8, 16, 16);
+      pop();
+    }
+
+    fill(const Color(0xFF6D597A));
+    for (var i = 0; i < _ellipses; i++, next++) {
+      final at = _spots[next];
+      ellipse(at.dx, at.dy, _sizes[next] * 1.6, _sizes[next]);
+    }
+
+    fill(const Color(0xFFB56576));
+    for (var i = 0; i < _cards; i++, next++) {
+      final at = _spots[next];
+      rect(at.dx, at.dy, 22, 14, 4);
+    }
+
+    // Cells of a width that puts their edges between pixels.
+    fill(const Color(0xFF355070));
+    const columns = 25;
+    for (var i = 0; i < _cells; i++, next++) {
+      rect(
+        width * 0.1 + (i % columns) * 7.3,
+        height * 0.15 + (i ~/ columns) * 7.3,
+        7.3,
+        7.3,
+      );
+    }
+
+    fill(const Color(0xFF003049));
+    for (var i = 0; i < _strokeDots; i++, next++) {
+      final along = i / _strokeDots;
+      circle(
+        width * (0.45 + along * 0.45),
+        height * (0.3 + 0.12 * math.sin(along * 9 + phase)),
+        3 + along * 22,
+      );
     }
   }
 }
