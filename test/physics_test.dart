@@ -779,6 +779,46 @@ void main() {
       expect(() => e.particleRestitution(-1), throwsArgumentError);
       expect(() => e.particleCollision(iterations: 0), throwsArgumentError);
     });
+
+    test('onCollision reports every pair, also two with the same hash', () {
+      final world = Flut5Engine().physicsEngine..particleCollision();
+      final balls = [
+        for (var i = 0; i < 600; i++)
+          world.createParticle(i * 100.0, 0)..radius = 10,
+      ];
+      // A hash of a pair has some 29 bits, so among 180,000 pairs there are
+      // some it can't tell apart.
+      final pairOfHash = <int, (int, int)>{};
+      (int, int, int, int)? twins;
+      for (var a = 0; a < balls.length && twins == null; a++) {
+        for (var b = a + 1; b < balls.length && twins == null; b++) {
+          final hashA = identityHashCode(balls[a]);
+          final hashB = identityHashCode(balls[b]);
+          final hash = hashA < hashB
+              ? Object.hash(hashA, hashB)
+              : Object.hash(hashB, hashA);
+          final (c, d) = pairOfHash[hash] ??= (a, b);
+          if ({a, b, c, d}.length == 4) twins = (a, b, c, d);
+        }
+      }
+      final (a, b, c, d) = twins!;
+      balls[a].position.setValues(0, 1000, 0);
+      balls[b].position.setValues(15, 1000, 0);
+      balls[c].position.setValues(0, 2000, 0);
+      balls[d].position.setValues(15, 2000, 0);
+
+      final reported = <Set<Flut5PhysicsRigidBody>>[];
+      world
+        ..onCollision = ((event) => reported.add({event.bodyA, event.bodyB}))
+        ..update();
+      expect(
+        reported,
+        unorderedEquals([
+          {balls[a], balls[b]},
+          {balls[c], balls[d]},
+        ]),
+      );
+    });
   });
 
   group('Rotation', () {

@@ -209,9 +209,9 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   /// Zero overhead when `null`.
   void Function(Flut5PhysicsCollisionEvent event)? onCollision;
 
-  /// Per-update deduplication set for [onCollision] so a pair touching across
-  /// multiple [collisionIterations] or [substeps] triggers the callback once.
-  final Set<int> _notifiedPairs = HashSet<int>();
+  /// The pairs this [update] told [onCollision] about, so a pair that touches
+  /// in several [collisionIterations] or [substeps] is reported once.
+  final Set<_BodyPair> _notifiedPairs = HashSet<_BodyPair>();
 
   @override
   void _notifyCollision(
@@ -224,12 +224,7 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   ) {
     final cb = onCollision;
     if (cb == null) return;
-    final ha = identityHashCode(a);
-    final hb = identityHashCode(b);
-    final key = ha < hb
-        ? Object.hash(ha, hb)
-        : Object.hash(hb, ha);
-    if (!_notifiedPairs.add(key)) return;
+    if (!_notifiedPairs.add(_BodyPair(a, b))) return;
     cb(
       Flut5PhysicsCollisionEvent(
         bodyA: a,
@@ -309,6 +304,7 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
     _tornSoftBodies.clear();
     _registered.clear();
     _removedParticles.clear();
+    _notifiedPairs.clear();
     _pendingRemoval = false;
   }
 
@@ -325,7 +321,7 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   /// yourself when that is [PhysicsUpdateTiming.manual].
   void update() {
     _compact();
-    if (onCollision != null) _notifiedPairs.clear();
+    if (_notifiedPairs.isNotEmpty) _notifiedPairs.clear();
     final steps = _substeps;
     _stepScale = steps == 1 ? 1.0 : 1.0 / steps;
     if (sleeping) _wakeManuallyMovedBodies();
@@ -810,4 +806,19 @@ final class _BodyListIterator<T>(
     _current = _list[_index++];
     return true;
   }
+}
+
+/// Two bodies that touch, whichever way round they are named.
+final class _BodyPair(
+  final Flut5PhysicsRigidBody _a,
+  final Flut5PhysicsRigidBody _b,
+) {
+  @override
+  int get hashCode => identityHashCode(_a) ^ identityHashCode(_b);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BodyPair &&
+      (identical(_a, other._a) && identical(_b, other._b) ||
+          identical(_a, other._b) && identical(_b, other._a));
 }
