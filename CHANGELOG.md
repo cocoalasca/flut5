@@ -1,5 +1,38 @@
 ## 0.0.1
 
+* Faster with the same picture: text, trails, custom shapes, small blurred or
+  glowing shapes, lines and points, separate `beginBlur()` and
+  `beginPixelate()` groups, physics bodies that touch, text grids and text
+  outlines. In the browser also plain shapes that follow each other in one
+  colour.
+* Many new letters at once, like words that change their size, no longer
+  freeze the browser for a moment. All glyphs that are new in a frame are
+  rasterized together.
+* A sketch held at a frame rate is rendered once per `draw()`. On a 120 Hz
+  display a sketch at 60 fps was rendered twice for each.
+* Sketches with a trail no longer crash or fill up the memory with `--wasm`,
+  and they keep an even pace at a frame rate. Native apps store most trails at
+  the full resolution of the screen, and what `setup()` draws is as sharp as
+  what `draw()` draws.
+* Fix blurs and glows in native apps. Single polygons, ellipses, arcs, upright
+  rects and cards with uneven corners came out too bright, the glow of a
+  moving circle flickered, and blurred text, outlines, images and
+  `beginBlur()` groups became streaks while they turned.
+* Fix `blur()` on a canvas stretched one way in the browser: filled shapes
+  were blurred evenly instead of with the canvas.
+* Fix glyphs that begin left of the canvas missing in the browser.
+* Fix invalid hex colours like `'#gggggg'` being drawn in white in the browser
+  instead of being reported.
+* Fix thick outlines of text over several lines: the outline of one line went
+  under the letters of the line above it when other text was drawn with it.
+* Fix points turning black when `strokeWeight()`, `strokeCap()` or
+  `strokeJoin()` follows a gradient stroke, and text turning white after
+  gradient text.
+* Fix pinned physics particles drifting away when others rub on them, and
+  `onCollision` now and then missing a collision.
+* The console advice about a low frame rate in the browser only comes for
+  sketches that are slow, no longer after a pause, with `noLoop()` or with a
+  `frameRate()` above the display's.
 * New `platform`, readable from any `Flut5` subclass, says where the sketch
   runs and how it was built: `platform.target` (a `Flut5Target`: `web`,
   `android`, `iOS`, `macOS`, `windows`, `linux`, `fuchsia`), `isWeb`,
