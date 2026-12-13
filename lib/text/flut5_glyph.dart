@@ -487,60 +487,28 @@ class Flut5GlyphSampler._() {
     double sampleFactor = 0.5,
     double simplifyThreshold = 0,
   }) {
-    final rawContours = <_SampledContour>[];
-    List<Flut5Vector>? currentPoints;
-    bool currentClosed = false;
-    bool currentHasCurve = false;
-    double curX = 0, curY = 0;
+    final contours = <List<Flut5Vector>>[];
+    final outline = _Polyline();
     final baseStep = 3.0 / sampleFactor;
 
-    void finishCurrent() {
-      final points = currentPoints;
-      if (points != null && points.isNotEmpty) {
-        rawContours.add(
-          _SampledContour(
-            points: points,
-            closed: currentClosed,
-            hasCurve: currentHasCurve,
-          ),
-        );
-      }
-      currentPoints = null;
-      currentClosed = false;
-      currentHasCurve = false;
+    void finishContour({required bool closed}) {
+      if (outline.isEmpty) return;
+      contours.add(outline.resample(baseStep, closed: closed));
+      outline.clear();
     }
 
     for (final cmd in commands) {
+      // Only a move starts a contour; whatever follows a close is ignored
+      // until the next one.
+      if (outline.isEmpty && cmd is! MoveToCommand) continue;
       switch (cmd) {
         case MoveToCommand(:final x, :final y):
-          finishCurrent();
-          currentPoints = <Flut5Vector>[Flut5Vector(x, y)];
-          curX = x;
-          curY = y;
+          finishContour(closed: false);
+          outline.start(x, y);
         case LineToCommand(:final x, :final y):
-          final points = currentPoints;
-          if (points == null) continue;
-          _appendPoint(points, x, y);
-          curX = x;
-          curY = y;
+          outline.lineTo(x, y);
         case QuadToCommand(:final cx, :final cy, :final x, :final y):
-          final points = currentPoints;
-          if (points == null) continue;
-          currentHasCurve = true;
-          final sx = curX, sy = curY;
-          _appendCurvePolyline(
-            out: points,
-            evalX: (t) {
-              final mt = 1.0 - t;
-              return mt * mt * sx + 2 * mt * t * cx + t * t * x;
-            },
-            evalY: (t) {
-              final mt = 1.0 - t;
-              return mt * mt * sy + 2 * mt * t * cy + t * t * y;
-            },
-          );
-          curX = x;
-          curY = y;
+          outline.quadTo(cx, cy, x, y);
         case CubicToCommand(
           :final cx1,
           :final cy1,
@@ -549,51 +517,12 @@ class Flut5GlyphSampler._() {
           :final x,
           :final y,
         ):
-          final points = currentPoints;
-          if (points == null) continue;
-          currentHasCurve = true;
-          final sx = curX, sy = curY;
-          _appendCurvePolyline(
-            out: points,
-            evalX: (t) {
-              final mt = 1.0 - t;
-              final mt2 = mt * mt;
-              final t2 = t * t;
-              return mt2 * mt * sx +
-                  3 * mt2 * t * cx1 +
-                  3 * mt * t2 * cx2 +
-                  t2 * t * x;
-            },
-            evalY: (t) {
-              final mt = 1.0 - t;
-              final mt2 = mt * mt;
-              final t2 = t * t;
-              return mt2 * mt * sy +
-                  3 * mt2 * t * cy1 +
-                  3 * mt * t2 * cy2 +
-                  t2 * t * y;
-            },
-          );
-          curX = x;
-          curY = y;
+          outline.cubicTo(cx1, cy1, cx2, cy2, x, y);
         case CloseCommand():
-          currentClosed = true;
-          finishCurrent();
+          finishContour(closed: true);
       }
     }
-    finishCurrent();
-
-    final contours = <List<Flut5Vector>>[];
-    for (final contour in rawContours) {
-      contours.add(
-        _resampleContour(
-          contour.points,
-          closed: contour.closed,
-          hasCurve: contour.hasCurve,
-          baseStep: baseStep,
-        ),
-      );
-    }
+    finishContour(closed: false);
 
     if (simplifyThreshold > 0) {
       for (int i = 0; i < contours.length; i++) {
@@ -628,101 +557,154 @@ class Flut5GlyphSampler._() {
     out.add(pts.last);
     return out;
   }
-
-  // ── Helpers ─────────────────────────────────────────────────────────
-
-  static double _dist(double x1, double y1, double x2, double y2) {
-    final dx = x2 - x1;
-    final dy = y2 - y1;
-    return math.sqrt(dx * dx + dy * dy);
-  }
-
-  static void _appendPoint(List<Flut5Vector> out, double x, double y) {
-    final last = out.last;
-    if (_dist(last.x, last.y, x, y) > 0) {
-      out.add(Flut5Vector(x, y));
-    }
-  }
-
-  static void _appendCurvePolyline({
-    required List<Flut5Vector> out,
-    required double Function(double t) evalX,
-    required double Function(double t) evalY,
-  }) {
-    const lutSize = 64;
-    for (int i = 1; i <= lutSize; i++) {
-      final t = i / lutSize;
-      _appendPoint(out, evalX(t), evalY(t));
-    }
-  }
-
-  static List<Flut5Vector> _resampleContour(
-    List<Flut5Vector> points, {
-    required bool closed,
-    required bool hasCurve,
-    required double baseStep,
-  }) {
-    if (points.isEmpty) return const [];
-    if (points.length == 1) {
-      final p = points.first;
-      return [Flut5Vector(p.x, p.y)];
-    }
-
-    final segmentCount = closed ? points.length : points.length - 1;
-    final segmentLengths = List<double>.filled(segmentCount, 0);
-    var totalLen = 0.0;
-    for (int i = 0; i < segmentCount; i++) {
-      final a = points[i];
-      final b = i == points.length - 1 ? points.first : points[i + 1];
-      final len = _dist(a.x, a.y, b.x, b.y);
-      segmentLengths[i] = len;
-      totalLen += len;
-    }
-
-    if (totalLen <= 0) {
-      final p = points.first;
-      return [Flut5Vector(p.x, p.y)];
-    }
-
-    final requestedCount = closed
-        ? (totalLen / baseStep).ceil()
-        : (totalLen / baseStep).ceil() + 1;
-    final minCount = closed ? (hasCurve ? 8 : 4) : 2;
-    final sampleCount = math
-        .max(requestedCount, minCount)
-        .clamp(1, maxPointsPerContour);
-
-    final out = <Flut5Vector>[];
-    var segmentIndex = 0;
-    var segmentStartLen = 0.0;
-    for (int i = 0; i < sampleCount; i++) {
-      final targetLen = closed
-          ? totalLen * i / sampleCount
-          : totalLen * i / (sampleCount - 1);
-
-      while (segmentIndex < segmentLengths.length - 1 &&
-          segmentStartLen + segmentLengths[segmentIndex] < targetLen) {
-        segmentStartLen += segmentLengths[segmentIndex];
-        segmentIndex++;
-      }
-
-      final a = points[segmentIndex];
-      final b = segmentIndex == points.length - 1
-          ? points.first
-          : points[segmentIndex + 1];
-      final segLen = segmentLengths[segmentIndex];
-      final t = segLen > 0 ? (targetLen - segmentStartLen) / segLen : 0.0;
-      out.add(Flut5Vector(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
-    }
-    return out;
-  }
 }
 
-class const _SampledContour({
-  required final List<Flut5Vector> points,
-  required final bool closed,
-  required final bool hasCurve,
-});
+/// One contour as a chain of short straight lines, its curves already split
+/// up, on the way to evenly spaced points.
+///
+/// Keeps plain numbers in lists that grow once and are used for contour after
+/// contour: a glyph has well over a thousand of these corners, and they are
+/// only needed for a moment.
+final class _Polyline() {
+  /// How many lines a curve is split into.
+  static const int _linesPerCurve = 64;
+
+  Float64List _x = Float64List(256);
+  Float64List _y = Float64List(256);
+  int _count = 0;
+  bool _hasCurve = false;
+
+  // Where the last command ended.
+  double _penX = 0, _penY = 0;
+
+  bool get isEmpty => _count == 0;
+
+  void clear() {
+    _count = 0;
+    _hasCurve = false;
+  }
+
+  void start(double x, double y) {
+    clear();
+    _append(x, y);
+    _penX = x;
+    _penY = y;
+  }
+
+  void lineTo(double x, double y) {
+    _appendNew(x, y);
+    _penX = x;
+    _penY = y;
+  }
+
+  void quadTo(double cx, double cy, double x, double y) {
+    _hasCurve = true;
+    final startX = _penX, startY = _penY;
+    for (var i = 1; i <= _linesPerCurve; i++) {
+      final t = i / _linesPerCurve;
+      final mt = 1.0 - t;
+      _appendNew(
+        mt * mt * startX + 2 * mt * t * cx + t * t * x,
+        mt * mt * startY + 2 * mt * t * cy + t * t * y,
+      );
+    }
+    _penX = x;
+    _penY = y;
+  }
+
+  void cubicTo(
+    double cx1,
+    double cy1,
+    double cx2,
+    double cy2,
+    double x,
+    double y,
+  ) {
+    _hasCurve = true;
+    final startX = _penX, startY = _penY;
+    for (var i = 1; i <= _linesPerCurve; i++) {
+      final t = i / _linesPerCurve;
+      final mt = 1.0 - t;
+      final mt2 = mt * mt;
+      final t2 = t * t;
+      _appendNew(
+        mt2 * mt * startX + 3 * mt2 * t * cx1 + 3 * mt * t2 * cx2 + t2 * t * x,
+        mt2 * mt * startY + 3 * mt2 * t * cy1 + 3 * mt * t2 * cy2 + t2 * t * y,
+      );
+    }
+    _penX = x;
+    _penY = y;
+  }
+
+  /// Adds the corner ([x], [y]) unless it repeats the last one.
+  void _appendNew(double x, double y) {
+    final dx = x - _x[_count - 1];
+    final dy = y - _y[_count - 1];
+    if (dx * dx + dy * dy > 0) _append(x, y);
+  }
+
+  void _append(double x, double y) {
+    if (_count == _x.length) {
+      _x = Float64List(_count * 2)..setRange(0, _count, _x);
+      _y = Float64List(_count * 2)..setRange(0, _count, _y);
+    }
+    _x[_count] = x;
+    _y[_count] = y;
+    _count++;
+  }
+
+  /// Points along the contour, [baseStep] apart or a little less so that they
+  /// come out even. A [closed] contour also gets points on the line back to
+  /// its start, and doesn't repeat the first point.
+  List<Flut5Vector> resample(double baseStep, {required bool closed}) {
+    if (_count == 1) return [Flut5Vector(_x[0], _y[0])];
+
+    final lineCount = closed ? _count : _count - 1;
+    final lengths = Float64List(lineCount);
+    var totalLength = 0.0;
+    for (var i = 0; i < lineCount; i++) {
+      final next = i == _count - 1 ? 0 : i + 1;
+      final dx = _x[next] - _x[i];
+      final dy = _y[next] - _y[i];
+      final length = math.sqrt(dx * dx + dy * dy);
+      lengths[i] = length;
+      totalLength += length;
+    }
+    if (totalLength <= 0) return [Flut5Vector(_x[0], _y[0])];
+
+    final requestedCount = closed
+        ? (totalLength / baseStep).ceil()
+        : (totalLength / baseStep).ceil() + 1;
+    final minCount = closed ? (_hasCurve ? 8 : 4) : 2;
+    final sampleCount = math.min(
+      math.max(requestedCount, minCount),
+      Flut5GlyphSampler.maxPointsPerContour,
+    );
+
+    final points = <Flut5Vector>[];
+    var line = 0;
+    var lineStart = 0.0;
+    for (var i = 0; i < sampleCount; i++) {
+      final target = closed
+          ? totalLength * i / sampleCount
+          : totalLength * i / (sampleCount - 1);
+      while (line < lineCount - 1 && lineStart + lengths[line] < target) {
+        lineStart += lengths[line];
+        line++;
+      }
+      final next = line == _count - 1 ? 0 : line + 1;
+      final length = lengths[line];
+      final t = length > 0 ? (target - lineStart) / length : 0.0;
+      points.add(
+        Flut5Vector(
+          _x[line] + (_x[next] - _x[line]) * t,
+          _y[line] + (_y[next] - _y[line]) * t,
+        ),
+      );
+    }
+    return points;
+  }
+}
 
 // ── CFF / Type 2 charstring interpreter ──────────────────────────────
 
