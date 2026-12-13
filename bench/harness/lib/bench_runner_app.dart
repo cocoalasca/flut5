@@ -380,11 +380,26 @@ class _BenchHostSketch({
     }
   }
 
+  /// Waits until skwasm's render worker has drawn every frame. It answers in
+  /// order, and the frame after the one it is busy with is handed to it last.
+  Future<void> _waitForRenderWorker() async {
+    for (var i = 0; i < 3; i++) {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(1, 1);
+      await image.toByteData();
+      image.dispose();
+      picture.dispose();
+    }
+  }
+
   Future<void> _captureReference(String name) async {
     if (config.captureMode == 'cdp') {
       // Wait for skwasm worker presentation, then ask CDP driver to capture
       // the exact RepaintBoundary rect at full DPR.
       await SchedulerBinding.instance.endOfFrame;
+      await _waitForRenderWorker();
       await Future<void>.delayed(const Duration(milliseconds: 120));
       final box = repaintKey.currentContext?.findRenderObject() as RenderBox?;
       if (box == null) {
