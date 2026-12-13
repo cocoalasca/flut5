@@ -175,7 +175,9 @@ final class Flut5GlyphGrid._() {
     }
     final quarters = (device * Flut5TextCache.subpixelPhases + 0.5).floor();
     phase = quarters & (Flut5TextCache.subpixelPhases - 1);
-    final whole = quarters >> 2;
+    // Not a shift: compiled to JavaScript, that makes a large positive number
+    // of a negative one, and glyphs left of the canvas would be gone.
+    final whole = (quarters - phase) / Flut5TextCache.subpixelPhases;
     return whole * _deviceToCanvas - _originX;
   }
 
