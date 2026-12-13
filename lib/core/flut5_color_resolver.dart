@@ -305,14 +305,14 @@ int? _parseHex(String s, int offset, int digits) {
       final r = _hexDigit(s.codeUnitAt(offset));
       final g = _hexDigit(s.codeUnitAt(offset + 1));
       final b = _hexDigit(s.codeUnitAt(offset + 2));
-      if ((r | g | b) < 0) return null;
+      if ((r | g | b) >= _noHexDigit) return null;
       return flut5PackArgb(255, r * 17, g * 17, b * 17);
     case 4:
       final r = _hexDigit(s.codeUnitAt(offset));
       final g = _hexDigit(s.codeUnitAt(offset + 1));
       final b = _hexDigit(s.codeUnitAt(offset + 2));
       final a = _hexDigit(s.codeUnitAt(offset + 3));
-      if ((r | g | b | a) < 0) return null;
+      if ((r | g | b | a) >= _noHexDigit) return null;
       return flut5PackArgb(a * 17, r * 17, g * 17, b * 17);
     case 6:
       final r1 = _hexDigit(s.codeUnitAt(offset));
@@ -321,7 +321,7 @@ int? _parseHex(String s, int offset, int digits) {
       final g2 = _hexDigit(s.codeUnitAt(offset + 3));
       final b1 = _hexDigit(s.codeUnitAt(offset + 4));
       final b2 = _hexDigit(s.codeUnitAt(offset + 5));
-      if ((r1 | r2 | g1 | g2 | b1 | b2) < 0) return null;
+      if ((r1 | r2 | g1 | g2 | b1 | b2) >= _noHexDigit) return null;
       return flut5PackArgb(
         255,
         (r1 << 4) | r2,
@@ -337,7 +337,7 @@ int? _parseHex(String s, int offset, int digits) {
       final b2 = _hexDigit(s.codeUnitAt(offset + 5));
       final a1 = _hexDigit(s.codeUnitAt(offset + 6));
       final a2 = _hexDigit(s.codeUnitAt(offset + 7));
-      if ((r1 | r2 | g1 | g2 | b1 | b2 | a1 | a2) < 0) return null;
+      if ((r1 | r2 | g1 | g2 | b1 | b2 | a1 | a2) >= _noHexDigit) return null;
       return flut5PackArgb(
         (a1 << 4) | a2,
         (r1 << 4) | r2,
@@ -349,11 +349,16 @@ int? _parseHex(String s, int offset, int digits) {
   }
 }
 
+/// What [_hexDigit] returns for any other character. Above every digit, also
+/// once it is combined with some. Not negative: `|` makes a negative number a
+/// large positive one in a browser.
+const int _noHexDigit = 16;
+
 int _hexDigit(int c) {
   if (c >= 0x30 && c <= 0x39) return c - 0x30; // '0'..'9'
   if (c >= 0x41 && c <= 0x46) return c - 0x37; // 'A'..'F'
   if (c >= 0x61 && c <= 0x66) return c - 0x57; // 'a'..'f'
-  return -1;
+  return _noHexDigit;
 }
 
 int? _parseRgbFunction(String raw, int start, int end) {
