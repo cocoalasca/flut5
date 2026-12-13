@@ -132,7 +132,7 @@ void _rubParticles(
       (radiusA > 0 ? 2 * inverseMassA : 0) +
       (radiusB > 0 ? 2 * inverseMassB : 0);
   final maxImpulse = friction * normalImpulse;
-  final impulse = (-slip / slipPerImpulse).clamp(-maxImpulse, maxImpulse);
+  final impulse = _within(maxImpulse, -slip / slipPerImpulse);
 
   velocityA
     ..x -= tangentX * impulse * inverseMassA
@@ -169,7 +169,7 @@ void _rubAgainstEdge(
   // A solid disc against an immovable wall: a third of the slip comes off
   // its speed, two thirds off its spin.
   final maxChange = friction * normalSpeedChange;
-  final speedChange = (-slip / 3).clamp(-maxChange, maxChange);
+  final speedChange = _within(maxChange, -slip / 3);
   velocity[along] += speedChange;
   particle.angularVelocity += 2 * spinDirection * speedChange / radius;
 }

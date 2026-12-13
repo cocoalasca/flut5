@@ -334,10 +334,12 @@ mixin _PhysicsPolygons {
   ///    the shortest way out: its normal, and how deep it sinks.
   /// 3. **Where?** [_findContactPoints] clips the edge that hit it.
   void _collidePolygonPair(_PolygonShape a, _PolygonShape b) {
-    final (edgeA, separationA) = _shallowestEdge(a, b);
+    final separationA = _findShallowestEdge(a, b);
     if (separationA > 0) return;
-    final (edgeB, separationB) = _shallowestEdge(b, a);
+    final edgeA = _shallowestEdge;
+    final separationB = _findShallowestEdge(b, a);
     if (separationB > 0) return;
+    final edgeB = _shallowestEdge;
 
     final referenceIsB = separationB > separationA + _referenceTolerance;
     final reference = referenceIsB ? b : a;
@@ -359,30 +361,35 @@ mixin _PhysicsPolygons {
     _notifyCollision(a.polygon, b.polygon, nx, ny, 0.0, overlap);
   }
 
-  /// The edge of [shape] that [other] sinks into least, and how far: for
-  /// each edge, how far [other]'s deepest corner lies outside it (negative
-  /// = behind it). A positive answer means a gap — they don't touch — and
-  /// the search stops there.
-  (int, double) _shallowestEdge(_PolygonShape shape, _PolygonShape other) {
-    var bestEdge = 0;
+  /// The edge [_findShallowestEdge] found last.
+  int _shallowestEdge = 0;
+
+  /// Finds the edge of [shape] that [other] sinks into least, kept in
+  /// [_shallowestEdge], and returns how far: for each edge, how far
+  /// [other]'s deepest corner lies outside it (negative = behind it). A
+  /// positive answer means a gap — they don't touch — and the search stops
+  /// there.
+  double _findShallowestEdge(_PolygonShape shape, _PolygonShape other) {
+    final cornerX = shape.cornerX, cornerY = shape.cornerY;
+    final normalsX = shape.normalX, normalsY = shape.normalY;
+    final otherX = other.cornerX, otherY = other.cornerY;
     var bestSeparation = double.negativeInfinity;
-    for (var i = 0; i < shape.count; i++) {
-      final normalX = shape.normalX[i], normalY = shape.normalY[i];
-      final edgeX = shape.cornerX[i], edgeY = shape.cornerY[i];
+    for (var i = 0; i < cornerX.length; i++) {
+      final normalX = normalsX[i], normalY = normalsY[i];
+      final edgeX = cornerX[i], edgeY = cornerY[i];
       var deepest = double.infinity;
-      for (var j = 0; j < other.count; j++) {
+      for (var j = 0; j < otherX.length; j++) {
         final outside =
-            normalX * (other.cornerX[j] - edgeX) +
-            normalY * (other.cornerY[j] - edgeY);
+            normalX * (otherX[j] - edgeX) + normalY * (otherY[j] - edgeY);
         if (outside < deepest) deepest = outside;
       }
-      if (deepest > 0) return (i, deepest);
+      if (deepest > 0) return deepest;
       if (deepest > bestSeparation) {
         bestSeparation = deepest;
-        bestEdge = i;
+        _shallowestEdge = i;
       }
     }
-    return (bestEdge, bestSeparation);
+    return bestSeparation;
   }
 
   /// Fills [_manifold] with where [incident] touches [reference]'s
@@ -464,21 +471,23 @@ mixin _PhysicsPolygons {
   ) {
     final centerX = particle.position.x, centerY = particle.position.y;
     final radius = particle.radius;
+    final cornerX = shape.cornerX, cornerY = shape.cornerY;
+    final normalsX = shape.normalX, normalsY = shape.normalY;
 
     var nearestEdge = 0;
     var outside = double.negativeInfinity;
-    for (var i = 0; i < shape.count; i++) {
+    for (var i = 0; i < cornerX.length; i++) {
       final distance =
-          shape.normalX[i] * (centerX - shape.cornerX[i]) +
-          shape.normalY[i] * (centerY - shape.cornerY[i]);
+          normalsX[i] * (centerX - cornerX[i]) +
+          normalsY[i] * (centerY - cornerY[i]);
       if (distance > radius) return; // the whole circle is past this edge
       if (distance > outside) {
         outside = distance;
         nearestEdge = i;
       }
     }
-    final edgeNormalX = shape.normalX[nearestEdge];
-    final edgeNormalY = shape.normalY[nearestEdge];
+    final edgeNormalX = normalsX[nearestEdge];
+    final edgeNormalY = normalsY[nearestEdge];
 
     if (outside <= 0) {
       // Center inside: push it out through the nearest edge.
@@ -490,15 +499,19 @@ mixin _PhysicsPolygons {
           radius - outside,
         );
     } else {
-      final edgeEnd = (nearestEdge + 1) % shape.count;
-      final startX = shape.cornerX[nearestEdge];
-      final startY = shape.cornerY[nearestEdge];
-      final edgeX = shape.cornerX[edgeEnd] - startX;
-      final edgeY = shape.cornerY[edgeEnd] - startY;
-      final along =
-          (((centerX - startX) * edgeX + (centerY - startY) * edgeY) /
-                  (edgeX * edgeX + edgeY * edgeY))
-              .clamp(0.0, 1.0);
+      final edgeEnd = nearestEdge + 1 == cornerX.length ? 0 : nearestEdge + 1;
+      final startX = cornerX[nearestEdge];
+      final startY = cornerY[nearestEdge];
+      final edgeX = cornerX[edgeEnd] - startX;
+      final edgeY = cornerY[edgeEnd] - startY;
+      var along =
+          ((centerX - startX) * edgeX + (centerY - startY) * edgeY) /
+          (edgeX * edgeX + edgeY * edgeY);
+      if (along < 0) {
+        along = 0;
+      } else if (along > 1) {
+        along = 1;
+      }
       final closestX = startX + edgeX * along;
       final closestY = startY + edgeY * along;
       final offsetX = centerX - closestX, offsetY = centerY - closestY;
@@ -591,8 +604,15 @@ final class _PolygonShape(var Flut5PhysicsPolygon polygon) {
     _measure();
   }
 
-  late Float64List cornerX, cornerY, normalX, normalY;
-  late Float64List _localNormalX, _localNormalY;
+  static final Float64List _unmeasured = Float64List(0);
+
+  Float64List cornerX = _unmeasured, cornerY = _unmeasured;
+  Float64List normalX = _unmeasured, normalY = _unmeasured;
+
+  // The same before the polygon is moved and turned. They never change.
+  Float64List _localCornerX = _unmeasured, _localCornerY = _unmeasured;
+  Float64List _localNormalX = _unmeasured, _localNormalY = _unmeasured;
+
   double minX = 0, minY = 0, maxX = 0, maxY = 0;
   int index = 0;
   double _lastX = double.nan;
@@ -609,8 +629,8 @@ final class _PolygonShape(var Flut5PhysicsPolygon polygon) {
     _measure();
   }
 
-  /// Sizes the lists for [polygon] and works out its edge normals before
-  /// rotation, which never change.
+  /// Sizes the lists for [polygon] and works out its corners and edge normals
+  /// before rotation.
   void _measure() {
     final local = polygon.localCorners;
     final count = local.length;
@@ -618,10 +638,14 @@ final class _PolygonShape(var Flut5PhysicsPolygon polygon) {
     cornerY = Float64List(count);
     normalX = Float64List(count);
     normalY = Float64List(count);
+    _localCornerX = Float64List(count);
+    _localCornerY = Float64List(count);
     _localNormalX = Float64List(count);
     _localNormalY = Float64List(count);
     for (var i = 0; i < count; i++) {
       final start = local[i], end = local[(i + 1) % count];
+      _localCornerX[i] = start.x;
+      _localCornerY[i] = start.y;
       final edgeX = end.x - start.x, edgeY = end.y - start.y;
       final length = math.sqrt(edgeX * edgeX + edgeY * edgeY);
       // Corners run clockwise on screen, so the edge turned a quarter
@@ -635,46 +659,56 @@ final class _PolygonShape(var Flut5PhysicsPolygon polygon) {
   /// Skips all work when position and angle haven't changed (e.g. static or
   /// resting bodies) and avoids trig when [polygon.angle] is 0.
   void refresh() {
-    final centerX = polygon.position.x, centerY = polygon.position.y;
+    final position = polygon.position;
+    final centerX = position.x, centerY = position.y;
     final angle = polygon.angle;
     if (centerX == _lastX && centerY == _lastY && angle == _lastAngle) return;
     _lastX = centerX;
     _lastY = centerY;
     _lastAngle = angle;
 
-    final local = polygon.localCorners;
-    minX = minY = double.infinity;
-    maxX = maxY = double.negativeInfinity;
+    final cornerX = this.cornerX, cornerY = this.cornerY;
+    final localCornerX = _localCornerX, localCornerY = _localCornerY;
+    final count = cornerX.length;
+    var minX = double.infinity, minY = double.infinity;
+    var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
     if (angle == 0.0) {
       for (var i = 0; i < count; i++) {
-        final corner = local[i];
-        final x = centerX + corner.x;
-        final y = centerY + corner.y;
+        final x = centerX + localCornerX[i];
+        final y = centerY + localCornerY[i];
         cornerX[i] = x;
         cornerY[i] = y;
-        normalX[i] = _localNormalX[i];
-        normalY[i] = _localNormalY[i];
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
-      return;
+      normalX.setAll(0, _localNormalX);
+      normalY.setAll(0, _localNormalY);
+    } else {
+      final normalX = this.normalX, normalY = this.normalY;
+      final localNormalX = _localNormalX, localNormalY = _localNormalY;
+      final cos = math.cos(angle), sin = math.sin(angle);
+      for (var i = 0; i < count; i++) {
+        final localX = localCornerX[i], localY = localCornerY[i];
+        final x = centerX + localX * cos - localY * sin;
+        final y = centerY + localX * sin + localY * cos;
+        cornerX[i] = x;
+        cornerY[i] = y;
+        final outX = localNormalX[i], outY = localNormalY[i];
+        normalX[i] = outX * cos - outY * sin;
+        normalY[i] = outX * sin + outY * cos;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
     }
-    final cos = math.cos(angle), sin = math.sin(angle);
-    for (var i = 0; i < count; i++) {
-      final corner = local[i];
-      final x = centerX + corner.x * cos - corner.y * sin;
-      final y = centerY + corner.x * sin + corner.y * cos;
-      cornerX[i] = x;
-      cornerY[i] = y;
-      normalX[i] = _localNormalX[i] * cos - _localNormalY[i] * sin;
-      normalY[i] = _localNormalX[i] * sin + _localNormalY[i] * cos;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
+    this
+      ..minX = minX
+      ..minY = minY
+      ..maxX = maxX
+      ..maxY = maxY;
   }
 
   /// Whether the boxes around this shape and [other] overlap — a cheap

@@ -39,6 +39,14 @@ final class _ContactManifold() {
   /// slowly that a resting box creeps.
   static const int _frictionSlot = 2;
 
+  // The two bodies while [resolve] works on them: how easily they move and
+  // turn, and their speed and spin. The impulses change those here, dozens of
+  // times over; the bodies get the result at the end.
+  double _inverseMassA = 0, _inverseMassB = 0;
+  double _inverseInertiaA = 0, _inverseInertiaB = 0;
+  double _velocityAX = 0, _velocityAY = 0, _spinA = 0;
+  double _velocityBX = 0, _velocityBY = 0, _spinB = 0;
+
   // The contact's impulses as one small system of equations: a row per
   // contact point (the push along the normal) plus one for friction.
   final Float64List _matrix = Float64List(9);
@@ -102,86 +110,56 @@ final class _ContactManifold() {
     required PhysicsRotationMode rotationMode,
     required Flut5Vector gravity,
   }) {
-    final inverseMassA = a.inverseMass;
-    final inverseMassB = b.inverseMass;
-    if (inverseMassA + inverseMassB == 0) return; // nothing can move
-    final inverseInertiaA = _inverseInertia(a, rotationMode);
-    final inverseInertiaB = _inverseInertia(b, rotationMode);
+    _inverseMassA = a.inverseMass;
+    _inverseMassB = b.inverseMass;
+    if (_inverseMassA + _inverseMassB == 0) return; // nothing can move
+    _inverseInertiaA = _inverseInertia(a, rotationMode);
+    _inverseInertiaB = _inverseInertia(b, rotationMode);
+    _takeSpeeds(a, b);
 
     final restingSpeed = (gravity.x * normalX + gravity.y * normalY).abs();
     for (var k = 0; k < pointCount; k++) {
-      _preparePoint(
-        k,
-        a,
-        b,
-        inverseMassA,
-        inverseMassB,
-        inverseInertiaA,
-        inverseInertiaB,
-        restitution,
-        restingSpeed,
-      );
+      _preparePoint(k, a, b, restitution, restingSpeed);
     }
+    _prepareFriction(a, b);
 
-    _prepareFriction(
-      a,
-      b,
-      inverseMassA,
-      inverseMassB,
-      inverseInertiaA,
-      inverseInertiaB,
-    );
-
-    if (inverseMassA == 0 || inverseMassB == 0) {
-      _separateAndLevel(
-        a,
-        b,
-        inverseMassA,
-        inverseMassB,
-        inverseInertiaA,
-        inverseInertiaB,
-        pointCount == 1 ? 1 : _sweeps,
-      );
+    if (_inverseMassA == 0 || _inverseMassB == 0) {
+      _separateAndLevel(a, b, pointCount == 1 ? 1 : _sweeps);
     } else {
-      _liftApart(a, b, inverseMassA, inverseMassB);
+      _liftApart(a, b);
     }
 
     final withFriction = rotationMode == .physical && friction > 0;
-    final solved = _solveExactly(
-      a,
-      b,
-      inverseMassA,
-      inverseMassB,
-      inverseInertiaA,
-      inverseInertiaB,
-      withFriction ? friction : null,
-    );
-    if (solved) return;
-
-    for (var sweep = 0; sweep < _sweeps; sweep++) {
-      for (var k = 0; k < pointCount; k++) {
-        _pushAlongNormal(
-          k,
-          a,
-          b,
-          inverseMassA,
-          inverseMassB,
-          inverseInertiaA,
-          inverseInertiaB,
-        );
-      }
-      if (withFriction) {
-        _gripAlongTangent(
-          a,
-          b,
-          inverseMassA,
-          inverseMassB,
-          inverseInertiaA,
-          inverseInertiaB,
-          friction,
-        );
+    if (!_solveExactly(withFriction ? friction : null)) {
+      for (var sweep = 0; sweep < _sweeps; sweep++) {
+        for (var k = 0; k < pointCount; k++) {
+          _pushAlongNormal(k);
+        }
+        if (withFriction) _gripAlongTangent(friction);
       }
     }
+    _returnSpeeds(a, b);
+  }
+
+  void _takeSpeeds(Flut5PhysicsRigidBody a, Flut5PhysicsRigidBody b) {
+    final velocityA = a.velocity, velocityB = b.velocity;
+    _velocityAX = velocityA.x;
+    _velocityAY = velocityA.y;
+    _spinA = a.angularVelocity;
+    _velocityBX = velocityB.x;
+    _velocityBY = velocityB.y;
+    _spinB = b.angularVelocity;
+  }
+
+  void _returnSpeeds(Flut5PhysicsRigidBody a, Flut5PhysicsRigidBody b) {
+    a.velocity
+      ..x = _velocityAX
+      ..y = _velocityAY;
+    a.angularVelocity = _spinA;
+    b.velocity
+      ..x = _velocityBX
+      ..y = _velocityBY;
+    b.angularVelocity = _spinB;
   }
 
   /// Solves every impulse of the contact at once — the push at each point
@@ -195,17 +173,11 @@ final class _ContactManifold() {
   /// creeps sideways. When the exact answer isn't physical — a corner
   /// lifting off, or a box sliding — [resolve] falls back to sweeps, which
   /// handle those limits.
-  bool _solveExactly(
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
-    double? friction,
-  ) {
+  bool _solveExactly(double? friction) {
     final rows = pointCount + (friction != null ? 1 : 0);
-    final invMassSum = inverseMassA + inverseMassB;
+    final inverseInertiaA = _inverseInertiaA;
+    final inverseInertiaB = _inverseInertiaB;
+    final invMassSum = _inverseMassA + _inverseMassB;
     for (var i = 0; i < rows; i++) {
       final slotI = _slotOf(i);
       final dirIX = _directionX(i), dirIY = _directionY(i);
@@ -228,7 +200,7 @@ final class _ContactManifold() {
         _matrix[i * 3 + j] = val;
         _matrix[j * 3 + i] = val;
       }
-      final speed = _relativeSpeed(slotI, a, b, dirIX, dirIY);
+      final speed = _relativeSpeed(slotI, dirIX, dirIY);
       _rightSide[i] = i < pointCount ? _bounceSpeed[i] - speed : -speed;
     }
     if (!_solveSystem(rows)) return false;
@@ -246,14 +218,8 @@ final class _ContactManifold() {
     for (var i = 0; i < rows; i++) {
       _applyImpulse(
         _slotOf(i),
-        a,
-        b,
         _directionX(i) * _solution[i],
         _directionY(i) * _solution[i],
-        inverseMassA,
-        inverseMassB,
-        inverseInertiaA,
-        inverseInertiaB,
       );
     }
     return true;
@@ -314,10 +280,6 @@ final class _ContactManifold() {
     int k,
     Flut5PhysicsRigidBody a,
     Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
     double restitution,
     double restingSpeed,
   ) {
@@ -325,17 +287,9 @@ final class _ContactManifold() {
     _armAY[k] = pointY[k] - a.position.y;
     _armBX[k] = pointX[k] - b.position.x;
     _armBY[k] = pointY[k] - b.position.y;
-    _normalMass[k] = _massAlong(
-      k,
-      normalX,
-      normalY,
-      inverseMassA,
-      inverseMassB,
-      inverseInertiaA,
-      inverseInertiaB,
-    );
+    _normalMass[k] = _massAlong(k, normalX, normalY);
 
-    final approachSpeed = -_relativeSpeed(k, a, b, normalX, normalY);
+    final approachSpeed = -_relativeSpeed(k, normalX, normalY);
     _bounceSpeed[k] = approachSpeed > restingSpeed
         ? restitution * approachSpeed
         : 0;
@@ -344,14 +298,7 @@ final class _ContactManifold() {
 
   /// Sets up friction at the middle of the contact points (the point itself
   /// when there is one).
-  void _prepareFriction(
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
-  ) {
+  void _prepareFriction(Flut5PhysicsRigidBody a, Flut5PhysicsRigidBody b) {
     var middleX = pointX[0], middleY = pointY[0];
     if (pointCount == 2) {
       middleX = (middleX + pointX[1]) / 2;
@@ -361,37 +308,21 @@ final class _ContactManifold() {
     _armAY[_frictionSlot] = middleY - a.position.y;
     _armBX[_frictionSlot] = middleX - b.position.x;
     _armBY[_frictionSlot] = middleY - b.position.y;
-    _frictionMass = _massAlong(
-      _frictionSlot,
-      -normalY,
-      normalX,
-      inverseMassA,
-      inverseMassB,
-      inverseInertiaA,
-      inverseInertiaB,
-    );
+    _frictionMass = _massAlong(_frictionSlot, -normalY, normalX);
     _frictionImpulse = 0;
   }
 
   /// How much impulse it takes to change the speed at slot [k] along
   /// ([directionX], [directionY]) by 1: through both bodies' mass and, as
   /// the arm turns a push by `arm × direction`, through their spin.
-  double _massAlong(
-    int k,
-    double directionX,
-    double directionY,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
-  ) {
+  double _massAlong(int k, double directionX, double directionY) {
     final turnA = _armAX[k] * directionY - _armAY[k] * directionX;
     final turnB = _armBX[k] * directionY - _armBY[k] * directionX;
     return 1 /
-        (inverseMassA +
-            inverseMassB +
-            inverseInertiaA * turnA * turnA +
-            inverseInertiaB * turnB * turnB);
+        (_inverseMassA +
+            _inverseMassB +
+            _inverseInertiaA * turnA * turnA +
+            _inverseInertiaB * turnB * turnB);
   }
 
   /// Moves a body off a static one (the ground, a wall, a platform) until
@@ -404,12 +335,11 @@ final class _ContactManifold() {
   void _separateAndLevel(
     Flut5PhysicsRigidBody a,
     Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
     int sweeps,
   ) {
+    final inverseMassA = _inverseMassA, inverseMassB = _inverseMassB;
+    final inverseInertiaA = _inverseInertiaA;
+    final inverseInertiaB = _inverseInertiaB;
     // How far each body has been moved and turned so far.
     var moveAX = 0.0, moveAY = 0.0, turnA = 0.0;
     var moveBX = 0.0, moveBY = 0.0, turnB = 0.0;
@@ -451,12 +381,8 @@ final class _ContactManifold() {
   /// Moves two moving bodies apart along the normal by the deepest overlap,
   /// split by mass, without turning them. Levelling between two moving
   /// bodies feeds back through a stack and makes it rock harder.
-  void _liftApart(
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-  ) {
+  void _liftApart(Flut5PhysicsRigidBody a, Flut5PhysicsRigidBody b) {
+    final inverseMassA = _inverseMassA, inverseMassB = _inverseMassB;
     var deepest = depth[0];
     if (pointCount == 2 && depth[1] > deepest) deepest = depth[1];
     final move = deepest / (inverseMassA + inverseMassB);
@@ -471,111 +397,60 @@ final class _ContactManifold() {
   /// One sweep's impulse along the normal at point [k], so they leave at
   /// their bounce speed. The total over the sweeps never pulls them
   /// together: contacts only push.
-  void _pushAlongNormal(
-    int k,
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
-  ) {
-    final separatingSpeed = _relativeSpeed(k, a, b, normalX, normalY);
+  void _pushAlongNormal(int k) {
+    final separatingSpeed = _relativeSpeed(k, normalX, normalY);
+    final before = _normalImpulse[k];
     final wanted = (_bounceSpeed[k] - separatingSpeed) * _normalMass[k];
-    final total = math.max(_normalImpulse[k] + wanted, 0.0);
-    final impulse = total - _normalImpulse[k];
+    final total = math.max(before + wanted, 0.0);
+    final impulse = total - before;
     _normalImpulse[k] = total;
-    _applyImpulse(
-      k,
-      a,
-      b,
-      normalX * impulse,
-      normalY * impulse,
-      inverseMassA,
-      inverseMassB,
-      inverseInertiaA,
-      inverseInertiaB,
-    );
+    _applyImpulse(k, normalX * impulse, normalY * impulse);
   }
 
   /// One sweep's friction: an impulse across the normal, at the middle of
   /// the contact, that stops the surfaces sliding past each other — no
   /// stronger in total than [friction] times the push along the normal.
-  void _gripAlongTangent(
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
-    double friction,
-  ) {
+  void _gripAlongTangent(double friction) {
     final tangentX = -normalY, tangentY = normalX;
-    final slip = _relativeSpeed(_frictionSlot, a, b, tangentX, tangentY);
+    final slip = _relativeSpeed(_frictionSlot, tangentX, tangentY);
     final wanted = -slip * _frictionMass;
     var totalPush = _normalImpulse[0];
     if (pointCount == 2) totalPush += _normalImpulse[1];
     final limit = friction * totalPush;
-    final total = (_frictionImpulse + wanted).clamp(-limit, limit);
+    final total = _within(limit, _frictionImpulse + wanted);
     final impulse = total - _frictionImpulse;
     _frictionImpulse = total;
-    _applyImpulse(
-      _frictionSlot,
-      a,
-      b,
-      tangentX * impulse,
-      tangentY * impulse,
-      inverseMassA,
-      inverseMassB,
-      inverseInertiaA,
-      inverseInertiaB,
-    );
+    _applyImpulse(_frictionSlot, tangentX * impulse, tangentY * impulse);
   }
 
-  /// How fast [b]'s surface moves away from [a]'s at slot [k], along
-  /// ([directionX], [directionY]). A surface point moves with its body and
-  /// with its spin: `velocity + angularVelocity × arm`.
-  double _relativeSpeed(
-    int k,
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double directionX,
-    double directionY,
-  ) {
-    final spinA = a.angularVelocity, spinB = b.angularVelocity;
+  /// How fast the second body's surface moves away from the first's at slot
+  /// [k], along ([directionX], [directionY]). A surface point moves with its
+  /// body and with its spin: `velocity + angularVelocity × arm`.
+  double _relativeSpeed(int k, double directionX, double directionY) {
+    final spinA = _spinA, spinB = _spinB;
     final relativeX =
-        (b.velocity.x - spinB * _armBY[k]) - (a.velocity.x - spinA * _armAY[k]);
+        (_velocityBX - spinB * _armBY[k]) - (_velocityAX - spinA * _armAY[k]);
     final relativeY =
-        (b.velocity.y + spinB * _armBX[k]) - (a.velocity.y + spinA * _armAX[k]);
+        (_velocityBY + spinB * _armBX[k]) - (_velocityAY + spinA * _armAX[k]);
     return relativeX * directionX + relativeY * directionY;
   }
 
-  /// Applies the impulse ([impulseX], [impulseY]) at slot [k]: to [b] as
-  /// given, to [a] reversed. Each body's velocity changes by impulse / mass
-  /// and its spin by `arm × impulse` / moment of inertia.
-  void _applyImpulse(
-    int k,
-    Flut5PhysicsRigidBody a,
-    Flut5PhysicsRigidBody b,
-    double impulseX,
-    double impulseY,
-    double inverseMassA,
-    double inverseMassB,
-    double inverseInertiaA,
-    double inverseInertiaB,
-  ) {
-    a.velocity
-      ..x -= impulseX * inverseMassA
-      ..y -= impulseY * inverseMassA;
-    a.angularVelocity -=
-        inverseInertiaA * (_armAX[k] * impulseY - _armAY[k] * impulseX);
-    b.velocity
-      ..x += impulseX * inverseMassB
-      ..y += impulseY * inverseMassB;
-    b.angularVelocity +=
-        inverseInertiaB * (_armBX[k] * impulseY - _armBY[k] * impulseX);
+  /// Applies the impulse ([impulseX], [impulseY]) at slot [k]: to the second
+  /// body as given, to the first reversed. Each body's velocity changes by
+  /// impulse / mass and its spin by `arm × impulse` / moment of inertia.
+  void _applyImpulse(int k, double impulseX, double impulseY) {
+    _velocityAX -= impulseX * _inverseMassA;
+    _velocityAY -= impulseY * _inverseMassA;
+    _spinA -= _inverseInertiaA * (_armAX[k] * impulseY - _armAY[k] * impulseX);
+    _velocityBX += impulseX * _inverseMassB;
+    _velocityBY += impulseY * _inverseMassB;
+    _spinB += _inverseInertiaB * (_armBX[k] * impulseY - _armBY[k] * impulseX);
   }
 }
+
+/// [value], no further than [limit] from zero.
+double _within(double limit, double value) =>
+    value > limit ? limit : (value < -limit ? -limit : value);
 
 /// How much a push off-center changes [body]'s spin: `1 / moment of
 /// inertia`, or `0` when it must not turn — outside
