@@ -522,6 +522,184 @@ void main() {
       }
     });
 
+    test('a blur stays even however the canvas is turned', () async {
+      final disc = Flut5Image.fromUiImage(_discImage(30));
+      final drawings = <String, void Function(Flut5Engine e)>{
+        'an outline': (e) => e
+          ..noFill()
+          ..stroke(Colors.white)
+          ..strokeWeight(6)
+          ..blur(9)
+          ..circle(0, 0, 30),
+        'a fill': (e) => e
+          ..blur(9)
+          ..circle(0, 0, 30),
+        'an image': (e) => e
+          ..blur(9)
+          ..image(disc, -15, -15),
+        'the shadow of an image': (e) => e
+          ..shadow(0, 0, 16)
+          ..image(disc, -15, -15),
+        'a group': (e) => e
+          ..beginBlur(9)
+          ..circle(0, 0, 30)
+          ..endBlur(),
+        'a group without a blur': (e) => e
+          ..beginBlur(0)
+          ..circle(0, 0, 30)
+          ..endBlur(),
+      };
+      const sharp = {'the shadow of an image', 'a group without a blur'};
+      for (final drawing in drawings.entries) {
+        Future<Uint8List> drawn(double angle, {bool mirrored = false}) {
+          final e = filled()..angleMode = AngleMode.degrees;
+          e.translate(100, 100);
+          e.rotate(angle);
+          if (mirrored) e.scale(1, -1);
+          drawing.value(e);
+          // Drawn after it, so this shows what the blur leaves behind.
+          e
+            ..noBlur()
+            ..noShadow()
+            ..noStroke()
+            ..fill(Colors.white)
+            ..circle(80, 0, 8);
+          return _pixels((canvas) {
+            final saves = canvas.getSaveCount();
+            e.renderQueue.execute(canvas);
+            expect(canvas.getSaveCount(), saves);
+          });
+        }
+
+        final upright = await drawn(0);
+        for (final (angle, mirrored) in [
+          (20.0, false),
+          (45.0, false),
+          (45.0, true),
+          (90.0, false),
+          (200.0, false),
+          (310.0, true),
+        ]) {
+          final turned = await drawn(angle, mirrored: mirrored);
+          var worst = 0;
+          for (var y = 52; y < 148; y++) {
+            for (var x = 52; x < 148; x++) {
+              // Edges that stay sharp are sampled anew at every angle.
+              if (sharp.contains(drawing.key) &&
+                  (Offset(x + .5, y + .5) - const Offset(100, 100)).distance <
+                      17) {
+                continue;
+              }
+              final at = (y * 200 + x) * 4 + 3;
+              worst = math.max(worst, (turned[at] - upright[at]).abs());
+            }
+          }
+          expect(
+            worst,
+            lessThan(6),
+            reason: '${drawing.key} at $angle, mirrored $mirrored',
+          );
+          // The canvas is the same again after it.
+          final radians = angle * math.pi / 180;
+          final x = (100 + 80 * math.cos(radians)).round();
+          final y = (100 + 80 * math.sin(radians)).round();
+          expect(turned[(y * 200 + x) * 4 + 3], 255, reason: '$angle');
+        }
+      }
+    });
+
+    test('the shadow of a turned image grows along its own sides', () async {
+      const spread = 12.0;
+      final bar = Flut5Image.fromUiImage(_solidImage(60, 40));
+      for (final blur in [0.0, 16.0]) {
+        final sigma = blur > 0 ? Shadow.convertRadiusToSigma(blur) : 0.0;
+        for (final degrees in [0.0, 20.0, 45.0, 70.0, 90.0]) {
+          final turn = degrees * math.pi / 180;
+          final e = filled()
+            ..translate(100, 100)
+            ..rotate(turn)
+            // The image itself is off the picture, only its shadow is in it.
+            ..shadow(900, 0, blur, spread)
+            ..image(bar, -930, -20);
+          final p = await _pixels(e.renderQueue.execute);
+          var light = 0.0, along = 0.0, across = 0.0;
+          for (var y = 0; y < 200; y++) {
+            for (var x = 0; x < 200; x++) {
+              final a = p[(y * 200 + x) * 4 + 3] / 255;
+              final right = x - 99.5, down = y - 99.5;
+              light += a;
+              along +=
+                  a * _squared(right * math.cos(turn) + down * math.sin(turn));
+              across +=
+                  a * _squared(down * math.cos(turn) - right * math.sin(turn));
+            }
+          }
+          const width = 60 + 2 * spread, height = 40 + 2 * spread;
+          final wantAlong = math.sqrt(width * width / 12 + sigma * sigma);
+          final wantAcross = math.sqrt(height * height / 12 + sigma * sigma);
+          final reason = 'blur $blur at $degrees degrees';
+          expect(light / (width * height), closeTo(1, .05), reason: reason);
+          expect(
+            math.sqrt(along / light) / wantAlong,
+            closeTo(1, .045),
+            reason: reason,
+          );
+          expect(
+            math.sqrt(across / light) / wantAcross,
+            closeTo(1, .045),
+            reason: reason,
+          );
+        }
+      }
+    });
+
+    test('transforms inside of a group leave its blur alone', () async {
+      Future<Uint8List> drawn(void Function(Flut5Engine e) disc) {
+        final e = filled()..angleMode = AngleMode.degrees;
+        e.translate(100, 100);
+        e.beginBlur(9);
+        // Cast far off the picture. Under a shadow a shape is drawn on a
+        // transformed canvas rather than transformed itself.
+        e.shadow(900, 0, 0);
+        disc(e);
+        e.endBlur();
+        expect(items(e).whereType<TransformRenderItem>(), isNotEmpty);
+        return _pixels(e.renderQueue.execute);
+      }
+
+      final plain = await drawn((e) => e.circle(0, 0, 30));
+      for (final (name, disc) in <(String, void Function(Flut5Engine e))>[
+        (
+          'turned',
+          (e) => e
+            ..rotate(45)
+            ..circle(0, 0, 30),
+        ),
+        (
+          'larger',
+          (e) => e
+            ..scale(3)
+            ..circle(0, 0, 10),
+        ),
+        (
+          'turned one group further in',
+          (e) => e
+            ..beginBlur(0)
+            ..rotate(30)
+            ..circle(0, 0, 30)
+            ..endBlur(),
+        ),
+      ]) {
+        final pixels = await drawn(disc);
+        var worst = 0;
+        for (var at = 3; at < pixels.length; at += 4) {
+          worst = math.max(worst, (pixels[at] - plain[at]).abs());
+        }
+        // Impeller moves every layer to whole pixels.
+        expect(worst, lessThan(10), reason: name);
+      }
+    });
+
     test('edges soften instead of clamping, on both routes', () async {
       for (final make in [filled, outlined]) {
         final e = make()..blur(6);
@@ -534,6 +712,20 @@ void main() {
       }
     });
   });
+}
+
+/// A disc [size] pixels wide on nothing.
+ui.Image _discImage(int size) {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawCircle(
+    Offset(size / 2, size / 2),
+    size / 2,
+    Paint()..color = Colors.white,
+  );
+  final picture = recorder.endRecording();
+  final image = picture.toImageSync(size, size);
+  picture.dispose();
+  return image;
 }
 
 ui.Image _solidImage(int width, int height) {
@@ -558,6 +750,8 @@ Future<Uint8List> _pixels(void Function(Canvas) draw) async {
   picture.dispose();
   return data!.buffer.asUint8List();
 }
+
+double _squared(double value) => value * value;
 
 /// Abramowitz & Stegun 7.1.26 — |error| < 1.5e-7, far below a colour level.
 double _erf(double x) {

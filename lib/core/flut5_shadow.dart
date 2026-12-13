@@ -9,6 +9,7 @@ import '../text/flut5_text_cache.dart';
 import 'flut5_color_resolver.dart';
 import 'flut5_console.dart';
 import 'flut5_engine_colors.dart';
+import 'render/flut5_blur_layer.dart';
 import 'render/flut5_glyph_grid.dart';
 import 'render/flut5_render_queue.dart';
 import 'render/flut5_soft_fill.dart';
@@ -75,24 +76,30 @@ class Flut5ShadowSpec(
 
   final FilterQuality _textQuality = Flut5TextCache.instance.textBlitQuality;
 
-  /// Spread grows the glyphs by a morphological [ImageFilter.dilate], then
-  /// the blur softens them (CSS order). `null` when the shadow is neither.
-  late final ImageFilter? _silhouetteFilter = _buildSilhouetteFilter();
+  /// Spread grows the silhouette by a morphological [ImageFilter.dilate], then
+  /// the blur softens it (CSS order). `null` when the shadow is neither.
+  late final ImageFilter? _silhouetteFilter = switch ((_softens, _grows)) {
+    (final softens?, final grows?) => ImageFilter.compose(
+      outer: softens,
+      inner: grows,
+    ),
+    (final softens, final grows) => softens ?? grows,
+  };
 
-  ImageFilter? _buildSilhouetteFilter() {
-    final blurred = blur > 0
-        ? ImageFilter.blur(
-            sigmaX: _blurSigma,
-            sigmaY: _blurSigma,
-            tileMode: TileMode.decal,
-          )
-        : null;
-    if (spread <= 0) return blurred;
-    final dilate = ImageFilter.dilate(radiusX: spread, radiusY: spread);
-    return blurred == null
-        ? dilate
-        : ImageFilter.compose(outer: blurred, inner: dilate);
-  }
+  late final ImageFilter? _grows = spread > 0
+      ? ImageFilter.dilate(radiusX: spread, radiusY: spread)
+      : null;
+
+  late final ImageFilter? _softens = blur > 0
+      ? ImageFilter.blur(
+          sigmaX: _blurSigma,
+          sigmaY: _blurSigma,
+          tileMode: TileMode.decal,
+        )
+      : null;
+
+  /// How far [_silhouetteFilter] carries a silhouette, in logical pixels.
+  double get _reach => spread + (blur > 0 ? 3 * _blurSigma : 0);
 
   late final Paint _textBakePaint = Paint()
     ..imageFilter = _silhouetteFilter
@@ -110,7 +117,7 @@ class Flut5ShadowSpec(
       text,
       _textBakeKey,
       _textBakePaint,
-      spread + (blur > 0 ? 3 * _blurSigma : 0),
+      _reach,
     );
   }
 
@@ -156,9 +163,6 @@ class Flut5ShadowSpec(
     ..colorFilter = ColorFilter.mode(color, BlendMode.srcIn)
     ..filterQuality = FilterQuality.medium;
 
-  /// Layer paint for a soft image shadow drawn live, see [paintImage].
-  late final Paint _imageLayerPaint = Paint()..imageFilter = _silhouetteFilter;
-
   /// Draws the shadow of [src] of [image] laid out at [dst]. A bitmap's own
   /// alpha is the silhouette, so a transparent PNG casts a soft shadow shaped
   /// like its content rather than a rectangular blob.
@@ -173,7 +177,6 @@ class Flut5ShadowSpec(
       canvas.drawImageRect(image, src, at, imageTintPaint);
       return;
     }
-    final reach = spread + (blur > 0 ? 3 * _blurSigma : 0);
     final canvasScale = Flut5GlyphGrid.effectiveScaleFor(canvas);
     final baked = Flut5ImageShadows.silhouette(
       image: image,
@@ -182,12 +185,10 @@ class Flut5ShadowSpec(
       pixelRatio: Flut5TextCache.instance.pixelRatio * canvasScale,
       filterKey: (blur, spread),
       filter: filter,
-      reach: reach,
+      reach: _reach,
     );
     if (baked == null) {
-      canvas.saveLayer(at.inflate(reach + 2), _imageLayerPaint);
-      canvas.drawImageRect(image, src, at, imageTintPaint);
-      canvas.restore();
+      _filterImage(canvas, image, src, at);
       return;
     }
     canvas.drawImageRect(
@@ -201,6 +202,31 @@ class Flut5ShadowSpec(
       ),
       imageTintPaint,
     );
+  }
+
+  late final Paint _imageLayerPaint = Paint()..imageFilter = _silhouetteFilter;
+  late final Paint _growingLayerPaint = Paint()..imageFilter = _grows;
+  late final Paint? _softeningLayerPaint = blur > 0
+      ? (Paint()..imageFilter = _softens)
+      : null;
+
+  /// Draws [image] at [at] in the shadow's color, spread and blurred in a layer
+  /// on the way.
+  ///
+  /// A turned one takes a layer for each where [Flut5BlurLayer] has to turn the
+  /// canvas back for the blur: the spread has to follow the image's own sides.
+  void _filterImage(Canvas canvas, ui.Image image, Rect src, Rect at) {
+    final area = at.inflate(_reach + 2);
+    final apart = spread > 0 && Flut5BlurLayer.turnsBack(canvas);
+    Flut5BlurLayer.open(
+      canvas,
+      area,
+      apart ? _softeningLayerPaint : _imageLayerPaint,
+    );
+    if (apart) canvas.saveLayer(area, _growingLayerPaint);
+    canvas.drawImageRect(image, src, at, imageTintPaint);
+    if (apart) canvas.restore();
+    Flut5BlurLayer.close(canvas);
   }
 
   // One-entry memo for [strokeShadowPaint]. Specs are identity-stable across

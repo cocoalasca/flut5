@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../../../text/flut5_text_cache.dart';
+import '../flut5_blur_layer.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
 
@@ -46,14 +47,18 @@ class BlurRenderItem(
 
   @override
   void execute(Canvas canvas) {
-    canvas.saveLayer(_boundLayers ? _layerBounds(canvas) : null, layerPaint);
+    Flut5BlurLayer.open(
+      canvas,
+      _boundLayers ? _layerBounds(canvas) : null,
+      layerPaint,
+    );
     final text = _textInLayers;
     text?.openLayer();
     for (final item in items) {
       item.execute(canvas);
     }
     text?.closeLayer();
-    canvas.restore();
+    Flut5BlurLayer.close(canvas);
   }
 
   /// The text that has to know when it is drawn into a layer, where a layer is
@@ -129,14 +134,13 @@ class BlurBeginRenderItem(
   @override
   void execute(Canvas canvas) {
     final paint = layerPaint;
-    if (paint == null) {
-      canvas.save();
-    } else {
-      canvas.saveLayer(
-        BlurRenderItem._boundLayers ? _scopeLayerBounds(canvas) : null,
-        paint,
-      );
-    }
+    Flut5BlurLayer.open(
+      canvas,
+      paint != null && BlurRenderItem._boundLayers
+          ? _scopeLayerBounds(canvas)
+          : null,
+      paint,
+    );
     BlurRenderItem._textInLayers?.openLayer();
   }
 
@@ -156,6 +160,6 @@ class BlurEndRenderItem() extends Flut5RenderItem {
   @override
   void execute(Canvas canvas) {
     BlurRenderItem._textInLayers?.closeLayer();
-    canvas.restore();
+    Flut5BlurLayer.close(canvas);
   }
 }
