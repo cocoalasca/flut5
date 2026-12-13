@@ -20,6 +20,9 @@
   `beginBlur()` groups became streaks while they turned.
 * Fix `blur()` on a canvas stretched one way in the browser: filled shapes
   were blurred evenly instead of with the canvas.
+* Fix sharp corners of outlined shapes in native apps. Their tips went under a
+  shape or text drawn before them and were cut off in `beginPixelate()`
+  groups, and a shape with only its tip in a scroll area was missing there.
 * Fix glyphs that begin left of the canvas missing in the browser.
 * Fix invalid hex colours like `'#gggggg'` being drawn in white in the browser
   instead of being reported.

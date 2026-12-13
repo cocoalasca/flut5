@@ -888,6 +888,7 @@ class Flut5RenderQueue() {
     Rect? localBounds,
     bool oriented = true,
     bool mergesExactly = true,
+    bool sharp = true,
   }) {
     if (fill == null && stroke == null) return;
     stroke = _foldStroke(stroke);
@@ -906,6 +907,7 @@ class Flut5RenderQueue() {
       bounds,
       oriented: oriented,
       mergesExactly: mergesExactly,
+      sharp: sharp,
     ).addPath(path, Offset.zero, matrix4: _transformMatrix);
     _pendingShapeHasContent = true;
   }
@@ -1800,12 +1802,8 @@ class Flut5RenderQueue() {
   static double _pointPad(Paint paint) =>
       _apartClearance + paint.strokeWidth * 0.5 * math.sqrt2;
 
-  static double _linePad(Paint stroke) {
-    final reach = stroke.strokeJoin == StrokeJoin.miter
-        ? math.max(stroke.strokeMiterLimit, math.sqrt2)
-        : math.sqrt2;
-    return _apartClearance + stroke.strokeWidth * 0.5 * reach;
-  }
+  static double _linePad(Paint stroke) =>
+      _apartClearance + flut5StrokeReach(stroke, stroke.strokeWidth);
 
   /// Append a point to the auto-batch buffer. Consecutive calls with the same
   /// [paint] reference coalesce; a change in paint identity parks the open
@@ -2039,7 +2037,7 @@ class Flut5RenderQueue() {
       if (_stacks(_pendingShapeFill, paint)) {
         _pendingShapeBoxes.add(x1, y1, x2, y2);
       } else if (_openBatches.isNotEmpty) {
-        _keepsApart(_pendingShapeFill, paint); // sets the pad for this pair
+        _shapePad = _linePad(paint);
         _keepNewestShapeBox(x1, y1, x2, y2);
       }
       return;
@@ -2169,6 +2167,7 @@ class Flut5RenderQueue() {
           stroke,
           _wantsBox(fill, stroke, oriented) ? _foldBounds(rect) : null,
           oriented: oriented,
+          sharp: false,
         );
         path.moveTo(_foldX(rect.left, rect.top), _foldY(rect.left, rect.top));
         path.lineTo(_foldX(rect.right, rect.top), _foldY(rect.right, rect.top));
@@ -2191,6 +2190,7 @@ class Flut5RenderQueue() {
           localBounds: rrect.outerRect,
           oriented: rrect.width >= 0 && rrect.height >= 0,
           mergesExactly: false,
+          sharp: false,
         );
       }
       return;
@@ -2239,6 +2239,7 @@ class Flut5RenderQueue() {
         rrect.outerRect,
         oriented: rrect.width >= 0 && rrect.height >= 0,
         mergesExactly: false,
+        sharp: false,
       ).addRRect(rrect);
       if (_opensSoftBatch) _pendingSoft = _softRect(rect, rrect, fill);
     } else {
@@ -2248,6 +2249,7 @@ class Flut5RenderQueue() {
         stroke,
         rect,
         oriented: !_backwards(rect),
+        sharp: false,
         plainRect: true,
       );
       if (_opensSoftBatch) _pendingSoft = _softRect(rect, null, fill);
@@ -2294,6 +2296,7 @@ class Flut5RenderQueue() {
         _foldStroke(stroke),
         oval,
         mergesExactly: false,
+        sharp: false,
         circleRadius: r,
       );
       if (_circleRunOpen && identical(path, _pendingShapePath)) {
@@ -2351,6 +2354,7 @@ class Flut5RenderQueue() {
       stroke,
       oval,
       mergesExactly: false,
+      sharp: false,
       circleRadius: radius,
     );
     if (_circleRunOpen && identical(path, _pendingShapePath)) {
@@ -2380,6 +2384,7 @@ class Flut5RenderQueue() {
         localBounds: rect,
         oriented: !_backwards(rect),
         mergesExactly: false,
+        sharp: false,
       );
       return;
     }
@@ -2417,6 +2422,7 @@ class Flut5RenderQueue() {
       rect,
       oriented: !_backwards(rect),
       mergesExactly: false,
+      sharp: false,
     ).addOval(rect);
     if (_opensSoftBatch) _pendingSoft = _softEllipse(rect, fill);
     _pendingShapeHasContent = true;
@@ -2466,6 +2472,7 @@ class Flut5RenderQueue() {
         stroke,
         localBounds: rect,
         oriented: oriented,
+        sharp: useCenter,
       );
       return;
     }
@@ -2518,7 +2525,13 @@ class Flut5RenderQueue() {
       return;
     }
     // The whole oval's box: an arc and its pie slice both stay inside it.
-    final path = _beginShape(fill, stroke, rect, oriented: oriented);
+    final path = _beginShape(
+      fill,
+      stroke,
+      rect,
+      oriented: oriented,
+      sharp: useCenter,
+    );
     if (useCenter) {
       final cx = rect.left + rect.width * 0.5;
       final cy = rect.top + rect.height * 0.5;
@@ -3837,19 +3850,14 @@ class Flut5RenderQueue() {
   /// open shape batch, so this shape would go under it: it stays that way
   /// only if it lands on none of it, else the shapes and the text both go
   /// out first and the shape starts afresh on top.
-  void _keepShapesBeneathText(
-    Paint? fill,
-    Paint? stroke,
-    Rect? bounds,
-    bool mergesExactly,
-  ) {
+  void _keepShapesBeneathText(Rect? bounds, bool mergesExactly) {
     if (_restingTextCrossings > 0) _restingTextCrossings--;
     if (bounds == null || !_textMayCrossShapes) {
       _flushShapes();
       _flushText();
       return;
     }
-    if (_landsOnPendingText(fill, stroke, bounds)) {
+    if (_landsOnPendingText(bounds)) {
       if (++_fruitlessTextCrossings >= _fruitlessTextCrossingsLimit) {
         _fruitlessTextCrossings = 0;
         _restingTextCrossings = _restingTextCrossingCount;
@@ -3870,21 +3878,15 @@ class Flut5RenderQueue() {
     if (!mergesExactly || !_pendingMergesExactly) _flushShapes();
   }
 
-  bool _landsOnPendingText(Paint? fill, Paint? stroke, Rect bounds) {
+  bool _landsOnPendingText(Rect bounds) {
     final entries = _pendingTextEntries;
     for (var i = _textBoxesFiled; i < entries.length; i++) {
       final box = entries[i].inkBounds();
       _pendingTextBoxes.add(box.left, box.top, box.right, box.bottom);
     }
     _textBoxesFiled = entries.length;
-    _keepsApart(fill, stroke); // sets the pad for these paints
-    final pad = _apartPad;
-    return _pendingTextBoxes.overlaps(
-      math.min(bounds.left, bounds.right) - pad,
-      math.min(bounds.top, bounds.bottom) - pad,
-      math.max(bounds.left, bounds.right) + pad,
-      math.max(bounds.top, bounds.bottom) + pad,
-    );
+    final box = _grown(bounds, _shapePad);
+    return _pendingTextBoxes.overlaps(box.left, box.top, box.right, box.bottom);
   }
 
   void _flushText() {
@@ -4843,7 +4845,13 @@ class Flut5RenderQueue() {
   Paint? _apartFill;
   Paint? _apartStroke;
   bool _apartResult = false;
-  double _apartPad = 0;
+  double _bluntPad = 0;
+  double _sharpPad = 0;
+  double _tipReach = 0;
+
+  /// How far around the box of the shape or line being added others have to
+  /// stay clear of it.
+  double _shapePad = 0;
 
   /// True when shapes painted with [fill]/[stroke] may only share a batch
   /// with shapes they keep clear of — a translucent paint, which blends
@@ -4859,19 +4867,27 @@ class Flut5RenderQueue() {
       _apartResult =
           (fill != null && fill.color.a != 1.0) ||
           (stroke != null && stroke.color.a != 1.0);
-      var pad = _apartClearance;
+      var blunt = 0.0, sharp = 0.0, width = 0.0;
       if (stroke != null) {
-        // How far the stroke reaches past the outline: half its width, out
-        // to a miter's tip at sharp corners or a square cap's corner.
-        final reach = stroke.strokeJoin == StrokeJoin.miter
-            ? math.max(stroke.strokeMiterLimit, math.sqrt2)
-            : math.sqrt2;
-        pad += stroke.strokeWidth / 2 * reach;
+        width = stroke.strokeWidth;
+        blunt = flut5StrokeReach(stroke, width);
+        sharp = flut5StrokeReach(stroke, width, sharp: true);
       }
-      _apartPad = pad;
+      _bluntPad = _apartClearance + blunt;
+      _sharpPad = _apartClearance + sharp;
+      _tipReach = sharp - width / 2;
     }
     return _apartResult;
   }
+
+  /// [box] with [by] more on each side. Sorted first: a shape of negative size
+  /// has an inverted box, which growing would shrink.
+  static Rect _grown(Rect box, double by) => Rect.fromLTRB(
+    math.min(box.left, box.right) - by,
+    math.min(box.top, box.bottom) - by,
+    math.max(box.left, box.right) + by,
+    math.max(box.top, box.bottom) + by,
+  );
 
   /// True when [_beginShape] has to read the box of a shape painted with
   /// [fill]/[stroke] to batch it correctly.
@@ -4923,6 +4939,9 @@ class Flut5RenderQueue() {
   /// an older open batch, or share a batch that stays open; see the notes
   /// on [_openBatches].
   ///
+  /// [sharp] is whether it may have corners under 90 degrees: its outline
+  /// can then reach much further past its box ([flut5StrokeReach]).
+  ///
   /// A change of paint does not always open a new batch: the path returned
   /// may be an older open batch's.
   ///
@@ -4937,11 +4956,14 @@ class Flut5RenderQueue() {
     Rect? bounds, {
     bool oriented = true,
     bool mergesExactly = true,
+    bool sharp = true,
     double? circleRadius,
     bool plainRect = false,
   }) {
+    final apart = _keepsApart(fill, stroke);
+    _shapePad = sharp ? _sharpPad : _bluntPad;
     if (_pendingTextEntries.isNotEmpty) {
-      _keepShapesBeneathText(fill, stroke, bounds, mergesExactly);
+      _keepShapesBeneathText(bounds, mergesExactly);
     }
     if (_chunkWidth > 0) _limitBatchExtent(bounds, mergesExactly);
     if (_fillRunFill != null &&
@@ -4950,18 +4972,7 @@ class Flut5RenderQueue() {
     }
     final stacks = _stacks(fill, stroke);
     final unwound = fill != null && !oriented;
-    final apart = _keepsApart(fill, stroke);
-    if (apart) {
-      // Sorted first: a negative-size shape's box is inverted, and growing
-      // an inverted box shrinks it.
-      final b = bounds!;
-      bounds = Rect.fromLTRB(
-        math.min(b.left, b.right) - _apartPad,
-        math.min(b.top, b.bottom) - _apartPad,
-        math.max(b.left, b.right) + _apartPad,
-        math.max(b.top, b.bottom) + _apartPad,
-      );
-    }
+    if (apart) bounds = _grown(bounds!, _shapePad);
     // Nothing in its own batch that this shape has to be kept off.
     final plain = !stacks && !unwound && !apart;
     final reorders = mergesExactly || _reordersShapesWithOwnRenderer;
@@ -5013,11 +5024,16 @@ class Flut5RenderQueue() {
       if (!reorders) _newestStaysOpen = false;
     }
     if (_pendingShapeTracked) {
+      // The tips of this outline may reach further into a later shape than
+      // that one's own outline covers them.
+      final box = stacks && sharp && !apart
+          ? _grown(bounds!, _tipReach)
+          : bounds!;
       _pendingShapeBoxes.add(
-        bounds!.left,
-        bounds.top,
-        bounds.right,
-        bounds.bottom,
+        box.left,
+        box.top,
+        box.right,
+        box.bottom,
         marked: unwound,
       );
     } else if (_openBatches.isNotEmpty) {
@@ -5246,7 +5262,8 @@ class Flut5RenderQueue() {
   /// may be left out unless [_placesFills].
   void _openFillRun(Paint fill, Rect? bounds) {
     if (_pendingTextEntries.isNotEmpty) {
-      _keepShapesBeneathText(fill, null, bounds, true);
+      _shapePad = _apartClearance;
+      _keepShapesBeneathText(bounds, true);
     }
     if (_chunkWidth > 0) _limitBatchExtent(bounds, true);
     if (identical(fill, _fillRunFill)) return;
@@ -5498,8 +5515,7 @@ class Flut5RenderQueue() {
     final newest = _openBatches.length;
     _fileNewestShapeBoxes(newest);
 
-    // [_keepsApart] has just set the pad for these paints.
-    final pad = _apartPad;
+    final pad = _shapePad;
     final left = math.min(bounds.left, bounds.right) - pad;
     final top = math.min(bounds.top, bounds.bottom) - pad;
     final right = math.max(bounds.left, bounds.right) + pad;
@@ -5555,14 +5571,14 @@ class Flut5RenderQueue() {
   }
 
   /// Writes down the box of a shape just added to the newest batch, grown
-  /// by the pad [_keepsApart] last worked out — the batch's own paints.
+  /// by [_shapePad].
   void _keepNewestShapeBox(double x1, double y1, double x2, double y2) {
     final offset = _newestShapeBoxCount * 4;
     if (offset == _newestShapeBoxes.length) {
       _newestShapeBoxes = Float64List(offset * 2)
         ..setRange(0, offset, _newestShapeBoxes);
     }
-    final pad = _apartPad;
+    final pad = _shapePad;
     final boxes = _newestShapeBoxes;
     boxes[offset] = math.min(x1, x2) - pad;
     boxes[offset + 1] = math.min(y1, y2) - pad;

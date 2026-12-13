@@ -123,6 +123,20 @@ void main() {
         e.triangle(100, 100, 125, 108, 104, 121);
       },
     ),
+    'a triangle with a sharp corner': (
+      PathRenderItem,
+      (e) {
+        e.strokeWeight(14);
+        e.triangle(120, 70, 101, 140, 139, 140);
+      },
+    ),
+    'a slice with a sharp corner': (
+      PathRenderItem,
+      (e) {
+        e.strokeWeight(14);
+        e.arc(110, 120, 80, 80, 0, .6, ArcMode.pie);
+      },
+    ),
     'a blurred triangle with a shadow': (
       BlurRenderItem,
       (e) {

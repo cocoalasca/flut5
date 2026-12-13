@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -57,6 +58,69 @@ void main() {
     }
     e.endShape(close: close);
   }
+
+  group('The tip of a sharp corner reaches far past it', () {
+    Flut5Engine outlined() => Flut5Engine()
+      ..noFill()
+      ..strokeWeight(24);
+
+    /// A triangle with its sharp corner at ([x], [y]), [height] away from the
+    /// opposite side. The tip of its outline is another 46 pixels away.
+    void spike(Flut5Engine e, double x, double y, [double height = 70]) {
+      final half = height.abs() * math.tan(math.pi / 12);
+      e.triangle(x, y, x - half, y + height, x + half, y + height);
+    }
+
+    test('and covers another colour drawn before it', () async {
+      await matchesOneByOne([
+        (e) => spike(e..stroke(Colors.red), 30, 100),
+        (e) => (e..stroke(Colors.blue)).rect(120, 50, 50, 12),
+        (e) => spike(e..stroke(Colors.red), 145, 100),
+      ], style: outlined);
+    });
+
+    test('and covers text drawn before it', () async {
+      await matchesOneByOne([
+        (e) => spike(e..stroke(Colors.red), 30, 100),
+        (e) => e
+          ..noStroke()
+          ..fill(Colors.blue)
+          ..textSize(24)
+          ..text('tip', 109, 45),
+        (e) => spike(
+          e
+            ..noFill()
+            ..stroke(Colors.red),
+          145,
+          100,
+        ),
+      ], style: outlined);
+    });
+
+    test('and goes under the fill of a shape drawn after it', () async {
+      await matchesOneByOne(
+        [(e) => spike(e, 100, 110), (e) => e.rect(60, 35, 80, 70)],
+        style: () => outlined()
+          ..fill(Colors.white)
+          ..stroke(Colors.red),
+      );
+    });
+
+    test('and blends with another one', () async {
+      await matchesOneByOne([
+        (e) => spike(e, 100, 120),
+        (e) => spike(e, 100, 75, -70),
+      ], style: () => outlined()..stroke(Colors.red.withValues(alpha: .5)));
+    });
+
+    test('and shows in a scroll area the shape itself is outside of', () {
+      final e = outlined()..stroke(Colors.red);
+      spike(e, 100, 70, -60);
+      e.renderQueue.flushPending();
+      e.renderQueue.cullOutside(0, const Rect.fromLTRB(0, 90, 200, 200));
+      expect(e.renderQueue.itemCount, 1);
+    });
+  });
 
   group('Fill batches — shapes wound opposite ways', () {
     // Each pair overlaps and is given in opposite directions. Merged as-is
