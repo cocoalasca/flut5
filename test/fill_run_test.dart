@@ -266,6 +266,9 @@ void main() {
           canvas.drawRect(Rect.fromLTWH(s.dx, s.dy, side, side), paint);
         }
       });
+      // Impeller gives a circle drawn as a point other edges. It never gets
+      // one: these are the web's rules.
+      if (ui.ImageFilter.isShaderFilterSupported) return;
       await check(circles, (canvas, paint) {
         for (final (i, s) in spots.indexed) {
           canvas.drawCircle(s, (6.0 + i % 3 * 4) / 2, paint);

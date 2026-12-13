@@ -724,7 +724,13 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
       _buildPath(path, contour, true);
     }
 
-    renderQueue.appendShapePath(path, fill, stroke, oriented: oriented);
+    renderQueue.appendShapePath(
+      path,
+      fill,
+      stroke,
+      oriented: oriented,
+      blursAsIs: plain && renderQueue.polygonBlursAsIs(v._coords, v.count),
+    );
   }
 
   void _drawPoints(Paint? stroke) {

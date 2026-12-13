@@ -20,6 +20,7 @@ import 'flut5_picture_images.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
+import 'flut5_soft_fill.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
 import 'items/flut5_path_render_item.dart';
@@ -294,6 +295,18 @@ class Flut5RenderQueue() {
   Paint? _pendingShapeStroke;
   bool _pendingShapeHasContent = false;
   Flut5ShadowSpec? _pendingShapeShadow;
+
+  // Kept for a batch with a shadow only, where a soft one may need to know
+  // what its one shape is — see [Flut5SoftFill].
+
+  /// Whether Impeller blurs the batch's path right the way it is.
+  bool _pendingBlursAsIs = false;
+
+  /// The box of the batch's one shape if that is a circle. It is then drawn
+  /// as one: Impeller has a blur for circles, but takes a path for a circle
+  /// only where rounding leaves its box square, so a moving one would
+  /// flicker between that blur and another.
+  Rect? _loneCircle;
 
   // One path is not the same as its shapes drawn one by one where they
   // overlap: it paints every fill and then every stroke, so an earlier outline
@@ -734,7 +747,8 @@ class Flut5RenderQueue() {
   double _foldScale = 1.0;
 
   // Per entry: 5 doubles (a, b, dx, dy, scale) and 1 flag byte
-  // (bit 0 = real canvas save, bit 1 = saved _canvasLinear).
+  // (bit 0 = real canvas save, bit 1 = saved _canvasLinear, bit 2 = saved
+  // _canvasStretched).
   Float64List _foldStackVals = Float64List(32 * 5);
   Uint8List _foldStackFlags = Uint8List(32);
   int _foldDepth = 0;
@@ -745,6 +759,9 @@ class Flut5RenderQueue() {
   /// stop being logical pixels, so distances measured in them say nothing
   /// about which device pixels two shapes touch.
   bool _canvasLinear = false;
+
+  /// Whether the canvas is scaled more one way than another, or sheared.
+  bool _canvasStretched = false;
   final Map<Paint, Map<double, Paint>> _scaledStrokes = Map.identity();
   int _scaledStrokeCount = 0;
   static const int _scaledStrokeCap = 256;
@@ -976,6 +993,7 @@ class Flut5RenderQueue() {
     if (real) {
       _addItem(TransformRenderItem.pop());
       _canvasLinear = (topFlags & 2) != 0;
+      _canvasStretched = (topFlags & 4) != 0;
     } else {
       _unmaterializedFolds--;
     }
@@ -1043,6 +1061,7 @@ class Flut5RenderQueue() {
     }
     _materializeTransforms();
     _canvasLinear = true;
+    if (sx.abs() != sy.abs()) _canvasStretched = true;
     _addItem(TransformRenderItem.scale(sx, sy));
   }
 
@@ -1066,6 +1085,7 @@ class Flut5RenderQueue() {
     }
     _materializeTransforms();
     if (item.type != TransformType.translate) _canvasLinear = true;
+    if (item.matrix != null) _canvasStretched = true;
     _addItem(item);
   }
 
@@ -1103,7 +1123,8 @@ class Flut5RenderQueue() {
       _foldStackVals[base + 2] = 0.0;
       _foldStackVals[base + 3] = 0.0;
       _foldStackVals[base + 4] = 1.0;
-      _foldStackFlags[i] = 1 | (_canvasLinear ? 2 : 0);
+      _foldStackFlags[i] =
+          1 | (_canvasLinear ? 2 : 0) | (_canvasStretched ? 4 : 0);
     }
     _emitFoldDelta(
       prevA,
@@ -1348,6 +1369,46 @@ class Flut5RenderQueue() {
     return _maskPaint = Paint.from(fill)
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, _blurSigma);
   }
+
+  /// Whether Impeller is about to blur the fill of a shape, for a soft shadow
+  /// or [blur]. Only then does [Flut5SoftFill] matter.
+  bool get _softOnImpeller =>
+      (_activeShadow != null || _blurLayer != null) &&
+      Flut5SoftFill.onImpeller &&
+      _fillSigma > 0;
+
+  /// How much the next shape's fill is blurred. Under a shadow that is the
+  /// shadow's copy of it: [blur] then takes a layer.
+  double get _fillSigma {
+    final shadow = _activeShadow;
+    if (shadow == null) return _blurSigma;
+    return shadow.blur > 0 ? Shadow.convertRadiusToSigma(shadow.blur) : 0;
+  }
+
+  /// Whether Impeller's shortcut for a convex shape is right for one whose
+  /// middle is [inset] away from its nearest edge — see [Flut5SoftFill].
+  bool _blursAsIs(double inset) =>
+      !_canvasStretched && Flut5SoftFill.ringHolds(_fillSigma, inset);
+
+  /// [_blursAsIs] for the first [n] poly scratch points.
+  bool _polyBlursAsIs(int n) =>
+      _softOnImpeller &&
+      _blursAsIs(Flut5SoftFill.insetOf(_polyXs, _polyYs, n));
+
+  /// [_blursAsIs] for a rounded rect whose corners differ. They move its
+  /// middle by up to a fifth of the way to an edge.
+  bool _cardBlursAsIs(RRect card) =>
+      _softOnImpeller &&
+      (Flut5SoftFill.hasEvenCorners(card) ||
+          _blursAsIs(math.min(card.width.abs(), card.height.abs()) * .4));
+
+  /// [_blursAsIs] for an ellipse in [rect].
+  bool _ellipseBlursAsIs(Rect rect) =>
+      _softOnImpeller &&
+      _blursAsIs(math.min(rect.width.abs(), rect.height.abs()) / 2);
+
+  static bool _isRound(Rect rect) =>
+      (rect.width.abs() - rect.height.abs()).abs() < .001;
 
   // ── Save-stack imbalance warning throttle ─────────────────────────────
   //
@@ -2100,6 +2161,7 @@ class Flut5RenderQueue() {
           masked ?? fill,
           stroke,
           shadow: _activeShadow,
+          blursAsIs: rrect != null && _cardBlursAsIs(rrect),
         ),
         blurred: masked != null,
       );
@@ -2112,6 +2174,7 @@ class Flut5RenderQueue() {
         rrect.outerRect,
         oriented: rrect.width >= 0 && rrect.height >= 0,
         mergesExactly: false,
+        blursAsIs: _cardBlursAsIs(rrect),
       ).addRRect(rrect);
     } else {
       if (stroke == null) rect = _clockwise(rect);
@@ -2265,7 +2328,21 @@ class Flut5RenderQueue() {
     if (_drawnAlone(fill, stroke)) {
       final masked = _maskBlurredFill(fill, stroke);
       _addItem(
-        EllipseRenderItem(rect, masked ?? fill, stroke, shadow: _activeShadow),
+        _softOnImpeller && _isRound(rect)
+            ? CircleRenderItem(
+                rect.center,
+                rect.width.abs() / 2,
+                masked ?? fill,
+                stroke,
+                shadow: _activeShadow,
+              )
+            : EllipseRenderItem(
+                rect,
+                masked ?? fill,
+                stroke,
+                shadow: _activeShadow,
+                blursAsIs: _ellipseBlursAsIs(rect),
+              ),
         blurred: masked != null,
       );
       return;
@@ -2277,6 +2354,8 @@ class Flut5RenderQueue() {
       rect,
       oriented: !_backwards(rect),
       mergesExactly: false,
+      round: _isRound(rect),
+      blursAsIs: _ellipseBlursAsIs(rect),
     ).addOval(rect);
     _pendingShapeHasContent = true;
   }
@@ -2390,11 +2469,14 @@ class Flut5RenderQueue() {
   ///
   /// [path] is copied when it merges and kept when it does not — see
   /// [mergesShapePath] before handing over one that will be reused.
+  ///
+  /// [blursAsIs] is what [polygonBlursAsIs] says of a path that is a polygon.
   void appendShapePath(
     Path path,
     Paint? fill,
     Paint? stroke, {
     bool oriented = false,
+    bool blursAsIs = false,
   }) {
     final alone = _drawnAlone(fill, stroke);
     _prepareGeometry(fill, stroke, alone: alone);
@@ -2424,6 +2506,7 @@ class Flut5RenderQueue() {
           masked ?? fill,
           stroke,
           shadow: _activeShadow,
+          blursAsIs: blursAsIs,
         ),
         blurred: masked != null,
       );
@@ -2434,10 +2517,20 @@ class Flut5RenderQueue() {
       stroke,
       _needsBox(fill, stroke, oriented) ? path.getBounds().shift(off) : null,
       oriented: oriented,
+      blursAsIs: blursAsIs,
     );
     pending.addPath(path, off);
     _pendingShapeHasContent = true;
   }
+
+  /// Whether the polygon through [count] corners, the `x, y` pairs at the
+  /// start of [points], can be blurred the way it is. `false` while nothing
+  /// is blurred — see [Flut5SoftFill].
+  bool polygonBlursAsIs(List<double> points, int count) =>
+      _softOnImpeller &&
+      _blursAsIs(
+        Flut5SoftFill.insetOf(points, points, count, firstY: 1, step: 2),
+      );
 
   /// Append the polygon through [count] corners, the `x, y` pairs at the
   /// start of [points], to the pending shape batch: what [appendShapePath]
@@ -2473,7 +2566,13 @@ class Flut5RenderQueue() {
     final bounds = _wantsBox(fill, stroke, oriented)
         ? _foldedCornerBounds(length)
         : null;
-    final path = _beginShape(fill, stroke, bounds, oriented: oriented);
+    final path = _beginShape(
+      fill,
+      stroke,
+      bounds,
+      oriented: oriented,
+      blursAsIs: polygonBlursAsIs(corners, count),
+    );
     if (!_foldIsIdentity) _foldCorners(length);
     _addCornersTo(path, length, close: close, reversed: reversed);
     _pendingShapeHasContent = true;
@@ -3259,7 +3358,13 @@ class Flut5RenderQueue() {
       _addPolyTo(p, n);
       final masked = _maskBlurredFill(fill, stroke);
       _addItem(
-        PathRenderItem(p, masked ?? fill, stroke, shadow: _activeShadow),
+        PathRenderItem(
+          p,
+          masked ?? fill,
+          stroke,
+          shadow: _activeShadow,
+          blursAsIs: _polyBlursAsIs(n),
+        ),
         blurred: masked != null,
       );
       return;
@@ -3281,6 +3386,7 @@ class Flut5RenderQueue() {
         stroke,
         _wantsBox(fill, stroke, oriented) ? _polyBounds(n) : null,
         oriented: oriented,
+        blursAsIs: _polyBlursAsIs(n),
       ),
       n,
       reversed: reversed,
@@ -4596,6 +4702,7 @@ class Flut5RenderQueue() {
     _foldDepth = 0;
     _unmaterializedFolds = 0;
     _canvasLinear = false;
+    _canvasStretched = false;
     // Drop the frame arena references so retained items remain immutable.
     _lastFrameArenaFloats = _frameArenaTotal;
     _frameArena = null;
@@ -4755,6 +4862,11 @@ class Flut5RenderQueue() {
   /// path returned is the newest batch's, the caller keeps the circle with
   /// [_keepRunCircle] instead of adding it to the path. Any other shape
   /// joining the batch has the kept circles added to the path first.
+  ///
+  /// [round] marks an ellipse that is a circle. [blursAsIs] is whether
+  /// Impeller gets a blur of the shape right when it stays the only one of
+  /// its batch, see [Flut5SoftFill]; several shapes in one path always blur
+  /// right.
   Path _beginShape(
     Paint? fill,
     Paint? stroke,
@@ -4763,6 +4875,8 @@ class Flut5RenderQueue() {
     bool mergesExactly = true,
     double? circleRadius,
     bool plainRect = false,
+    bool round = false,
+    bool blursAsIs = false,
   }) {
     if (_pendingTextEntries.isNotEmpty) {
       _keepShapesBeneathText(fill, stroke, bounds, mergesExactly);
@@ -4867,6 +4981,16 @@ class Flut5RenderQueue() {
     // Rides along on the batch — setShadowState flushes on change, so an open
     // batch always matches the current shadow.
     _pendingShapeShadow = _activeShadow;
+    if (_activeShadow != null) {
+      _pendingBlursAsIs = !opening || plainRect || blursAsIs;
+      _loneCircle =
+          opening &&
+              fill != null &&
+              (round || circleRadius != null) &&
+              _softOnImpeller
+          ? bounds
+          : null;
+    }
     _continueCircleRun(opening, fill, stroke, circleRadius);
     if (opening) {
       _rectRunLength = 0;
@@ -5178,7 +5302,13 @@ class Flut5RenderQueue() {
     if (lines && geometry.outline != null) {
       return RectOutlineRenderItem(geometry, fill, stroke);
     }
-    return PathRenderItem(geometry.rects, fill, stroke, shadow: shadow);
+    return PathRenderItem(
+      geometry.rects,
+      fill,
+      stroke,
+      shadow: shadow,
+      blursAsIs: true,
+    );
   }
 
   /// Opens, extends or ends the newest batch's circle run for a shape that
@@ -5500,13 +5630,23 @@ class Flut5RenderQueue() {
     } else {
       _addCircleRunToPath();
       _addRectRunToPath();
+      final circle = _pendingShapeShadow == null ? null : _loneCircle;
       _items.add(
-        PathRenderItem(
-          _pendingShapePath!,
-          _pendingShapeFill,
-          _pendingShapeStroke,
-          shadow: _pendingShapeShadow,
-        ),
+        circle != null
+            ? CircleRenderItem(
+                circle.center,
+                circle.width.abs() / 2,
+                _pendingShapeFill,
+                _pendingShapeStroke,
+                shadow: _pendingShapeShadow,
+              )
+            : PathRenderItem(
+                _pendingShapePath!,
+                _pendingShapeFill,
+                _pendingShapeStroke,
+                shadow: _pendingShapeShadow,
+                blursAsIs: _pendingBlursAsIs,
+              ),
       );
     }
     _pendingShapePath = null;
