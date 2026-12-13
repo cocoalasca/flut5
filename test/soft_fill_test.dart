@@ -189,6 +189,45 @@ void main() {
     }
   }
 
+  // Impeller's shortcut for convex shapes is 39 to 89 levels off here.
+  for (final shape in <String, void Function(Flut5Engine e)>{
+    'a flat ellipse': (e) => e.ellipse(0, 0, 70, 14),
+    'an arrow head': (e) => e.triangle(-35, 3, 35, -8, 33, 10),
+    'a slice of a pie': (e) => e.arc(-30, 0, 120, 120, -9, 11, ArcMode.pie),
+    'a leaf': (e) {
+      e.beginShape();
+      e.vertex(-35, 0);
+      e.quadraticVertex(0, -16, 35, 0);
+      e.quadraticVertex(0, 16, -35, 0);
+      e.endShape(close: true);
+    },
+    'a flat custom shape': (e) {
+      e.beginShape();
+      for (var at = 0; at < 40; at++) {
+        e.vertex(
+          35 * math.cos(at * math.pi / 20),
+          7 * math.sin(at * math.pi / 20),
+        );
+      }
+      e.endShape(close: true);
+    },
+  }.entries) {
+    test('${shape.key}: a blur as wide as the shape is flat', () async {
+      final sharp = await _alpha(shape.value);
+      for (final radius in [1.5, 2.2, 3.0]) {
+        final soft = await _alpha((e) {
+          e.blur(radius);
+          shape.value(e);
+        });
+        expect(
+          _worst(soft, _blurred(sharp, radius * 2)),
+          lessThan(30),
+          reason: 'blur($radius)',
+        );
+      }
+    });
+  }
+
   test('a soft shadow is as exact, and lies where it should', () async {
     for (final shape in {...shapes, ...concave}.entries) {
       if (!const {
@@ -810,6 +849,33 @@ void main() {
       expect(polygon([0, 0, 60, 0, 30, 30])!.inset, closeTo(10, 1e-9));
       expect(polygon([30, 30, 60, 0, 0, 0])!.inset, closeTo(10, 1e-9));
       expect(polygon([0, 0, 100, 0, 100, 6, 0, 6])!.inset, closeTo(3, 1e-9));
+    });
+
+    test('whether a ring of triangles can stand in for its blur', () {
+      // Up to near the middle of a fat shape, 20 from its edges.
+      final square = polygon([0, 0, 40, 0, 40, 40, 0, 40])!;
+      expect(square.fitsRing(20 * .84 / 2.8), isTrue);
+      expect(square.fitsRing(20 * .86 / 2.8), isFalse);
+      // For a flat one less far, the flatter it is.
+      final flat = Flut5SoftShape.ellipse(const Rect.fromLTRB(0, 0, 100, 20));
+      expect(flat.fitsRing(10 * .39 / 2.8), isTrue);
+      expect(flat.fitsRing(10 * .41 / 2.8), isFalse);
+      // Not at all for sharp tips, wherever the outline starts.
+      expect(polygon([0, 0, 40, 0, 0, 40])!.fitsRing(.1), isTrue);
+      for (final tip in <List<double>>[
+        [0, 0, 60, -20, 60, 20],
+        [60, 20, 0, 0, 60, -20],
+        [60, -20, 60, 20, 0, 0],
+        [0, 0, 60, 20, 60, -20],
+      ]) {
+        expect(polygon(tip)!.fitsRing(.1), isFalse, reason: '$tip');
+        expect(Flut5SoftShape.path(outline(tip))!.fitsRing(.1), isFalse);
+      }
+      expect(
+        Flut5SoftShape.path(outline([0, 0, 40, 0, 0, 40]))!.pointed,
+        isFalse,
+      );
+      expect(polygon([0, 0, 40, 20, 0, 40, 12, 20])!.fitsRing(.1), isFalse);
     });
 
     test('whether it is bent inwards anywhere', () {

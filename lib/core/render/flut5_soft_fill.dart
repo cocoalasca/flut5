@@ -62,12 +62,10 @@ sealed class const Flut5SoftFill() {
     if (shape.isSmallFor(blur) && (onImpeller || !stretched)) {
       return Flut5SoftRect(shape, blur);
     }
-    if (!onImpeller) return asIs;
-    if (!shape.convex) return real;
-    final ringFails = stretched || sigma * 2.8 > shape.inset;
-    return ringFails
+    if (!onImpeller || (shape.fitsRing(sigma) && !stretched)) return asIs;
+    return shape.convex
         ? Flut5SoftPath(MaskFilter.blur(BlurStyle.normal, sigma / _realWidth))
-        : asIs;
+        : real;
   }
 
   /// [of] the shape inside [path], moved by [offset].
@@ -325,6 +323,9 @@ class Flut5SoftShape(
   /// How far the middle is from the nearest edge, for a convex shape.
   final double inset, {
   final bool convex = true,
+
+  /// Whether it has a corner sharper than 45 degrees.
+  final bool pointed = false,
 }) {
   /// From the spread along both axes ([xx], [yy]) and their product ([xy]).
   factory Flut5SoftShape._spread(
@@ -336,6 +337,7 @@ class Flut5SoftShape(
     required double yy,
     double xy = 0,
     bool convex = true,
+    bool pointed = false,
   }) {
     final mean = (xx + yy) / 2, half = (xx - yy) / 2;
     final apart = math.sqrt(half * half + xy * xy);
@@ -351,6 +353,7 @@ class Flut5SoftShape(
       turn == 0 ? 0 : math.sin(turn),
       inset,
       convex: convex,
+      pointed: pointed,
     );
   }
 
@@ -483,12 +486,16 @@ class Flut5SoftShape(
   ///
   /// `null` unless all of its edges face the middle, once around: only then is
   /// it certain that no part of it lies on top of another.
+  ///
+  /// If the corners are only [sampled] from an outline, one of its own corners
+  /// can lie between two of them.
   static Flut5SoftShape? polygon(
     List<double> xs,
     List<double> ys,
     int count, {
     int firstY = 0,
     int step = 1,
+    bool sampled = false,
   }) {
     if (count < 3) return null;
     // From the first corner, so that nothing is lost far away from 0, 0.
@@ -512,12 +519,19 @@ class Flut5SoftShape(
     if (twice == 0 || !twice.isFinite) return null;
     final x = sumX / (3 * twice), y = sumY / (3 * twice);
 
+    /// The direction from one corner to the next, wherever that is.
+    (double, double) direction(int from) {
+      final edgeX = xs[(from + 1) * step] - xs[from * step];
+      final edgeY = ys[firstY + (from + 1) * step] - ys[firstY + from * step];
+      final length = math.sqrt(edgeX * edgeX + edgeY * edgeY);
+      return (edgeX / length, edgeY / length);
+    }
+
     var inset = double.infinity;
     var passes = 0;
-    var convex = true;
-    var lastX = ax - xs[(count - 2) * step] + originX;
-    var lastY = ay - ys[firstY + (count - 2) * step] + originY;
-    var lastLength = math.sqrt(lastX * lastX + lastY * lastY);
+    var convex = true, pointed = false;
+    var (lastX, lastY) = direction(count - 2);
+    var (olderX, olderY) = direction(count - 3);
     // From the last corner, where the loop above ended, round to it again.
     for (var i = 0; i < count; i++) {
       final bx = xs[i * step] - originX;
@@ -528,13 +542,19 @@ class Flut5SoftShape(
         final distance = (edgeX * (y - ay) - edgeY * (x - ax)) / length;
         if (twice > 0 ? distance <= 0 : distance >= 0) return null;
         inset = math.min(inset, distance.abs());
+        final wayX = edgeX / length, wayY = edgeY / length;
         // Corners on a straight edge may be off it by a rounding error.
-        final bend = lastX * edgeY - lastY * edgeX;
-        final inwards = twice > 0 ? -bend : bend;
-        if (inwards > lastLength * length * .001) convex = false;
-        lastX = edgeX;
-        lastY = edgeY;
-        lastLength = length;
+        final bend = lastX * wayY - lastY * wayX;
+        if ((twice > 0 ? -bend : bend) > .001) convex = false;
+        // 45 degrees, or a rounding error less, are not sharper yet.
+        final along = sampled
+            ? olderX * wayX + olderY * wayY
+            : lastX * wayX + lastY * wayY;
+        if (along < -.72) pointed = true;
+        olderX = lastX;
+        olderY = lastY;
+        lastX = wayX;
+        lastY = wayY;
         // Once around means past the middle twice, left and right of it.
         if ((ay < y) != (by < y)) passes++;
       }
@@ -551,6 +571,7 @@ class Flut5SoftShape(
       yy: sumYY / (6 * twice) - y * y,
       xy: sumXY / (12 * twice) - x * y,
       convex: convex,
+      pointed: pointed,
     );
   }
 
@@ -561,17 +582,23 @@ class Flut5SoftShape(
     if (!contours.moveNext()) return null;
     final contour = contours.current;
     if (contours.moveNext()) return null;
+    final length = contour.length;
+    final start = contour.getTangentForOffset(0)?.position;
+    final end = contour.getTangentForOffset(length)?.position;
+    if (start == null || end == null) return null;
+    // A fill closes the outline by a straight line.
+    final back = start - end, whole = length + back.distance;
     const count = 32;
     final points = Float64List(count * 2);
-    // A closed one ends where it starts.
-    final gap = contour.length / (contour.isClosed ? count : count - 1);
     for (var i = 0; i < count; i++) {
-      final point = contour.getTangentForOffset(gap * i)?.position;
-      if (point == null) return null;
+      final at = whole / count * i;
+      final point = at <= length
+          ? contour.getTangentForOffset(at)?.position ?? end
+          : end + back * ((at - length) / (whole - length));
       points[i * 2] = point.dx;
       points[i * 2 + 1] = point.dy;
     }
-    return polygon(points, points, count, firstY: 1, step: 2);
+    return polygon(points, points, count, firstY: 1, step: 2, sampled: true);
   }
 
   Flut5SoftShape shift(Offset by) => Flut5SoftShape(
@@ -584,12 +611,28 @@ class Flut5SoftShape(
     sin,
     inset,
     convex: convex,
+    pointed: pointed,
   );
 
   /// Whether a blur of [sigma] leaves nothing of the shape but its middle, its
   /// spread and its light. From here on a rect is within 3 of 255 levels, about
   /// as close as the engines' own blurs are to an exact one.
   bool isSmallFor(double sigma) => _isLostIn(sigma, along);
+
+  /// Whether Impeller's ring of triangles is as good as a blur of [sigma]: at
+  /// most 30 of 255 levels off, and only at the corners.
+  ///
+  /// The ring fades evenly from outside of the shape to an inner outline. A
+  /// fat shape does so too, also at its corners. But at a sharp tip, or the
+  /// round end of a flat shape, the way to the inner outline is long, and most
+  /// of what lies along it should be solid.
+  bool fitsRing(double sigma) {
+    final reach = sigma * 2.8;
+    return convex &&
+        !pointed &&
+        reach <= inset * .85 &&
+        reach * reach * along <= 4 * inset * inset * across;
+  }
 
   /// [isSmallFor] in the narrow direction only.
   bool isThinFor(double sigma) => _isLostIn(sigma, across);
