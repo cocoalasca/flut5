@@ -1450,9 +1450,12 @@ class Flut5RenderQueue() {
           stretched: _canvasStretched,
         );
 
-  Flut5SoftFill? _softCard(RRect card, Paint? fill) => _softens(fill)
-      ? Flut5SoftFill.ofCard(card, _fillSigma, stretched: _canvasStretched)
-      : null;
+  Flut5SoftFill? _softRect(Rect rect, RRect? card, Paint? fill) =>
+      !_softens(fill)
+      ? null
+      : card == null
+      ? Flut5SoftFill.ofRect(rect)
+      : Flut5SoftFill.ofCard(card, _fillSigma, stretched: _canvasStretched);
 
   Flut5SoftFill? _softEllipse(Rect rect, Paint? fill) => _softens(fill)
       ? Flut5SoftFill.ofEllipse(rect, _fillSigma, stretched: _canvasStretched)
@@ -2222,7 +2225,7 @@ class Flut5RenderQueue() {
           masked ?? fill,
           stroke,
           shadow: _activeShadow,
-          soft: rrect == null ? null : _softCard(rrect, fill),
+          soft: _softRect(rect, rrect, fill),
           fillBlur: masked == null ? 0 : _blurSigma,
         ),
         blurred: masked != null,
@@ -2237,7 +2240,7 @@ class Flut5RenderQueue() {
         oriented: rrect.width >= 0 && rrect.height >= 0,
         mergesExactly: false,
       ).addRRect(rrect);
-      if (_opensSoftBatch) _pendingSoft = _softCard(rrect, fill);
+      if (_opensSoftBatch) _pendingSoft = _softRect(rect, rrect, fill);
     } else {
       if (stroke == null) rect = _clockwise(rect);
       final path = _beginShape(
@@ -2247,6 +2250,7 @@ class Flut5RenderQueue() {
         oriented: !_backwards(rect),
         plainRect: true,
       );
+      if (_opensSoftBatch) _pendingSoft = _softRect(rect, null, fill);
       if (_rectRunOpen && identical(path, _pendingShapePath)) {
         _keepRunRect(rect);
       } else {
@@ -5041,8 +5045,8 @@ class Flut5RenderQueue() {
     _pendingShapeShadow = _activeShadow;
     _opensSoftBatch = false;
     if (_activeShadow != null) {
-      _pendingSoft = opening && !plainRect ? null : Flut5SoftFill.asIs;
-      _opensSoftBatch = opening && !plainRect && _softens(fill);
+      _pendingSoft = opening ? null : Flut5SoftFill.asIs;
+      _opensSoftBatch = opening && _softens(fill);
     }
     _continueCircleRun(opening, fill, stroke, circleRadius);
     if (opening) {

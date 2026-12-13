@@ -99,14 +99,20 @@ sealed class const Flut5SoftFill() {
       ? ofCircle(rect.center, rect.width.abs() / 2)
       : of(Flut5SoftShape.ellipse(rect), sigma, stretched: stretched);
 
-  /// [of] a rounded rect. Impeller has a blur for one whose corners are all
-  /// alike.
+  /// [of] a rect, or of one whose corners are all rounded by [radius]. Both
+  /// engines have a blur of their own for the first, and Impeller for both.
+  static Flut5SoftFill ofRect(Rect rect, [double radius = 0]) =>
+      onImpeller && rect.height.abs() > rect.width.abs()
+      ? Flut5SoftUpright(rect, radius)
+      : asIs;
+
+  /// [of] a rounded rect.
   static Flut5SoftFill ofCard(
     RRect card,
     double sigma, {
     required bool stretched,
   }) => onImpeller && hasEvenCorners(card)
-      ? asIs
+      ? ofRect(card.outerRect, card.tlRadiusX)
       : of(Flut5SoftShape.card(card), sigma, stretched: stretched);
 
   /// What stands in for the dot a point draws, or `null` if only a real blur
@@ -173,6 +179,34 @@ class const Flut5SoftCircle(final Offset center, final double radius)
   @override
   void paint(Canvas canvas, Paint paint) =>
       canvas.drawCircle(center, radius, paint);
+}
+
+/// An upright rect, drawn lying on a canvas turned on its side.
+///
+/// Impeller's formula for the blur of a rect shortens the long side to keep
+/// the light right. A wrong sign in it makes a rect longer instead that is
+/// taller than wide, and that one gives off up to 1.8 times its light.
+class const Flut5SoftUpright(final Rect rect, final double radius)
+    extends Flut5SoftStandIn {
+  /// Lets x and y change places.
+  static final Float64List _onItsSide = Float64List(16)
+    ..[1] = 1
+    ..[4] = 1
+    ..[10] = 1
+    ..[15] = 1;
+
+  @override
+  void paint(Canvas canvas, Paint paint) {
+    final lying = Rect.fromLTRB(rect.top, rect.left, rect.bottom, rect.right);
+    canvas.save();
+    canvas.transform(_onItsSide);
+    if (radius > 0) {
+      canvas.drawRRect(RRect.fromRectXY(lying, radius, radius), paint);
+    } else {
+      canvas.drawRect(lying, paint);
+    }
+    canvas.restore();
+  }
 }
 
 /// A blurred rect in place of a small blurred shape: one with the same middle,

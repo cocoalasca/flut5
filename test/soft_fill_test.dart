@@ -310,6 +310,61 @@ void main() {
     }
   });
 
+  // Impeller's formula makes rects too bright that are taller than wide.
+  test('an upright rect or card has the blur of the same one lying', () async {
+    for (final (short, long) in [(4.0, 34.0), (8.0, 30.0), (14.0, 40.0)]) {
+      for (final corner in [0.0, 1.5, short / 2]) {
+        for (final ofShadow in [false, true]) {
+          Future<List<double>> drawn({
+            required bool upright,
+            bool sharp = false,
+          }) {
+            final width = upright ? short : long;
+            final height = upright ? long : short;
+            return _alpha((e) {
+              if (ofShadow) {
+                final blur = sharp ? 0.0 : 7.0;
+                e.shadow(
+                  upright ? 0 : 60,
+                  upright ? 60 : 0,
+                  blur,
+                  _shadowColor,
+                );
+              } else if (!sharp) {
+                e.blur(4);
+              }
+              e.rect(-width / 2, -height / 2, width, height, corner);
+            }, ofShadow: ofShadow);
+          }
+
+          final lying = await drawn(upright: false);
+          final upright = await drawn(upright: true);
+          final reason = '$short by $long, corners $corner, shadow $ofShadow';
+          // The origin is at (160, 200).
+          var worst = 0.0;
+          for (var y = -150; y < 150; y++) {
+            for (var x = -150; x < 150; x++) {
+              final apart =
+                  lying[(200 + y) * 400 + 160 + x] -
+                  upright[(200 + x) * 400 + 160 + y];
+              worst = math.max(worst, apart.abs());
+            }
+          }
+          expect(worst, lessThan(3), reason: reason);
+          final sigma = ofShadow ? Shadow.convertRadiusToSigma(7) : 4;
+          expect(
+            _worst(
+              upright,
+              _blurred(await drawn(upright: true, sharp: true), sigma * 2),
+            ),
+            lessThan(26),
+            reason: reason,
+          );
+        }
+      }
+    }
+  });
+
   // A circle's box is square only as far as rounding leaves it so.
   for (final (name, draw) in [
     ('circle()', (Flut5Engine e, double x, double y) => e.circle(x, y, 23.3)),
@@ -502,6 +557,47 @@ void main() {
             impeller || blur == 4 ? asIs : rect,
           );
         }
+      });
+
+      test('an upright rect or card lying on Impeller', () {
+        final upright = isA<Flut5SoftUpright>();
+        for (final soften in <void Function(Flut5Engine e)>[
+          (e) => e.blur(4),
+          (e) => e.shadow(0, 0, 4),
+        ]) {
+          Flut5SoftFill? drawn(void Function(Flut5Engine e) draw) => soft((e) {
+            soften(e);
+            draw(e);
+          });
+          for (final corner in [0.0, 5.0]) {
+            expect(drawn((e) => e.rect(3, 4, 30, 20, corner)), asIs);
+            expect(drawn((e) => e.rect(3, 4, 20, 20, corner)), asIs);
+            final drawing = drawn((e) => e.rect(3, 4, 20, 30, corner));
+            expect(drawing, impeller ? upright : asIs);
+            if (drawing is! Flut5SoftUpright) continue;
+            expect(drawing.rect, const Rect.fromLTWH(3, 4, 20, 30));
+            expect(drawing.radius, corner);
+          }
+        }
+        // Several in one path blur for real.
+        expect(
+          soft(
+            (e) => e
+              ..shadow(0, 0, 4)
+              ..rect(0, 0, 20, 30)
+              ..rect(40, 0, 20, 30),
+          ),
+          asIs,
+        );
+        // Nothing to know about a hard shadow.
+        expect(
+          soft(
+            (e) => e
+              ..shadow(3, 3, 0)
+              ..rect(0, 0, 20, 30),
+          ),
+          isNull,
+        );
       });
 
       test('several shapes in one path as they are', () {
