@@ -1,7 +1,7 @@
-// On the web, stroked and translucent shapes draw alone and colour batches
-// are not kept open, because a merged path there costs a coverage mask of
-// its whole bounds. These tests pin the rules (forced on, since `flutter
-// test` is not web) and that opaque one-colour fills still merge.
+// On the web, stroked shapes draw alone and colour batches are not kept
+// open, because a merged path there costs a coverage mask of its whole
+// bounds. These tests pin the rules, forced on, since `flutter test` is not
+// web. Shapes with just a fill have tests of their own: fill_run_test.dart.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -97,29 +97,6 @@ void main() {
     expect(items, everyElement(isA<RectRenderItem>()));
   });
 
-  test('translucent rects draw alone, as each draws on its own', () async {
-    final spots = _spots(40);
-    const colour = Color(0x80FFFFFF);
-    void draw(Flut5Engine e) {
-      e.noStroke();
-      e.fill(colour);
-      for (final s in spots) {
-        e.rect(s.dx, s.dy, 6, 6);
-      }
-    }
-
-    expect(_items(draw), everyElement(isA<RectRenderItem>()));
-    final paint = Paint()..color = colour;
-    expect(
-      await _queued(draw),
-      await _pixels((canvas) {
-        for (final s in spots) {
-          canvas.drawRect(Rect.fromLTWH(s.dx, s.dy, 6, 6), paint);
-        }
-      }),
-    );
-  });
-
   test('translucent filled circles still run as points', () {
     final items = _items((e) {
       e.noStroke();
@@ -143,18 +120,6 @@ void main() {
     });
     // Twelve alternating colours: twelve batches, none reopened.
     expect(items, hasLength(12));
-  });
-
-  test('opaque one-colour fills still merge into one path', () {
-    final items = _items((e) {
-      e.noStroke();
-      e.fill(Colors.white);
-      for (final s in _spots(30)) {
-        e.rect(s.dx, s.dy, 6, 6);
-        e.triangle(s.dx, s.dy + 12, s.dx + 6, s.dy + 12, s.dx + 3, s.dy + 8);
-      }
-    });
-    expect(items.single, isA<PathRenderItem>());
   });
 
   test('off the web the rules are off', () {

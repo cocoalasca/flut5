@@ -12,6 +12,7 @@ import '../../text/flut5_font.dart';
 import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_dash.dart';
+import 'flut5_fill_run.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
@@ -38,6 +39,7 @@ import 'items/flut5_text_dynamic_batch_render_item.dart';
 import 'items/flut5_text_dynamic_render_item.dart';
 import 'items/flut5_text_render_item.dart';
 import 'items/flut5_transform_render_item.dart';
+import 'items/flut5_turned_render_item.dart';
 import 'items/flut5_clip_render_item.dart';
 export '../flut5_shadow.dart' show Flut5ShadowSpec;
 export 'flut5_render_item.dart';
@@ -60,10 +62,12 @@ export 'items/flut5_multi_line_render_item.dart';
 export 'items/flut5_multi_point_render_item.dart';
 export 'items/flut5_point_render_item.dart';
 export 'items/flut5_rect_render_item.dart';
+export 'items/flut5_rect_run_render_item.dart';
 export 'items/flut5_text_dynamic_batch_render_item.dart';
 export 'items/flut5_text_dynamic_render_item.dart';
 export 'items/flut5_text_render_item.dart';
 export 'items/flut5_transform_render_item.dart';
+export 'items/flut5_turned_render_item.dart';
 
 /// A centralized queue for all drawing operations in a frame.
 ///
@@ -92,6 +96,10 @@ export 'items/flut5_transform_render_item.dart';
 /// while they keep clear of everything drawn in between — where the order
 /// they are drawn in cannot show — so a sketch of a few colours draws in a
 /// few calls however its colours alternate.
+///
+/// On the web one path of many shapes is the dearest way to draw them, so
+/// there simple shapes are drawn one by one, those of one size in a single
+/// call: see [_webBatching].
 ///
 /// Translation, rotation and uniform scale are folded into compatible geometry
 /// at append time, including across push/pop scopes. Uniform scale adjusts
@@ -381,26 +389,32 @@ class Flut5RenderQueue() {
 
   static bool get _circlesAsPoints => debugCirclesAsPoints ?? _skiaCircles;
 
-  /// Whether shapes batch by the web's rules — see [_drawnAlone].
+  /// Whether shapes batch by the web's rules — see [_drawnAlone] and
+  /// [_joinsFillRun].
   ///
-  /// On the web (CanvasKit and skwasm) a merged path costs by its bounds,
-  /// not by its shapes: without multisampling, Skia draws an anti-aliased
-  /// path of many contours by rasterizing a coverage mask of its whole
-  /// bounds on the CPU, about 0.7 ms per canvas-sized path at 1600×1026,
-  /// while shapes drawn one by one go to its GPU ops, which batch them
-  /// itself. Measured on CanvasKit, 3000 shapes, build + raster:
+  /// On the web (CanvasKit and skwasm) a merged path costs by its bounds as
+  /// well as its shapes: without multisampling, Skia draws an anti-aliased
+  /// path of many contours by rasterizing a coverage mask of its whole bounds
+  /// on the CPU. That is 1 ms or more for ten shapes spread over a canvas of
+  /// 2560×1426 pixels, and 2 to 6 µs for each further one, while shapes drawn
+  /// one by one go to its GPU ops, which batch them itself. Measured on
+  /// CanvasKit, build + raster:
   ///
   /// | scene | merged | web rules |
   /// |---|---|---|
-  /// | fill + stroke circles | 90 ms | 12 ms |
-  /// | stroke-only circles / rects | 35 / 18 ms | 6 / 6 ms |
-  /// | translucent squares | 41 ms | 6.4 ms |
-  /// | squares in 8 colours, random order | 76 ms | 19 ms |
+  /// | 3000 circles, fill + stroke | 90 ms | 12 ms |
+  /// | 3000 circles / rects, stroke only | 35 / 18 ms | 6 / 6 ms |
+  /// | 3000 translucent squares | 41 ms | 6.4 ms |
+  /// | 3000 squares in 8 colours, random order | 76 ms | 19 ms |
+  /// | 5000 squares / turned bars, one colour | 12 / 30 ms | 4 / 5 ms |
+  /// | 5000 circles of many sizes, one colour | 30 ms | 9 ms |
+  /// | 1000 triangles, one colour | 7.2 ms | 4.3 ms |
   ///
-  /// Opaque fill-only shapes of one colour still merge (a single path is as
-  /// cheap or cheaper there), and nothing slowed down in the scenes measured.
   /// Every shape the rules take out of a batch draws the way it draws alone,
-  /// which on Skia is also the closer picture.
+  /// which on Skia is also the closer picture. What still merges are opaque
+  /// shapes of one colour that only look right together
+  /// ([Flut5FillRun.findStructures]), and those that are dearer by themselves:
+  /// curves, polygons of more than nine corners and shapes of many contours.
   static bool get _webBatching => debugWebBatching ?? kIsWeb;
 
   /// Forces the web batching rules on or off regardless of platform, or
@@ -435,6 +449,25 @@ class Flut5RenderQueue() {
   Paint? _stacksFill;
   Paint? _stacksStroke;
   bool _stacksResult = false;
+
+  // ── Fill runs (web only) ──────────────────────────────────────────────
+  //
+  // Shapes with just a plain fill are kept out of the shape batch's path here
+  // and drawn one by one, many of them in one canvas call — see
+  // [Flut5FillRun]. The run is part of the newest shape batch: shapes of the
+  // same paint that need a path join that batch's path as ever, and both are
+  // queued together when the batch closes.
+  final Flut5FillRun _fillRun = Flut5FillRun();
+
+  /// Corners of the polygon being added to [_fillRun].
+  final Float64List _runCorners = Float64List(Flut5FillRun.mostCorners * 2);
+
+  /// The paint of the open fill run, `null` when none is open.
+  Paint? _fillRunFill;
+
+  /// Box of the shapes in the batch's path that a fill run may have to keep
+  /// with — [Rect.largest] once one of them came without a box.
+  Rect? _pathBox;
 
   // ── Open colour batches ───────────────────────────────────────────────
   //
@@ -1993,6 +2026,12 @@ class Flut5RenderQueue() {
   /// safely merged (shader, filter, non-srcOver blend, or translucent and
   /// too close to a shape in the batch).
   void appendRect(Rect rect, RRect? rrect, Paint? fill, Paint? stroke) {
+    if (_joinsFillRun(fill, stroke) &&
+        (rrect == null
+            ? _addRectToFillRun(rect, fill!)
+            : _addRRectToFillRun(rrect, fill!))) {
+      return;
+    }
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (fill == null && stroke == null) return;
@@ -2106,6 +2145,10 @@ class Flut5RenderQueue() {
     Paint? fill,
     Paint? stroke,
   ) {
+    if (_joinsFillRun(fill, stroke) &&
+        _addCircleToFillRun(cx, cy, radius, fill!)) {
+      return;
+    }
     _prepareGeometry(
       fill,
       stroke,
@@ -2190,6 +2233,9 @@ class Flut5RenderQueue() {
 
   /// Append an ellipse (oval) to the pending shape path.
   void appendEllipse(Rect rect, Paint? fill, Paint? stroke) {
+    if (_joinsFillRun(fill, stroke) && _addEllipseToFillRun(rect, fill!)) {
+      return;
+    }
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       if (stroke == null) rect = _clockwise(rect);
@@ -2248,9 +2294,14 @@ class Flut5RenderQueue() {
     Paint? fill,
     Paint? stroke,
   ) {
-    _prepareGeometry(fill, stroke);
     // A backwards sweep (or a mirrored oval) traces the arc counter-clockwise.
     final oriented = sweepAngle >= 0 && rect.width >= 0 && rect.height >= 0;
+    if (oriented &&
+        _joinsFillRun(fill, stroke) &&
+        _addArcToFillRun(rect, startAngle, sweepAngle, useCenter, fill!)) {
+      return;
+    }
+    _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
       final path = _takeTransformPath();
       if (useCenter) path.moveTo(rect.center.dx, rect.center.dy);
@@ -2405,8 +2456,14 @@ class Flut5RenderQueue() {
     bool reversed = false,
     bool oriented = false,
   }) {
-    _prepareGeometry(fill, stroke, alone: false);
     final length = count * 2;
+    if (oriented &&
+        count <= Flut5FillRun.mostCorners &&
+        _joinsFillRun(fill, stroke)) {
+      _runCorners.setRange(0, length, points);
+      if (_addPolygonToFillRun(length, fill!, reversed: reversed)) return;
+    }
+    _prepareGeometry(fill, stroke, alone: false);
     if (_corners.length < length) _corners = Float32List(length * 2);
     final corners = _corners;
     for (var i = 0; i < length; i++) {
@@ -3173,6 +3230,16 @@ class Flut5RenderQueue() {
   /// [turn] is the polygon's winding as [_polyTurn] reports it, for callers
   /// that already know; left out, it is measured when a fill needs it.
   void _appendPoly(int n, Paint? fill, Paint? stroke, {int? turn}) {
+    if (n <= Flut5FillRun.mostCorners && _joinsFillRun(fill, stroke)) {
+      turn ??= _polyTurn(n);
+      if (turn != 0) {
+        for (var i = 0; i < n; i++) {
+          _runCorners[i * 2] = _polyXs[i];
+          _runCorners[i * 2 + 1] = _polyYs[i];
+        }
+        if (_addPolygonToFillRun(n * 2, fill!, reversed: turn < 0)) return;
+      }
+    }
     final alone = _drawnAlone(fill, stroke);
     _prepareGeometry(fill, stroke, alone: alone);
     stroke = _foldStroke(stroke);
@@ -4484,6 +4551,9 @@ class Flut5RenderQueue() {
     _circleRunLength = 0;
     _rectRunOpen = false;
     _rectRunLength = 0;
+    if (_fillRunFill != null) _fillRun.clear();
+    _fillRunFill = null;
+    _pathBox = null;
     if (_rectBatchCount < _rectBatches.length) {
       _rectBatches.length = _rectBatchCount;
     }
@@ -4640,10 +4710,12 @@ class Flut5RenderQueue() {
   /// True when [_beginShape] will read the box of a shape painted with
   /// [fill]/[stroke], so callers that would have to work it out can skip
   /// it otherwise. Besides [_needsBox], that is whenever several batches
-  /// are open, or this shape's change of paint may open another.
+  /// are open, or this shape's change of paint may open another, or a fill
+  /// run may have to know where it is ([_pathBox]).
   bool _wantsBox(Paint? fill, Paint? stroke, bool oriented) =>
       _needsBox(fill, stroke, oriented) ||
       _openBatches.isNotEmpty ||
+      (_webBatching && stroke == null) ||
       (_pendingShapePath != null &&
           _newestStaysOpen &&
           _restingPaintChanges == 0 &&
@@ -4696,6 +4768,10 @@ class Flut5RenderQueue() {
       _keepShapesBeneathText(fill, stroke, bounds, mergesExactly);
     }
     if (_chunkWidth > 0) _limitBatchExtent(bounds, mergesExactly);
+    if (_fillRunFill != null &&
+        (!identical(fill, _fillRunFill) || stroke != null)) {
+      _flushShapes();
+    }
     final stacks = _stacks(fill, stroke);
     final unwound = fill != null && !oriented;
     final apart = _keepsApart(fill, stroke);
@@ -4785,6 +4861,7 @@ class Flut5RenderQueue() {
     _flushImages();
     final opening = _pendingShapePath == null;
     final path = _pendingShapePath ??= _takeBatchPath();
+    if (_webBatching && stroke == null) _growPathBox(opening, bounds);
     _pendingShapeFill = fill;
     _pendingShapeStroke = stroke;
     // Rides along on the batch — setShadowState flushes on change, so an open
@@ -4799,6 +4876,256 @@ class Flut5RenderQueue() {
     }
     return path;
   }
+
+  /// Whether a plain shape painted with [fill] and [stroke] goes into the
+  /// fill run: one with just a plain fill, on the web. Not under a blur or
+  /// shadow, which need it as a shape; in a clip; on a canvas carrying a scale
+  /// of its own, which measures distances differently; or in a pixelate scope,
+  /// whose blocks average what one path covers.
+  bool _joinsFillRun(Paint? fill, Paint? stroke) {
+    if (fill == null || stroke != null || !_webBatching) return false;
+    // Whatever else is asked below closes the run when it changes.
+    if (identical(fill, _fillRunFill)) return true;
+    return _activeShadow == null &&
+        _blurLayer == null &&
+        _clipRecordingPath == null &&
+        !_canvasLinear &&
+        _pixelateScopes == 0 &&
+        fill.isAntiAlias &&
+        _plainPaint(fill);
+  }
+
+  // Each of these adds a shape to the fill run and returns `true`, unless it
+  // has no size or isn't anywhere: it then goes the way of every other shape.
+
+  bool _addCircleToFillRun(double cx, double cy, double radius, Paint fill) {
+    final x = _foldX(cx, cy), y = _foldY(cx, cy), r = radius * _foldScale;
+    if (!(r > 0) || !(x + y + r).isFinite) return false;
+    if (!_continuesFillRun(fill)) {
+      _openFillRun(
+        fill,
+        _placesFills ? Rect.fromLTRB(x - r, y - r, x + r, y + r) : null,
+      );
+    }
+    _fillRun.addCircle(x, y, r);
+    return true;
+  }
+
+  bool _addRectToFillRun(Rect rect, Paint fill) {
+    if (rect.width == 0 || rect.height == 0 || !_isFinite(rect)) return false;
+    if (!_continuesFillRun(fill)) {
+      _openFillRun(fill, _placesFills ? _foldBounds(rect) : null);
+    }
+    return _fillRun.addRect(
+      rect.left,
+      rect.top,
+      rect.right,
+      rect.bottom,
+      _foldA,
+      _foldB,
+      _foldDx,
+      _foldDy,
+    );
+  }
+
+  /// Whether [rect] and the fold are made of numbers an edge can be at.
+  bool _isFinite(Rect rect) =>
+      (rect.left +
+              rect.top +
+              rect.right +
+              rect.bottom +
+              _foldDx +
+              _foldDy +
+              _foldScale)
+          .isFinite;
+
+  bool _addEllipseToFillRun(Rect rect, Paint fill) {
+    final width = rect.width.abs(), height = rect.height.abs();
+    if (!(width > 0 && height > 0)) return false;
+    final uneven = width - height;
+    if (uneven < 1e-9 && uneven > -1e-9) {
+      final center = rect.center;
+      if (!_addCircleToFillRun(center.dx, center.dy, width / 2, fill)) {
+        return false;
+      }
+      _fillRun.keepCirclesTogether();
+      return true;
+    }
+    rect = _clockwise(rect);
+    return _addOtherToFillRun(
+      EllipseRenderItem(_movesOnly ? _moved(rect) : rect, fill, null),
+      rect,
+      fill,
+    );
+  }
+
+  bool _addRRectToFillRun(RRect rrect, Paint fill) {
+    if (!(rrect.width > 0 && rrect.height > 0)) return false;
+    final placed = _movesOnly && _hasFoldOffset
+        ? rrect.shift(Offset(_foldDx, _foldDy))
+        : rrect;
+    return _addOtherToFillRun(
+      RectRenderItem(Rect.zero, placed, fill, null),
+      rrect.outerRect,
+      fill,
+    );
+  }
+
+  bool _addArcToFillRun(
+    Rect rect,
+    double startAngle,
+    double sweepAngle,
+    bool useCenter,
+    Paint fill,
+  ) {
+    if (!(rect.width > 0 && rect.height > 0 && sweepAngle > 0)) return false;
+    // A scroll container's content ends where the arc does, not its oval, and
+    // only a path knows where that is.
+    if (_chunkWidth > 0 || !(startAngle + sweepAngle).isFinite) return false;
+    return _addOtherToFillRun(
+      ArcRenderItem(
+        _movesOnly ? _moved(rect) : rect,
+        startAngle,
+        sweepAngle,
+        useCenter,
+        fill,
+        null,
+      ),
+      rect,
+      fill,
+    );
+  }
+
+  /// Adds the polygon through the corners in [_runCorners], the `x, y` pairs
+  /// that make up its first [length] numbers.
+  bool _addPolygonToFillRun(int length, Paint fill, {required bool reversed}) {
+    if (length < 6) return false;
+    final corners = _runCorners;
+    double sum = 0;
+    for (var i = 0; i < length; i += 2) {
+      final x = corners[i], y = corners[i + 1];
+      sum += corners[i] = _foldX(x, y);
+      sum += corners[i + 1] = _foldY(x, y);
+    }
+    if (!sum.isFinite) return false;
+    if (!_continuesFillRun(fill)) {
+      _openFillRun(fill, _placesFills ? _runCornerBounds(length) : null);
+    }
+    _fillRun.addPolygon(corners, length, reversed: reversed);
+    return true;
+  }
+
+  Rect _runCornerBounds(int length) {
+    final corners = _runCorners;
+    double left = corners[0], top = corners[1];
+    double right = left, bottom = top;
+    for (var i = 2; i < length; i += 2) {
+      left = math.min(left, corners[i]);
+      right = math.max(right, corners[i]);
+      top = math.min(top, corners[i + 1]);
+      bottom = math.max(bottom, corners[i + 1]);
+    }
+    return Rect.fromLTRB(left, top, right, bottom);
+  }
+
+  /// Whether the fold leaves shapes the size and way round they were drawn.
+  bool get _movesOnly => !_foldHasLinear;
+
+  Rect _moved(Rect rect) =>
+      _hasFoldOffset ? rect.translate(_foldDx, _foldDy) : rect;
+
+  /// Adds [item], which draws a shape with the box [rect] in the sketch's own
+  /// coordinates. It has the fold's offset baked in if that [_movesOnly].
+  bool _addOtherToFillRun(Flut5RenderItem item, Rect rect, Paint fill) {
+    if (!_isFinite(rect)) return false;
+    if (!_continuesFillRun(fill)) {
+      _openFillRun(fill, _placesFills ? _foldBounds(rect) : null);
+    }
+    _fillRun.addOther(
+      _movesOnly
+          ? item
+          : TurnedRenderItem(item, _foldA, _foldB, _foldDx, _foldDy),
+      (rect.width + rect.height) * _foldScale,
+    );
+    return true;
+  }
+
+  bool _continuesFillRun(Paint fill) =>
+      identical(fill, _fillRunFill) && !_placesFills;
+
+  /// Whether a shape's place decides if it can join the open fill run: under
+  /// text that waits to be drawn on top, or in a scroll container, which
+  /// keeps its batches small.
+  bool get _placesFills => _pendingTextEntries.isNotEmpty || _chunkWidth > 0;
+
+  /// Makes way for a shape at [bounds] in the fill run of [fill], opening it
+  /// if need be: as [_beginShape] does for one in the batch's path. [bounds]
+  /// may be left out unless [_placesFills].
+  void _openFillRun(Paint fill, Rect? bounds) {
+    if (_pendingTextEntries.isNotEmpty) {
+      _keepShapesBeneathText(fill, null, bounds, true);
+    }
+    if (_chunkWidth > 0) _limitBatchExtent(bounds, true);
+    if (identical(fill, _fillRunFill)) return;
+    if (_pendingShapeHasContent &&
+        (!identical(fill, _pendingShapeFill) || _pendingShapeStroke != null)) {
+      _flushShapes();
+    }
+    _flushPoints();
+    _flushLines();
+    _flushImages();
+    if (!_pendingShapeHasContent) {
+      _pendingShapeFill = fill;
+      _pendingMergesExactly = true;
+      _pendingShapeHasContent = true;
+    }
+    _fillRunFill = fill;
+  }
+
+  /// Grows [_pathBox] by the box of a shape just added to the batch's path,
+  /// the first one when [opening].
+  void _growPathBox(bool opening, Rect? bounds) {
+    if (bounds == null) {
+      _pathBox = Rect.largest;
+      return;
+    }
+    final box = Rect.fromLTRB(
+      math.min(bounds.left, bounds.right),
+      math.min(bounds.top, bounds.bottom),
+      math.max(bounds.left, bounds.right),
+      math.max(bounds.top, bounds.bottom),
+    );
+    _pathBox = opening ? box : _pathBox!.expandToInclude(box);
+  }
+
+  /// Queues the open fill run. What has to share a path joins the batch's, or
+  /// makes one if there is none.
+  void _queueFillRun() {
+    final fill = _fillRunFill!;
+    _fillRunFill = null;
+    if (fill.color.a == 1.0 && _fillRun.findStructures(_pathBox)) {
+      if (_pendingShapeTracked && _fillRun.anyMerging(_landsOnUnwoundShape)) {
+        final path = _takeBatchPath();
+        _fillRun.mergeInto(path);
+        _items.add(PathRenderItem(path, fill, null));
+      } else {
+        _addCircleRunToPath();
+        _addRectRunToPath();
+        _fillRun.mergeInto(_pendingShapePath ??= _takeBatchPath());
+      }
+    }
+    _fillRun.queueOn(_items, fill, _takeBatchPath);
+    if (_pendingShapePath == null) _pendingShapeHasContent = false;
+  }
+
+  /// Whether a box reaches into that of a shape in the batch's path which may
+  /// wind counter-clockwise, and would cut a hole into whatever it overlaps.
+  bool _landsOnUnwoundShape(
+    double left,
+    double top,
+    double right,
+    double bottom,
+  ) => _pendingShapeBoxes.overlaps(left, top, right, bottom, markedOnly: true);
 
   /// Keeps one rect of the open run.
   void _keepRunRect(Rect rect) {
@@ -5150,7 +5477,9 @@ class Flut5RenderQueue() {
     _textCrossedShapes = false;
     _closeOpenBatches();
     if (_chunkWidth > 0) _resetBatchExtent();
+    if (_fillRunFill != null) _queueFillRun();
     _pendingShapeBoxes.clear();
+    _pathBox = null;
     _pendingShapeTracked = false;
     _newestStaysOpen = false;
     if (!_pendingShapeHasContent) {

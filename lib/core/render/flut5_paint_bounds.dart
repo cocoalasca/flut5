@@ -17,6 +17,8 @@ import 'items/flut5_multi_point_render_item.dart';
 import 'items/flut5_path_render_item.dart';
 import 'items/flut5_rect_outline_render_item.dart';
 import 'items/flut5_rect_render_item.dart';
+import 'items/flut5_rect_run_render_item.dart';
+import 'items/flut5_turned_render_item.dart';
 
 /// Everything [item] can paint, in its own coordinates: its geometry grown by
 /// its stroke's reach, its shadow's offset, spread and halo, and [aa] for edge
@@ -64,7 +66,9 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
       shadow,
     ),
     ImageRenderItem(:final dst, :final shadow) => (dst, null, null, shadow),
-    CircleRunRenderItem() => (item.bounds, null, null, null),
+    CircleRunRenderItem() ||
+    RectRunRenderItem() ||
+    TurnedRenderItem() => (item.bounds, null, null, null),
     _ => null,
   };
   if (parts == null) return null;

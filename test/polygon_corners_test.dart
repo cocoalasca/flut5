@@ -7,8 +7,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Custom polygons go into the batch corner by corner, or in one call on the
-/// web. Either way the batch has to be the path it always was: each polygon a
-/// path of its own, added with the fold's matrix.
+/// web, where those with few corners have a path each instead. Either way they
+/// have to be what they always were: each polygon a path of its own, added
+/// with the fold's matrix.
 void main() {
   tearDown(() => Flut5RenderQueue.debugWebBatching = null);
 
@@ -40,8 +41,14 @@ void main() {
     return numbers;
   }
 
-  List<Offset> polygon(math.Random random, double x, double y) {
-    final corners = 3 + random.nextInt(8);
+  List<Offset> polygon(
+    math.Random random,
+    double x,
+    double y, {
+    int fewest = 3,
+    int most = 10,
+  }) {
+    final corners = fewest + random.nextInt(most - fewest + 1);
     final way = random.nextBool() ? 1 : -1;
     final turn = random.nextDouble() * 7;
     return [
@@ -71,6 +78,18 @@ void main() {
     return path;
   }
 
+  /// All the polygons [engine] has drawn, in one path.
+  Path drawnBy(Flut5Engine engine) {
+    engine.renderQueue.flushPending();
+    final items = engine.renderQueue.items.cast<PathRenderItem>();
+    if (items.length == 1) return items.single.path;
+    final all = Path();
+    for (final item in items) {
+      all.addPath(item.path, Offset.zero);
+    }
+    return all;
+  }
+
   /// [corners] the way round a batch keeps a fill: clockwise.
   List<Offset> clockwise(List<Offset> corners) {
     var area = 0.0;
@@ -81,53 +100,81 @@ void main() {
     return area < 0 ? corners.reversed.toList() : corners;
   }
 
+  const folds = [
+    ('where they are', 1.0, 0.0),
+    ('turned', 1.0, 0.7),
+    ('scaled', 1.37, 0.0),
+    ('turned and scaled', 0.61, -2.1),
+  ];
+
+  /// Draws 60 polygons of [fewest] to [most] corners, each [scale]d, turned by
+  /// [angle] and perhaps [moved], and returns the engine and the path they
+  /// should make together.
+  (Flut5Engine, Path) drawMany(
+    double scale,
+    double angle, {
+    required bool moved,
+    required int fewest,
+    required int most,
+  }) {
+    final random = math.Random(12);
+    final engine = Flut5Engine()
+      ..noStroke()
+      ..fill(const Color(0xFF123456));
+    final expected = Path();
+    for (var i = 0; i < 60; i++) {
+      // Apart from each other, so all of them may share one path.
+      final x = 20.0 + (i % 8) * 36, y = 20.0 + (i ~/ 8) * 36;
+      final dx = moved ? x + random.nextDouble() : 0.0;
+      final dy = moved ? y + random.nextDouble() : 0.0;
+      final corners = polygon(
+        random,
+        moved ? 0 : x,
+        moved ? 0 : y,
+        fewest: fewest,
+        most: most,
+      );
+      final close = random.nextBool();
+      engine.push();
+      if (moved) engine.translate(dx, dy);
+      if (angle != 0) engine.rotate(angle);
+      if (scale != 1) engine.scale(scale);
+      draw(engine, corners, close: close);
+      engine.pop();
+
+      final a = math.cos(angle) * scale, b = math.sin(angle) * scale;
+      final matrix = Float64List(16)
+        ..[0] = a
+        ..[1] = b
+        ..[4] = -b
+        ..[5] = a
+        ..[10] = 1
+        ..[12] = dx
+        ..[13] = dy
+        ..[15] = 1;
+      expected.addPath(
+        outline(clockwise(corners), close: close),
+        Offset.zero,
+        matrix4: matrix,
+      );
+    }
+    return (engine, expected);
+  }
+
   for (final web in [false, true]) {
     group(web ? 'one call per polygon' : 'corner by corner', () {
       setUp(() => Flut5RenderQueue.debugWebBatching = web);
 
-      for (final (name, scale, angle) in [
-        ('where they are', 1.0, 0.0),
-        ('turned', 1.0, 0.7),
-        ('scaled', 1.37, 0.0),
-        ('turned and scaled', 0.61, -2.1),
-      ]) {
+      for (final (name, scale, angle) in folds) {
         for (final moved in [false, true]) {
           test('fills ${moved ? 'moved and ' : ''}$name', () async {
-            final random = math.Random(12);
-            final engine = Flut5Engine()
-              ..noStroke()
-              ..fill(const Color(0xFF123456));
-            final expected = Path();
-            for (var i = 0; i < 60; i++) {
-              // Apart from each other, so all of them share one path.
-              final x = 20.0 + (i % 8) * 36, y = 20.0 + (i ~/ 8) * 36;
-              final dx = moved ? x + random.nextDouble() : 0.0;
-              final dy = moved ? y + random.nextDouble() : 0.0;
-              final corners = polygon(random, moved ? 0 : x, moved ? 0 : y);
-              final close = random.nextBool();
-              engine.push();
-              if (moved) engine.translate(dx, dy);
-              if (angle != 0) engine.rotate(angle);
-              if (scale != 1) engine.scale(scale);
-              draw(engine, corners, close: close);
-              engine.pop();
-
-              final a = math.cos(angle) * scale, b = math.sin(angle) * scale;
-              final matrix = Float64List(16)
-                ..[0] = a
-                ..[1] = b
-                ..[4] = -b
-                ..[5] = a
-                ..[10] = 1
-                ..[12] = dx
-                ..[13] = dy
-                ..[15] = 1;
-              expected.addPath(
-                outline(clockwise(corners), close: close),
-                Offset.zero,
-                matrix4: matrix,
-              );
-            }
+            final (engine, expected) = drawMany(
+              scale,
+              angle,
+              moved: moved,
+              fewest: web ? 10 : 3,
+              most: web ? 17 : 10,
+            );
             engine.renderQueue.flushPending();
             final item = engine.renderQueue.items.single as PathRenderItem;
             expect(outlineOf(item.path), outlineOf(expected));
@@ -185,8 +232,7 @@ void main() {
           ..quad(80, 20, 120, 25, 115, 60, 85, 55)
           ..polygon(160, 40, 22, 7)
           ..star(220, 40, 12, 24, 5);
-        engine.renderQueue.flushPending();
-        final item = engine.renderQueue.items.single as PathRenderItem;
+        final path = drawnBy(engine);
 
         Flut5RenderQueue.debugWebBatching = !web;
         final other = Flut5Engine()
@@ -197,11 +243,48 @@ void main() {
           ..quad(80, 20, 120, 25, 115, 60, 85, 55)
           ..polygon(160, 40, 22, 7)
           ..star(220, 40, 12, 24, 5);
-        other.renderQueue.flushPending();
-        final otherItem = other.renderQueue.items.single as PathRenderItem;
-        expect(outlineOf(item.path), outlineOf(otherItem.path));
-        expect(await pixelsOf(item.path), await pixelsOf(otherItem.path));
+        final otherPath = drawnBy(other);
+        expect(outlineOf(path), outlineOf(otherPath));
+        expect(await pixelsOf(path), await pixelsOf(otherPath));
       });
     });
   }
+
+  group('a path for each on the web', () {
+    setUp(() => Flut5RenderQueue.debugWebBatching = true);
+
+    for (final (name, scale, angle) in folds) {
+      for (final moved in [false, true]) {
+        test('fills ${moved ? 'moved and ' : ''}$name', () {
+          final (engine, expected) = drawMany(
+            scale,
+            angle,
+            moved: moved,
+            fewest: 3,
+            most: 9,
+          );
+          final path = drawnBy(engine);
+          expect(engine.renderQueue.items, hasLength(60));
+          // Closed or not makes no difference to a fill, so only where the
+          // contours lie is compared.
+          final drawn = path.computeMetrics().toList();
+          final contours = expected.computeMetrics().toList();
+          for (final (i, contour) in contours.indexed) {
+            final box = contour.extractPath(0, contour.length).getBounds();
+            final own = drawn[i].extractPath(0, drawn[i].length).getBounds();
+            expect(own, rectMoreOrLessEquals(box, epsilon: 1e-3));
+            for (var at = 0.0; at < contour.length; at += 1.7) {
+              expect(
+                drawn[i].getTangentForOffset(at)!.position,
+                offsetMoreOrLessEquals(
+                  contour.getTangentForOffset(at)!.position,
+                  epsilon: 1e-3,
+                ),
+              );
+            }
+          }
+        });
+      }
+    }
+  });
 }
