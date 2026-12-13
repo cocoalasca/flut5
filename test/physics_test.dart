@@ -942,6 +942,52 @@ void main() {
       expect(p.angularVelocity, lessThan(0.3));
     });
 
+    test('physical: rubbing never moves or turns a pinned particle', () {
+      for (final bumperIsFirst in [true, false]) {
+        final world = Flut5Engine().physicsEngine
+          ..particleCollision()
+          ..rotationMode = .physical;
+        Flut5PhysicsParticle bumper() => world.createParticle(0, 0)
+          ..radius = 10
+          ..isStatic = true;
+        final first = bumperIsFirst ? bumper() : null;
+        // Comes down on the bumper's right shoulder.
+        final ball = world.createParticle(8, -25)
+          ..radius = 10
+          ..velocity.y = 6;
+        final pinned = first ?? bumper();
+        for (var i = 0; i < 60; i++) {
+          world.update();
+        }
+        expect(ball.velocity.x, greaterThan(0)); // it did bounce off
+        expect(ball.angularVelocity, isNot(0)); // and was turned
+        expect(pinned.velocity.length, 0);
+        expect(pinned.angularVelocity, 0);
+        expect((pinned.x, pinned.y, pinned.angle), (0, 0, 0));
+      }
+    });
+
+    test('physical: a ball grips a bumper as if it had endless mass', () {
+      (double, double) bouncedOff(void Function(Flut5PhysicsParticle) pin) {
+        final world = Flut5Engine().physicsEngine
+          ..particleCollision()
+          ..rotationMode = .physical;
+        pin(world.createParticle(0, 0)..radius = 10);
+        final ball = world.createParticle(8, -25)
+          ..radius = 10
+          ..velocity.y = 6;
+        for (var i = 0; i < 20; i++) {
+          world.update();
+        }
+        return (ball.velocity.x, ball.angularVelocity);
+      }
+
+      final (speed, spin) = bouncedOff((bumper) => bumper.isStatic = true);
+      final (heavySpeed, heavySpin) = bouncedOff((bumper) => bumper.mass = 1e9);
+      expect(speed, closeTo(heavySpeed, 1e-6));
+      expect(spin, closeTo(heavySpin, 1e-6));
+    });
+
     test('physical: damping slows spin too', () {
       final world = Flut5Engine().physicsEngine..rotationMode = .physical;
       final p = world.createParticle(50, 50)

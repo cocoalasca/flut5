@@ -122,9 +122,10 @@ void _rubParticles(
 
   // How much the slip changes per unit of friction impulse: through each
   // particle's speed (1 / mass) and, for a solid disc, twice that through
-  // its spin. A particle without a radius has nothing to turn.
-  final inverseMassA = 1 / a.mass;
-  final inverseMassB = 1 / b.mass;
+  // its spin. A particle without a radius has nothing to turn, and a pinned
+  // one takes no push at all.
+  final inverseMassA = a.inverseMass;
+  final inverseMassB = b.inverseMass;
   final slipPerImpulse =
       inverseMassA +
       inverseMassB +
