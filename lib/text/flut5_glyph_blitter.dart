@@ -1,7 +1,7 @@
 part of 'flut5_text_cache.dart';
 
-/// Draws text from cached glyph rasters, as sprites of the shared atlas
-/// pages: one `Canvas.drawRawAtlas` call for each run on the same page.
+/// Draws text from cached glyph rasters, as sprites of the images they share:
+/// one `Canvas.drawRawAtlas` call for each run from the same one.
 ///
 /// Glyphs are queued in the order they are painted and leave together with
 /// [flush]. Skia and Impeller copy the arrays they are given, so one blitter
@@ -22,44 +22,51 @@ final class Flut5GlyphAtlasBlitter._() {
   Float32List _rects = Float32List(128 * 4);
   Int32List _colors = Int32List(128);
   int _queued = 0;
-  Flut5GlyphAtlasPage? _page;
+
+  // The images the queued sprites are drawn from. Sprites from the same one in
+  // a row are a run, and these are the sources of the runs and the places in
+  // the queue where they start.
+  final List<_SpriteImage> _runSources = [];
+  final List<int> _runStarts = [];
+
+  /// The source of the last run.
+  _SpriteImage? _source;
 
   /// Whether the queued sprites are tinted to their colours. Off, they stay
   /// white, as a mask for a gradient.
   bool _isTinted = true;
 
-  // The queued sprites the page's image doesn't hold yet: their places in
-  // the queue, and their slots.
-  final List<int> _waitingSprites = [];
-  final List<Flut5GlyphAtlasSlot> _waitingSlots = [];
-
   final Paint _atlasPaint = Paint();
 
-  /// Draws the queued sprites.
+  /// Draws the queued sprites, a call for each run.
+  ///
+  /// None is drawn before: a sheet of new rasters is made when the first
+  /// sprite from it is drawn, and by then should hold all that the queue
+  /// needs. Letters and their shadows, say, take turns and are on different
+  /// sheets.
   void flush(Canvas canvas) {
-    final page = _page;
-    if (_queued > 0 && page != null) {
-      if (_waitingSprites.isEmpty) {
-        _drawSprites(canvas, page.image!, 0, _queued);
-      } else {
-        if (_cache.commitPageFor(page, _waitingSprites.length)) {
-          _drawSprites(canvas, page.image!, 0, _queued);
-        } else {
-          _drawAroundWaitingSprites(canvas, page);
+    final runs = _runSources.length;
+    if (runs > 0) {
+      try {
+        for (var run = 0; run < runs; run++) {
+          final end = run + 1 < runs ? _runStarts[run + 1] : _queued;
+          _drawRun(canvas, _runSources[run], _runStarts[run], end);
         }
-        _waitingSprites.clear();
-        _waitingSlots.clear();
+      } finally {
+        // Making an image can fail. The next frame must not draw these again.
+        _runSources.clear();
+        _runStarts.clear();
+        _source = null;
+        _queued = 0;
       }
     }
-    _queued = 0;
-    _page = null;
     if (_roomRight > _roomLeft) _drawRoom(canvas);
   }
 
-  /// Draws the queued sprites from [start] up to [end] out of [image].
-  void _drawSprites(Canvas canvas, ui.Image image, int start, int end) {
+  /// Draws the queued sprites from [start] up to [end] out of [source].
+  void _drawRun(Canvas canvas, _SpriteImage source, int start, int end) {
     canvas.drawRawAtlas(
-      image,
+      source._made(),
       Float32List.sublistView(_transforms, start * 4, end * 4),
       Float32List.sublistView(_rects, start * 4, end * 4),
       _isTinted ? Int32List.sublistView(_colors, start, end) : null,
@@ -67,27 +74,13 @@ final class Flut5GlyphAtlasBlitter._() {
       null,
       _atlasPaint,
     );
+    if (source is _RasterSheet) _cache._atlas._noteRunFromSheet(end - start);
   }
 
-  /// Draws the queued sprites in order, those still waiting for their page
-  /// from the raster their pixels come from.
-  void _drawAroundWaitingSprites(Canvas canvas, Flut5GlyphAtlasPage page) {
-    var drawn = 0;
-    for (var i = 0; i < _waitingSprites.length; i++) {
-      final slot = _waitingSlots[i];
-      // The page may have been redrawn since, to free rasters.
-      if (slot._isOnPage) continue;
-      final sprite = _waitingSprites[i];
-      if (sprite > drawn) _drawSprites(canvas, page.image!, drawn, sprite);
-      final offset = sprite * 4;
-      _rects[offset] = slot.rasterLeft;
-      _rects[offset + 1] = slot.rasterTop;
-      _rects[offset + 2] = slot.rasterLeft + slot._right - slot._left;
-      _rects[offset + 3] = slot.rasterTop + slot._bottom - slot._top;
-      _drawSprites(canvas, slot.raster, sprite, sprite + 1);
-      drawn = sprite + 1;
-    }
-    if (drawn < _queued) _drawSprites(canvas, page.image!, drawn, _queued);
+  void _startRun(_SpriteImage source) {
+    _source = source;
+    _runSources.add(source);
+    _runStarts.add(_queued);
   }
 
   /// Makes room for [sprites] more, so a loop that queues them needn't look.
@@ -114,16 +107,9 @@ final class Flut5GlyphAtlasBlitter._() {
     double y,
     int color,
   ) {
-    final page = slot._page;
-    if (!identical(page, _page)) {
-      if (_queued > 0) flush(canvas);
-      _page = page;
-    }
+    final source = slot._source;
+    if (!identical(source, _source)) _startRun(source);
     final sprite = _queued++;
-    if (!slot._isOnPage) {
-      _waitingSprites.add(sprite);
-      _waitingSlots.add(slot);
-    }
     final offset = sprite * 4;
     final transforms = _transforms;
     transforms[offset] = _foldA * unitsPerPixel;
@@ -141,7 +127,7 @@ final class Flut5GlyphAtlasBlitter._() {
 
   // ── Room in blurred layers ────────────────────────────────────────────
 
-  /// How many layers are open that Impeller sizes by what is drawn into them
+  /// How many layers are open that the engine sizes by what is drawn into them
   /// and then blurs.
   int _openLayers = 0;
 
@@ -165,13 +151,15 @@ final class Flut5GlyphAtlasBlitter._() {
     return image;
   }
 
-  /// Tells that a layer was opened which Impeller sizes by what is drawn into
-  /// it and then blurs. [closeLayer] follows.
+  /// Tells that a layer was opened which the engine sizes by what is drawn
+  /// into it and then blurs. [closeLayer] follows.
   ///
-  /// Impeller moves such a layer onto whole pixels, by up to half of one,
-  /// depending on where the things in it begin. Glyphs are cropped a few
-  /// frames after they are first drawn, so blurred text would move then. To
-  /// keep it in place, text goes on taking the room of its whole rasters.
+  /// What such a layer holds comes out a little differently depending on where
+  /// it begins: Impeller moves it onto whole pixels, by up to half of one, and
+  /// Skia blurs it on a coarser grid that starts at its corner. Glyphs are
+  /// cropped a few frames after they are first drawn, so blurred text would
+  /// change then. To keep it as it is, text goes on taking the room of its
+  /// whole rasters.
   void openLayer() => _openLayers++;
 
   void closeLayer() => _openLayers--;
@@ -186,10 +174,10 @@ final class Flut5GlyphAtlasBlitter._() {
   ) {
     final a = _foldA * unitsPerPixel;
     final b = _foldB * unitsPerPixel;
-    final left = -slot.rasterLeft;
-    final top = -slot.rasterTop;
-    final right = left + slot._rasterWidth;
-    final bottom = top + slot._rasterHeight;
+    final left = -slot._cropLeft / unitsPerPixel;
+    final top = -slot._cropTop / unitsPerPixel;
+    final right = left + slot._raster._pixelWidth;
+    final bottom = top + slot._raster._pixelHeight;
     _roomLeft = math.min(
       _roomLeft,
       x + math.min(a * left, a * right) - math.max(b * top, b * bottom),
@@ -240,7 +228,7 @@ final class Flut5GlyphAtlasBlitter._() {
   /// on whole ones.
   bool _isAligned = false;
 
-  /// Whether rasters that get cropped are drawn whole, in calls of their own.
+  /// Whether rasters are drawn whole, with their empty margins.
   ///
   /// Impeller weakens a pixel by how much of it a sprite leaves uncovered;
   /// Skia only asks whether its middle is covered. Cropped, a sprite ends
@@ -252,6 +240,16 @@ final class Flut5GlyphAtlasBlitter._() {
 
   /// Stands in for the engine's answer in tests.
   static bool? debugWeakensEdges;
+
+  /// Where the pixels of [raster] come from while [_keepsWhole]. Large ones
+  /// are drawn alone, which keeps their neighbours out of them: a pixel may
+  /// be wider than the room between two rasters.
+  Flut5GlyphAtlasSlot? _wholeSlotOf(_Raster raster) =>
+      raster._pixelWidth * raster._pixelHeight >= _largeRaster
+      ? null
+      : raster._wholeSlot;
+
+  static const int _largeRaster = 8192;
 
   /// Reads how [canvas] stands, before text is drawn on it.
   void _begin(Canvas canvas) {
@@ -301,7 +299,7 @@ final class Flut5GlyphAtlasBlitter._() {
   /// Draws [entries] one over the other.
   void drawBatch(Canvas canvas, List<Flut5TextDynamicEntry> entries) {
     _begin(canvas);
-    if (_cache._atlasPages.length > 1 && _anyIsLayered(entries)) {
+    if (_cache.atlasPageCount > 1 && _anyIsLayered(entries)) {
       _queueGrouped(canvas, entries);
     } else {
       for (var e = 0; e < entries.length; e++) {
@@ -567,7 +565,8 @@ final class Flut5GlyphAtlasBlitter._() {
     final rasters = cache
         ._rastersOf(line, paintingStyle, strokeWidth, _rasterScale)
         ._rasters;
-    final atlasGeneration = cache._atlasGeneration;
+    final atlas = cache._atlas;
+    final atlasGeneration = atlas._generation;
     final keepsWhole = _keepsWhole;
     final offsets = line._offsets;
     final spacing = _spacing;
@@ -605,10 +604,10 @@ final class Flut5GlyphAtlasBlitter._() {
         cache._countUse(raster);
       }
       var slot = raster._atlasSlot;
-      if (keepsWhole && raster._imageBytes >= Flut5TextCache._croppedBytes) {
-        slot = null;
+      if (keepsWhole) {
+        slot = _wholeSlotOf(raster);
       } else if (slot == null || slot._generation != atlasGeneration) {
-        slot = cache.atlasSlotFor(raster);
+        slot = atlas.slotOf(raster);
       }
       final keepsColors = colorEmoji != null && colorEmoji[i];
       if (slot == null) {
@@ -674,7 +673,8 @@ final class Flut5GlyphAtlasBlitter._() {
     final rasters = cache
         ._rastersOf(line, paintingStyle, strokeWidth, _rasterScale)
         ._rasters;
-    final atlasGeneration = cache._atlasGeneration;
+    final atlas = cache._atlas;
+    final atlasGeneration = atlas._generation;
     final keepsWhole = _keepsWhole;
     final offsets = line._offsets;
     final spacing = _spacing;
@@ -702,10 +702,10 @@ final class Flut5GlyphAtlasBlitter._() {
           ? raster._lastShadowRaster!
           : _bakedShadowOf(raster, shadow);
       var slot = baked._atlasSlot;
-      if (keepsWhole && baked.bytes >= Flut5TextCache._croppedBytes) {
-        slot = null;
+      if (keepsWhole) {
+        slot = _wholeSlotOf(baked);
       } else if (slot == null || slot._generation != atlasGeneration) {
-        slot = cache.atlasSlotForShadow(baked);
+        slot = atlas.slotOf(baked);
       }
       final glyphX =
           startX +

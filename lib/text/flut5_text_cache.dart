@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
-import 'package:flutter/foundation.dart' show kIsWasm, visibleForTesting;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/scheduler.dart';
 
 import 'flut5_expiring_cache.dart';
@@ -17,6 +17,7 @@ import '../core/render/flut5_overlap_index.dart';
 import '../core/render/flut5_paint_bounds.dart';
 import '../core/render/flut5_picture_images.dart';
 
+part 'flut5_glyph_atlas.dart';
 part 'flut5_glyph_blitter.dart';
 part 'flut5_glyph_font.dart';
 part 'flut5_text_dynamic_entry.dart';
@@ -165,35 +166,44 @@ typedef _PairKey = (
 /// after the first, which tells whether the font joins them.
 typedef _PairMetrics = ({double kern, double secondWidth});
 
-class Flut5CachedText(
-  final ui.Image image,
-  final double width,
-  final double height,
-  final double drawWidth,
-  final double leftPad,
+/// A text or a glyph, rasterized in white.
+class Flut5CachedText._(
+  super._pixelWidth,
+  super._pixelHeight,
+  super.pixelsPerUnit, {
 
-  /// The size to draw [image] at, in logical pixels: its pixel size over
-  /// the device pixel ratio it was rasterized for, so every texel lands on
-  /// one device pixel. [image] is a whole number of pixels, rounded up from
-  /// [drawWidth] × [height], so this is a fraction of a pixel larger than
-  /// they are — drawn into those instead, the raster would be squeezed by
-  /// that fraction and resampled.
-  final double blitWidth,
-  final double blitHeight, {
+  /// The advance width, used for character spacing.
+  required final double width,
+  required final double height,
 
-  final double _rasterLeft = 0,
-  final double _rasterTop = 0,
+  /// The width of the text with the room it has on both sides; wider than
+  /// [width] when glyphs hang over.
+  required final double drawWidth,
 
-  /// Pixels of [image] per logical pixel of text.
-  final double pixelsPerUnit = 1,
+  /// How far left of the text's pen origin [drawWidth] starts.
+  required final double leftPad,
+
+  required final double _rasterLeft,
+  required final double _rasterTop,
+
+  /// Draws the text, until the image is made.
+  required var TextPainter? _painter,
+
+  /// Whether to cut the text off at the edges of its box.
+  required final bool _clipsToBox,
 
   /// Which quarter of a device pixel past a whole pixel this raster's pen
   /// sits at, as in `0..3`.
-  final int subpixelPhase = 0,
-}) {
-  // advance width used for character spacing
-  // image logical width; wider than width when glyphs overhang right
-  // shift (logical px) to apply when drawing; non-zero for left overhang
+  required final int subpixelPhase,
+}) extends _Raster {
+  /// The size to draw [srcRect] at, in logical pixels: its pixel size over
+  /// the device pixel ratio it was rasterized for, so every texel lands on
+  /// one device pixel. It is a whole number of pixels, rounded up from
+  /// [drawWidth] × [height], so this is a fraction of a pixel larger than
+  /// they are — drawn into those instead, the raster would be squeezed by
+  /// that fraction and resampled.
+  final double blitWidth = _pixelWidth / pixelsPerUnit;
+  final double blitHeight = _pixelHeight / pixelsPerUnit;
 
   /// How far left of the text's pen origin the raster starts, in logical
   /// pixels: a whole number of device pixels, so the raster stays on the
@@ -203,8 +213,6 @@ class Flut5CachedText(
   /// How far above the top of the text's line box the raster starts, for
   /// the ink that reaches past it: accents, swashes, a thick outline.
   double get rasterTop => _rasterTop;
-
-  final double _unitsPerPixel = 1 / pixelsPerUnit;
 
   /// This raster's entry in the texture cache, so a caller already holding
   /// the raster can count a use of it without looking it up.
@@ -217,23 +225,13 @@ class Flut5CachedText(
   /// here that its image may be gone.
   bool _hasLeftCache = false;
 
-  /// Pre-computed source rect for `drawImageRect` — avoids per-frame allocation.
-  late final Rect srcRect = Rect.fromLTWH(
-    0,
-    0,
-    image.width.toDouble(),
-    image.height.toDouble(),
-  );
-
-  /// Decoded size of [image] and of its baked shadows in bytes, assuming
-  /// RGBA. [ui.Image.width] and [ui.Image.height] are pixel dimensions —
-  /// already scaled by the device pixel ratio — so this is the real GPU cost
-  /// of the entry.
-  int get bytes => _imageBytes + _shadowBytes;
-  final int _imageBytes;
+  /// Decoded size of the raster and of its baked shadows in bytes, assuming
+  /// RGBA. Their dimensions are in pixels — already scaled by the device
+  /// pixel ratio — so this is the real GPU cost of the entry.
+  int get bytes => _pixelBytes + _shadowBytes;
   int _shadowBytes = 0;
 
-  /// Shadow silhouettes baked from [image], oldest first — see
+  /// Shadow silhouettes baked from the raster, oldest first — see
   /// [Flut5TextCache.bakedShadow]. They live and die with the entry.
   Map<Object, Flut5ShadowRaster>? _shadows;
 
@@ -250,135 +248,44 @@ class Flut5CachedText(
     _lastShadow = null;
   }
 
-  /// Shelf-packed glyph atlas slot for batched [Canvas.drawRawAtlas] blits,
-  /// or `null` until packed (or if oversized). Managed by [Flut5TextCache].
-  Flut5GlyphAtlasSlot? _atlasSlot;
-
   /// LRU bookkeeping — last [Flut5TextCache._accessTick] this entry was used.
   int _lastUsedTick = 0;
 
-  // Tight non-zero alpha sub-rect inside [image] (device pixels + logical
-  // offset), populated asynchronously for large glyphs to shrink atlas
-  // footprint and GPU fragment overdraw without changing rendered pixels.
-  int _cropX = 0;
-  int _cropY = 0;
-  int _cropW;
-  int _cropH;
-  double _cropLeft = 0.0;
-  double _cropTop = 0.0;
-  bool _disposed = false;
-  bool _cropScheduled = false;
+  @override
+  void _draw(Canvas canvas) {
+    // Scaled up by the pixel ratio for crisp rendering.
+    canvas.scale(pixelsPerUnit);
+    if (_clipsToBox) canvas.clipRect(Rect.fromLTWH(0, 0, width, height));
+    const phases = Flut5TextCache.subpixelPhases;
+    // The pen goes a whole number of pixels in, plus this raster's phase.
+    final pen = Offset(
+      _rasterLeft + subpixelPhase / (phases * pixelsPerUnit),
+      _rasterTop,
+    );
+    _painter!.paint(canvas, pen);
+  }
 
-  this
-    : _imageBytes = image.width * image.height * 4,
-      _cropW = image.width,
-      _cropH = image.height;
+  @override
+  void _finishDrawing() {
+    _painter?.dispose();
+    _painter = null;
+  }
 
-  /// Active shelf-packed atlas slot for this glyph, or `null` if not packed.
-  Flut5GlyphAtlasSlot? get atlasSlot => _atlasSlot;
+  @override
+  void _dispose() {
+    _keepLastShadow(null, null);
+    _finishDrawing();
+    super._dispose();
+  }
 
   void dispose() {
-    _disposed = true;
-    _atlasSlot = null;
-    _keepLastShadow(null, null);
-    image.dispose();
+    _dispose();
     final shadows = _shadows;
     if (shadows == null) return;
     for (final shadow in shadows.values) {
       shadow._dispose();
     }
   }
-}
-
-/// One horizontal shelf inside an expanded [Flut5GlyphAtlasPage].
-final class _AtlasShelf(
-  var int cursorX,
-  final int y,
-  final int height,
-  final int maxX,
-);
-
-/// One shelf-packed page of the dynamic glyph atlas.
-///
-/// Packs single-glyph white rasters with a transparent [gutter] between slots
-/// so bilinear sampling never bleeds across neighbours. Owned and disposed by
-/// [Flut5TextCache].
-class Flut5GlyphAtlasPage() {
-  static const int compactExtent = 1024;
-  static const int maxExtent = 4096;
-  static const int maxGlyphExtent = 512;
-  static const int gutter = 2;
-
-  ui.Image? image;
-  int width = 0;
-  int height = 0;
-  int _cursorX = gutter;
-  int _cursorY = gutter;
-  int _shelfHeight = 0;
-  bool _expanded = false;
-  final List<_AtlasShelf> _shelves = [];
-  int _rightStripY = gutter;
-  int _compactDoneY = compactExtent;
-  int _bottomStripY = compactExtent + gutter;
-  int _maxUsedX = gutter;
-  int _maxUsedY = gutter;
-  int _usedPixels = 0;
-  int _deadPixels = 0;
-
-  /// The slots whose pixels [image] doesn't hold yet.
-  final List<Flut5GlyphAtlasSlot> _waitingSlots = [];
-
-  /// The slots whose pixels it does hold. Kept only where a page is drawn
-  /// from scratch each time — see [pictureImagesReplay].
-  final List<Flut5GlyphAtlasSlot> _drawnSlots = [];
-
-  /// Sprites drawn from their own rasters since [image] was last drawn,
-  /// because their slots were waiting — see [Flut5TextCache.commitPageFor].
-  int _spritesDrawnAlone = 0;
-}
-
-/// Placement of a [Flut5CachedText] inside a [Flut5GlyphAtlasPage].
-class Flut5GlyphAtlasSlot(
-  final Flut5GlyphAtlasPage _page,
-  final double _left,
-  final double _top,
-  final double _right,
-  final double _bottom,
-
-  /// The generation of the atlas it is on. Clearing the atlas starts another,
-  /// which ends every slot there was.
-  final int _generation, {
-
-  /// The image the slot's pixels come from, and the part of it they are.
-  required final ui.Image raster,
-  required final double rasterLeft,
-  required final double rasterTop,
-
-  /// The size of [raster], which outlives it.
-  required final double _rasterWidth,
-  required final double _rasterHeight,
-
-  /// How much was cropped off the left and top of the raster, in logical
-  /// pixels.
-  final double _cropLeft = 0.0,
-  final double _cropTop = 0.0,
-}) {
-  Flut5GlyphAtlasPage get page => _page;
-  double get left => _left;
-  double get top => _top;
-  double get right => _right;
-  double get bottom => _bottom;
-
-  bool get isValid => _generation == Flut5TextCache.instance._atlasGeneration;
-
-  /// Whether the page's image holds this slot's pixels. Until it does, the
-  /// sprite is drawn from [raster], where the same pixels start at
-  /// ([rasterLeft], [rasterTop]).
-  bool get isOnPage => _isOnPage;
-  bool _isOnPage = false;
-
-  /// Set when [raster] is freed: there is nothing left to put on the page.
-  bool _isDead = false;
 }
 
 /// Pre-tokenized word-run representation of a string at a fixed font style,
@@ -412,52 +319,36 @@ class _TokenizedText(
 
 /// A text raster's shadow silhouette, baked once — see
 /// [Flut5TextCache.bakedShadow].
-class Flut5ShadowRaster(
-  /// The silhouette, white, padded on every side of the raster by [pad].
-  final ui.Image image,
+class Flut5ShadowRaster._(
+  super._pixelWidth,
+  super._pixelHeight,
+  super.pixelsPerUnit,
+  final Flut5CachedText _text,
 
+  /// What spreads and blurs the text.
+  final Paint _filter,
   final double _pad,
-
-  /// Logical size of [image], padding included.
-  final Size size, {
-
-  /// Pixels of [image] per logical pixel, matching the source glyph raster.
-  final double pixelsPerUnit = 1.0,
-}) {
+) extends _Raster {
   /// Logical pixels added on each side of the raster's draw rect.
   double get pad => _pad;
 
-  late final Rect srcRect = Rect.fromLTWH(
-    0,
-    0,
-    image.width.toDouble(),
-    image.height.toDouble(),
+  /// Logical size of the silhouette, padding included.
+  final Size size = Size(
+    _pixelWidth / pixelsPerUnit,
+    _pixelHeight / pixelsPerUnit,
   );
 
-  Flut5GlyphAtlasSlot? _atlasSlot;
+  int get bytes => _pixelBytes;
 
-  int _cropX = 0;
-  int _cropY = 0;
-  int _cropW;
-  int _cropH;
-  double _cropLeft = 0.0;
-  double _cropTop = 0.0;
-  bool _disposed = false;
-  bool _cropScheduled = false;
-
-  this : _cropW = image.width, _cropH = image.height;
-
-  /// Atlas slot holding this baked shadow silhouette, or `null` if not packed
-  /// (e.g. oversized blur/spread shadow drawn directly via `drawImageRect`).
-  Flut5GlyphAtlasSlot? get atlasSlot => _atlasSlot;
-
-  int get bytes => image.width * image.height * 4;
-
-  void _dispose() {
-    _disposed = true;
-    _atlasSlot = null;
-    image.dispose();
-  }
+  @override
+  void _draw(Canvas canvas) => canvas
+    ..scale(pixelsPerUnit)
+    ..drawImageRect(
+      _text.image,
+      _text.srcRect,
+      Rect.fromLTWH(_pad, _pad, _text.blitWidth, _text.blitHeight),
+      _filter,
+    );
 }
 
 /// Composite key for cached rasterized text images.
@@ -707,7 +598,6 @@ class Flut5TextCache._() {
   /// Internal end-of-frame maintenance, also usable by offscreen renderers.
   /// Expire after all canvases have used their textures, then start a new age.
   void finishFrame() {
-    _freeDroppedRasters();
     _followPixelRatio();
     if (_usesTextThisFrame) _finishTextFrame();
     _cache.expire(_timeoutFrames);
@@ -720,18 +610,8 @@ class Flut5TextCache._() {
     _ascentDescentCache.expire(_timeoutFrames);
     _charStrings.expire(_timeoutFrames);
     _dropFontsOutOfUse();
-    if (_cache.isEmpty && _atlasPages.isNotEmpty) {
-      _clearAtlas();
-    } else if (_atlasNeedsCompaction) {
-      _atlasNeedsCompaction = false;
-      _clearAtlas();
-    } else if (_atlasNeedsCropCompaction &&
-        ((_cropQueueHead >= _cropQueue.length && _cropInFlight == 0) ||
-            (_atlasPages.length > 1 && _croppedSinceCompaction >= 64))) {
-      _atlasNeedsCropCompaction = false;
-      _clearAtlas();
-    }
-    _growAtlasIfItFilled();
+    _freeDroppedRasters();
+    _atlas.endFrame();
     // The mutable lookup key is scratch space, not a cache entry. Do not let
     // it retain the last measured string after all actual entries expire.
     _lookupKey.text = '';
@@ -863,582 +743,57 @@ class Flut5TextCache._() {
     onExpire: _releaseTexture,
   );
 
-  /// Counts the room [slot] takes as wasted: its raster is about to go.
-  void _markDeadSlot(Flut5GlyphAtlasSlot? slot) {
-    if (slot == null) return;
-    slot._isDead = true;
-    if (slot._generation == _atlasGeneration) {
-      final page = slot._page;
-      page._deadPixels +=
-          ((slot._right - slot._left) * (slot._bottom - slot._top)).round();
-      if (page._usedPixels > 0 && page._deadPixels * 2 > page._usedPixels) {
-        _atlasNeedsCompaction = true;
-      }
-    }
-  }
-
-  /// Frees a texture already taken out of [_cache].
+  /// Frees a texture already taken out of [_cache]. One that was drawn in
+  /// this frame is kept until it ends: sprites of it may still be queued.
   void _releaseTexture(Flut5CachedText removed) {
     _cacheBytes -= removed.bytes;
     removed._hasLeftCache = true;
-    if (pictureImagesReplay) {
-      // Its page may have to be drawn from scratch once more this frame.
-      _droppedTexts.add(removed);
+    final rasters = [removed, ...?removed._shadows?.values];
+    if (removed._usedFrame == _frame) {
+      _droppedRasters.addAll(rasters);
     } else {
-      _freeTexture(removed);
+      rasters.forEach(_free);
     }
   }
 
-  void _freeTexture(Flut5CachedText dropped) {
-    _markDeadSlot(dropped._atlasSlot);
-    final shadows = dropped._shadows;
-    if (shadows != null) {
-      for (final shadow in shadows.values) {
-        _markDeadSlot(shadow._atlasSlot);
-      }
-    }
-    dropped.dispose();
+  void _free(_Raster raster) {
+    _atlas.release(raster);
+    raster._dispose();
   }
 
-  // Rasters out of the cache that sprites queued for drawing may still need.
-  // Freed when the frame ends.
-  final List<Flut5CachedText> _droppedTexts = [];
-  final List<Flut5ShadowRaster> _droppedShadows = [];
+  final List<_Raster> _droppedRasters = [];
 
   void _freeDroppedRasters() {
-    if (_droppedTexts.isNotEmpty) {
-      _droppedTexts.forEach(_freeTexture);
-      _droppedTexts.clear();
-    }
-    if (_droppedShadows.isNotEmpty) {
-      for (final shadow in _droppedShadows) {
-        _markDeadSlot(shadow._atlasSlot);
-        shadow._dispose();
-      }
-      _droppedShadows.clear();
-    }
+    _droppedRasters
+      ..forEach(_free)
+      ..clear();
   }
 
-  // ── Shelf-packed dynamic glyph atlas ──────────────────────────────────
+  // ── Glyph atlas ───────────────────────────────────────────────────────
   //
-  // Layers GPU batching under the existing per-glyph texture cache so
-  // `textDynamic` can blit hundreds of glyphs in a single `Canvas.drawRawAtlas`
-  // call while keeping `cacheLength`, `cacheBytes`, `resolvedGlyphs`, and
-  // timeout expiration unchanged.
-  //
-  // Pages are only ever cleared between frames, never during a draw: a
-  // glyph that doesn't fit is drawn on its own, and the page limit grows for
-  // the next frame.
-  static const int _firstAtlasPageLimit = 4;
-  static const int _atlasPageBytes =
-      Flut5GlyphAtlasPage.maxExtent * Flut5GlyphAtlasPage.maxExtent * 4;
-  static const int _framesBetweenAtlasRebuilds = 120;
+  // Layers GPU batching under the per-glyph texture cache so `textDynamic`
+  // can blit hundreds of glyphs in a single `Canvas.drawRawAtlas` call while
+  // keeping `cacheLength`, `cacheBytes`, `resolvedGlyphs`, and timeout
+  // expiration unchanged.
 
-  /// Page pixels that take as long to redraw as one sprite drawn in a call
-  /// of its own. On CanvasKit, where a new page image is read back from the
-  /// GPU, a million pixels take around 4 ms and a call around 4 µs.
-  static const int _pagePixelsPerSprite = 1024;
-  static final Paint _atlasCopyPaint = Paint()
-    ..blendMode = BlendMode.src
-    ..filterQuality = FilterQuality.none;
-
-  final List<Flut5GlyphAtlasPage> _atlasPages = [];
-  int _atlasGeneration = 0;
-  bool _atlasNeedsCompaction = false;
-  int _atlasPageLimit = _firstAtlasPageLimit;
-  bool _atlasFilledThisFrame = false;
-  bool _atlasLimitWarned = false;
-  int _lastAtlasRebuildFrame = 0;
-
-  static const int _tightCropMinPixels = 8192;
-
-  /// [_tightCropMinPixels] as the size in memory.
-  static const int _croppedBytes = _tightCropMinPixels * 4;
-  static const int _maxConcurrentCrops = kIsWasm ? 8 : 64;
-  final List<Object> _cropQueue = [];
-  int _cropQueueHead = 0;
-  int _cropInFlight = 0;
-  int _cropRunId = 0;
-  bool _atlasNeedsCropCompaction = false;
-  int _croppedSinceCompaction = 0;
+  final _GlyphAtlas _atlas = _GlyphAtlas();
 
   /// Number of live pages currently allocated in the glyph atlas.
-  int get atlasPageCount => _atlasPages.length;
+  int get atlasPageCount => _atlas._pages.length;
 
-  /// How many pages [maxCacheBytes] allows the atlas.
-  int get _atlasPageCeiling =>
-      math.max(_firstAtlasPageLimit, maxCacheBytes ~/ _atlasPageBytes);
+  /// Where sprites of [glyph] come from: its place on a page of the atlas or,
+  /// until it has one, on the sheet it was made on. `null` when it is too big
+  /// for a page, and draws on its own.
+  Flut5GlyphAtlasSlot? atlasSlotFor(Flut5CachedText glyph) =>
+      _atlas.slotOf(glyph);
 
-  /// After a frame with glyphs that didn't fit: more pages, or at the ceiling
-  /// a periodic rebuild so the pages hold what is in use now.
-  void _growAtlasIfItFilled() {
-    if (!_atlasFilledThisFrame) return;
-    _atlasFilledThisFrame = false;
-    final ceiling = _atlasPageCeiling;
-    if (_atlasPageLimit < ceiling) {
-      _atlasPageLimit = math.min(_atlasPageLimit * 2, ceiling);
-      return;
-    }
-    if (!_atlasLimitWarned) {
-      _atlasLimitWarned = true;
-      Flut5Console.printLater(
-        'text glyph atlas is full at $ceiling pages, so some glyphs draw one '
-        'at a time. $_quantizeAdvice',
-      );
-    }
-    if (_frame - _lastAtlasRebuildFrame >= _framesBetweenAtlasRebuilds) {
-      _lastAtlasRebuildFrame = _frame;
-      _clearAtlas();
-    }
-  }
+  /// [atlasSlotFor], for a baked shadow silhouette.
+  Flut5GlyphAtlasSlot? atlasSlotForShadow(Flut5ShadowRaster shadow) =>
+      _atlas.slotOf(shadow);
 
   /// The device pixel ratio the currently cached glyph rasters and atlas pages
   /// were rasterized at.
   double get pixelRatio => _cachedPixelRatio ??= _viewPixelRatio() ?? 1.0;
-
-  /// Drops every page; glyphs are packed again as they are next drawn.
-  /// Pictures already recorded hold on to the images they draw.
-  void _clearAtlas() {
-    for (final page in _atlasPages) {
-      page.image?.dispose();
-      page.image = null;
-      page._waitingSlots.clear();
-      page._drawnSlots.clear();
-    }
-    _atlasPages.clear();
-    _atlasNeedsCompaction = false;
-    _croppedSinceCompaction = 0;
-    _atlasGeneration++;
-  }
-
-  void _enqueueTightCropGlyph(Flut5CachedText glyph) {
-    if (glyph._cropScheduled || glyph._disposed) return;
-    if (glyph.image.width * glyph.image.height < _tightCropMinPixels) return;
-    glyph._cropScheduled = true;
-    _cropQueue.add(glyph);
-    _drainCropQueue();
-  }
-
-  void _enqueueTightCropShadow(Flut5ShadowRaster shadow) {
-    if (shadow._cropScheduled || shadow._disposed) return;
-    if (shadow.image.width * shadow.image.height < _tightCropMinPixels) return;
-    shadow._cropScheduled = true;
-    _cropQueue.add(shadow);
-    _drainCropQueue();
-  }
-
-  void _drainCropQueue() {
-    while (_cropInFlight < _maxConcurrentCrops &&
-        _cropQueueHead < _cropQueue.length) {
-      final target = _cropQueue[_cropQueueHead++];
-      if (_cropQueueHead >= _cropQueue.length) {
-        _cropQueue.clear();
-        _cropQueueHead = 0;
-      }
-      final ui.Image image;
-      final double ppu;
-      if (target is Flut5CachedText) {
-        if (target._disposed) continue;
-        image = target.image;
-        ppu = target.pixelsPerUnit;
-      } else if (target is Flut5ShadowRaster) {
-        if (target._disposed) continue;
-        image = target.image;
-        ppu = target.pixelsPerUnit;
-      } else {
-        continue;
-      }
-      final w = image.width;
-      final h = image.height;
-      final runId = _cropRunId;
-      _cropInFlight++;
-      image
-          .toByteData(format: ui.ImageByteFormat.rawRgba)
-          .then((data) {
-            if (runId == _cropRunId && _cropInFlight > 0) _cropInFlight--;
-            if (data != null) _applyTightCrop(target, data, w, h, ppu);
-            if (runId == _cropRunId) _drainCropQueue();
-          })
-          .catchError((Object _) {
-            if (runId == _cropRunId) {
-              if (_cropInFlight > 0) _cropInFlight--;
-              _drainCropQueue();
-            }
-          });
-    }
-  }
-
-  void _applyTightCrop(Object target, ByteData data, int w, int h, double ppu) {
-    if (target is Flut5CachedText && target._disposed) return;
-    if (target is Flut5ShadowRaster && target._disposed) return;
-    final bytes = data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
-    if (bytes.length < w * h * 4) return;
-    var minX = w;
-    var minY = h;
-    var maxX = -1;
-    var maxY = -1;
-    final stride = w * 4;
-    for (var y = 0; y < h; y++) {
-      final rowBase = y * stride + 3;
-      for (var x = 0; x < w; x++) {
-        if (bytes[rowBase + (x << 2)] != 0) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-    final int x0;
-    final int y0;
-    final int cw;
-    final int ch;
-    if (maxX < 0) {
-      x0 = 0;
-      y0 = 0;
-      cw = 1;
-      ch = 1;
-    } else {
-      x0 = minX > 0 ? minX - 1 : 0;
-      y0 = minY > 0 ? minY - 1 : 0;
-      final x1 = maxX + 2 < w ? maxX + 2 : w;
-      final y1 = maxY + 2 < h ? maxY + 2 : h;
-      cw = x1 - x0;
-      ch = y1 - y0;
-    }
-    if (cw * ch * 4 > w * h * 3) return;
-    final cropLeft = x0 / ppu;
-    final cropTop = y0 / ppu;
-    if (target is Flut5CachedText) {
-      target._cropX = x0;
-      target._cropY = y0;
-      target._cropW = cw;
-      target._cropH = ch;
-      target._cropLeft = cropLeft;
-      target._cropTop = cropTop;
-      final slot = target._atlasSlot;
-      if (slot != null && slot.isValid) {
-        _atlasNeedsCropCompaction = true;
-        _croppedSinceCompaction++;
-      }
-    } else if (target is Flut5ShadowRaster) {
-      target._cropX = x0;
-      target._cropY = y0;
-      target._cropW = cw;
-      target._cropH = ch;
-      target._cropLeft = cropLeft;
-      target._cropTop = cropTop;
-      final slot = target._atlasSlot;
-      if (slot != null && slot.isValid) {
-        _atlasNeedsCropCompaction = true;
-        _croppedSinceCompaction++;
-      }
-    }
-  }
-
-  /// The atlas slot of [glyph], reserving one if it has none; `null` when it
-  /// is too big for a page or every page is full, and draws on its own.
-  ///
-  /// The slot's pixels land on the page when the page is next redrawn
-  /// ([commitPageFor]), together with those of every other new glyph.
-  Flut5GlyphAtlasSlot? atlasSlotFor(Flut5CachedText glyph) {
-    final slot = glyph._atlasSlot;
-    if (slot != null && slot.isValid) return slot;
-    _enqueueTightCropGlyph(glyph);
-    final w = glyph._cropW;
-    final h = glyph._cropH;
-    if (w > Flut5GlyphAtlasPage.maxGlyphExtent ||
-        h > Flut5GlyphAtlasPage.maxGlyphExtent) {
-      return glyph._atlasSlot = null;
-    }
-    return glyph._atlasSlot = _reserveAtlasSlot(
-      glyph.image,
-      w,
-      h,
-      rasterLeft: glyph._cropX,
-      rasterTop: glyph._cropY,
-      cropLeft: glyph._cropLeft,
-      cropTop: glyph._cropTop,
-    );
-  }
-
-  /// [atlasSlotFor], for a baked shadow silhouette.
-  Flut5GlyphAtlasSlot? atlasSlotForShadow(Flut5ShadowRaster shadow) {
-    final slot = shadow._atlasSlot;
-    if (slot != null && slot.isValid) return slot;
-    _enqueueTightCropShadow(shadow);
-    final w = shadow._cropW;
-    final h = shadow._cropH;
-    if (w > Flut5GlyphAtlasPage.maxGlyphExtent ||
-        h > Flut5GlyphAtlasPage.maxGlyphExtent) {
-      return shadow._atlasSlot = null;
-    }
-    return shadow._atlasSlot = _reserveAtlasSlot(
-      shadow.image,
-      w,
-      h,
-      rasterLeft: shadow._cropX,
-      rasterTop: shadow._cropY,
-      cropLeft: shadow._cropLeft,
-      cropTop: shadow._cropTop,
-    );
-  }
-
-  /// Redraws [page] with its waiting slots if that is worth it for
-  /// [waitingSprites] more sprites, which otherwise are drawn one by one from
-  /// their own rasters. Returns whether the page's image now holds every slot.
-  ///
-  /// Redrawing a page costs by its size, whatever was added to it, and a
-  /// sprite drawn alone costs a call. So the page is redrawn once the calls
-  /// made since the last time add up to as much. Text that keeps bringing in
-  /// a few new glyphs, or draws them between other shapes, then doesn't
-  /// redraw whole pages several times a frame.
-  bool commitPageFor(Flut5GlyphAtlasPage page, int waitingSprites) {
-    if (page._waitingSlots.isEmpty) return true;
-    page._spritesDrawnAlone += waitingSprites;
-    final (width, height) = _extentOf(page);
-    if (page._spritesDrawnAlone * _pagePixelsPerSprite < width * height) {
-      return false;
-    }
-    _commitAtlasPage(page);
-    return true;
-  }
-
-  void _commitWaitingSlots() {
-    for (var i = 0; i < _atlasPages.length; i++) {
-      final page = _atlasPages[i];
-      if (page._waitingSlots.isNotEmpty) _commitAtlasPage(page);
-    }
-  }
-
-  /// The size [page]'s image takes to hold everything reserved on it.
-  static (int, int) _extentOf(Flut5GlyphAtlasPage page) => (
-    _nextAtlasExtent(math.max(page._maxUsedX, page.width)),
-    _nextAtlasExtent(math.max(page._maxUsedY, page.height)),
-  );
-
-  static int _nextAtlasExtent(int minSize) {
-    int size = 256;
-    while (size < minSize && size < Flut5GlyphAtlasPage.maxExtent) {
-      size <<= 1;
-    }
-    return size > Flut5GlyphAtlasPage.maxExtent
-        ? Flut5GlyphAtlasPage.maxExtent
-        : size;
-  }
-
-  static (int, int)? _tryPlaceExpanded(Flut5GlyphAtlasPage page, int w, int h) {
-    const compactExtent = Flut5GlyphAtlasPage.compactExtent;
-    const maxExtent = Flut5GlyphAtlasPage.maxExtent;
-    const gutter = Flut5GlyphAtlasPage.gutter;
-
-    final shelves = page._shelves;
-    final maxBand = h + 16;
-    _AtlasShelf? best;
-    for (var i = 0; i < shelves.length; i++) {
-      final shelf = shelves[i];
-      if (shelf.cursorX + w + gutter <= shelf.maxX &&
-          h <= shelf.height &&
-          shelf.height <= maxBand &&
-          (best == null || shelf.height < best.height)) {
-        best = shelf;
-      }
-    }
-    if (best != null) {
-      final left = best.cursorX;
-      best.cursorX = left + w + gutter;
-      return (left, best.y);
-    }
-
-    // 8px height bucket so same-font glyphs differing by a few pixels share
-    // one shelf without letting shorter glyphs hijack tall shelves.
-    final shelfH = (h + 7) & ~7;
-    if (page._rightStripY + shelfH + gutter <= page._compactDoneY &&
-        compactExtent + gutter + w + gutter <= maxExtent) {
-      final left = compactExtent + gutter;
-      final top = page._rightStripY;
-      shelves.add(_AtlasShelf(left + w + gutter, top, shelfH, maxExtent));
-      page._rightStripY = top + shelfH + gutter;
-      return (left, top);
-    }
-    if (page._bottomStripY + shelfH + gutter <= maxExtent &&
-        gutter + w + gutter <= maxExtent) {
-      final left = gutter;
-      final top = page._bottomStripY;
-      shelves.add(_AtlasShelf(left + w + gutter, top, shelfH, maxExtent));
-      page._bottomStripY = top + shelfH + gutter;
-      return (left, top);
-    }
-
-    // Fallback: backfill any existing shelf that fits height h before opening
-    // a second atlas page.
-    _AtlasShelf? loose;
-    for (var i = 0; i < shelves.length; i++) {
-      final shelf = shelves[i];
-      if (shelf.cursorX + w + gutter <= shelf.maxX &&
-          h <= shelf.height &&
-          (loose == null || shelf.height < loose.height)) {
-        loose = shelf;
-      }
-    }
-    if (loose != null) {
-      final left = loose.cursorX;
-      loose.cursorX = left + w + gutter;
-      return (left, loose.y);
-    }
-    return null;
-  }
-
-  Flut5GlyphAtlasSlot? _reserveAtlasSlot(
-    ui.Image raster,
-    int w,
-    int h, {
-    required int rasterLeft,
-    required int rasterTop,
-    required double cropLeft,
-    required double cropTop,
-  }) {
-    const compactExtent = Flut5GlyphAtlasPage.compactExtent;
-    const gutter = Flut5GlyphAtlasPage.gutter;
-
-    Flut5GlyphAtlasPage page;
-    if (_atlasPages.isEmpty) {
-      page = Flut5GlyphAtlasPage();
-      _atlasPages.add(page);
-    } else {
-      page = _atlasPages.last;
-    }
-
-    int left = 0;
-    int top = 0;
-    var placed = false;
-
-    if (!page._expanded) {
-      if (page._cursorX + w + gutter > compactExtent) {
-        page._cursorX = gutter;
-        page._cursorY += page._shelfHeight + gutter;
-        page._shelfHeight = 0;
-      }
-      if (page._cursorY + h + gutter <= compactExtent) {
-        left = page._cursorX;
-        top = page._cursorY;
-        page._cursorX = left + w + gutter;
-        if (h > page._shelfHeight) page._shelfHeight = h;
-        placed = true;
-      } else {
-        final compactDoneY = page._cursorY + page._shelfHeight + gutter;
-        page._compactDoneY = compactDoneY < compactExtent
-            ? compactDoneY
-            : compactExtent;
-        page._bottomStripY = page._compactDoneY;
-        page._expanded = true;
-      }
-    }
-
-    if (!placed) {
-      // Scan existing expanded pages (oldest first) to backfill before opening
-      // another page, keeping single-page locality whenever possible.
-      for (var i = 0; i < _atlasPages.length; i++) {
-        final candidate = _atlasPages[i];
-        if (!candidate._expanded) continue;
-        final pos = _tryPlaceExpanded(candidate, w, h);
-        if (pos != null) {
-          page = candidate;
-          left = pos.$1;
-          top = pos.$2;
-          placed = true;
-          break;
-        }
-      }
-    }
-
-    if (!placed) {
-      if (_atlasPages.length >= _atlasPageLimit) {
-        _atlasFilledThisFrame = true;
-        return null;
-      }
-      page = Flut5GlyphAtlasPage()
-        .._expanded = true
-        .._compactDoneY = gutter
-        .._rightStripY = gutter
-        .._bottomStripY = gutter;
-      _atlasPages.add(page);
-      final pos = _tryPlaceExpanded(page, w, h);
-      if (pos == null) return null;
-      left = pos.$1;
-      top = pos.$2;
-    }
-
-    final right = left + w;
-    final bottom = top + h;
-    if (right + gutter > page._maxUsedX) page._maxUsedX = right + gutter;
-    if (bottom + gutter > page._maxUsedY) page._maxUsedY = bottom + gutter;
-    page._usedPixels += w * h;
-
-    final slot = Flut5GlyphAtlasSlot(
-      page,
-      left.toDouble(),
-      top.toDouble(),
-      right.toDouble(),
-      bottom.toDouble(),
-      _atlasGeneration,
-      raster: raster,
-      rasterLeft: rasterLeft.toDouble(),
-      rasterTop: rasterTop.toDouble(),
-      rasterWidth: raster.width.toDouble(),
-      rasterHeight: raster.height.toDouble(),
-      cropLeft: cropLeft,
-      cropTop: cropTop,
-    );
-    page._waitingSlots.add(slot);
-    return slot;
-  }
-
-  /// Draws [page]'s image again with its waiting slots added.
-  void _commitAtlasPage(Flut5GlyphAtlasPage page) {
-    final (width, height) = _extentOf(page);
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-    );
-    final previous = page.image;
-    if (pictureImagesReplay) {
-      page._drawnSlots.removeWhere((slot) => slot._isDead);
-      _drawSlots(canvas, page._drawnSlots);
-      page._drawnSlots.addAll(page._waitingSlots);
-    } else if (previous != null) {
-      canvas.drawImage(previous, Offset.zero, _atlasCopyPaint);
-    }
-    _drawSlots(canvas, page._waitingSlots);
-    final picture = recorder.endRecording();
-    page.image = Flut5PictureImages.make(picture, width, height);
-    picture.dispose();
-    // Pictures already recorded hold on to the image they draw.
-    previous?.dispose();
-    page.width = width;
-    page.height = height;
-    page._waitingSlots.clear();
-    page._spritesDrawnAlone = 0;
-  }
-
-  static void _drawSlots(Canvas canvas, List<Flut5GlyphAtlasSlot> slots) {
-    for (final slot in slots) {
-      if (slot._isDead) continue;
-      final width = slot._right - slot._left;
-      final height = slot._bottom - slot._top;
-      canvas.drawImageRect(
-        slot.raster,
-        Rect.fromLTWH(slot.rasterLeft, slot.rasterTop, width, height),
-        Rect.fromLTWH(slot._left, slot._top, width, height),
-        _atlasCopyPaint,
-      );
-      slot._isOnPage = true;
-    }
-  }
 
   /// How many subpixel positions a glyph is rasterized for, along x. Text
   /// engines place glyphs on quarters of a device pixel, so a raster for
@@ -1476,7 +831,8 @@ class Flut5TextCache._() {
     _cache.touch(raster._entry!);
   }
 
-  /// The raster of [glyph] on its own, as [getOrCreate] makes it.
+  /// The raster of [glyph] on its own, as [getOrCreate] makes it, counted as
+  /// used.
   Flut5CachedText _rasterOf(
     String glyph,
     Flut5GlyphFont font,
@@ -1498,7 +854,8 @@ class Flut5TextCache._() {
     fontVariationKey: font.variationKey,
     subpixelPhase: phase,
     rasterScale: rasterScale,
-  );
+    sharesImage: true,
+  ).._usedFrame = _frame;
 
   /// The raster of glyph [index] of [line] for [phase] and [rasterScale],
   /// counted as used. Kept with the line, so a glyph drawn again costs no
@@ -1779,13 +1136,8 @@ class Flut5TextCache._() {
   }
 
   void _dropTextures() {
-    _cropQueue.clear();
-    _cropQueueHead = 0;
-    _cropInFlight = 0;
-    _cropRunId++;
-    _atlasNeedsCropCompaction = false;
-    _croppedSinceCompaction = 0;
-    _clearAtlas();
+    _freeDroppedRasters();
+    _atlas.reset();
     for (final texture in _cache.values) {
       texture._hasLeftCache = true;
       texture.dispose();
@@ -1922,7 +1274,8 @@ class Flut5TextCache._() {
     return _charString(codePoint).trim().isEmpty;
   }
 
-  /// Returns a cached rasterized white text image, generating it on miss.
+  /// Returns a cached rasterized white text image, generating it on miss. One
+  /// that [sharesImage] is made in one with others that come in with it.
   Flut5CachedText getOrCreate({
     required String text,
     double? maxWidth,
@@ -1940,6 +1293,7 @@ class Flut5TextCache._() {
     String fontVariationKey = '',
     int subpixelPhase = 0,
     double rasterScale = 1,
+    bool sharesImage = false,
   }) {
     _lookupKey._set(
       text,
@@ -2068,45 +1422,21 @@ class Flut5TextCache._() {
     final rasterLeft = leftPixels / pixelsPerUnit;
     final rasterTop = topPixels / pixelsPerUnit;
 
-    // Rasterize Offline
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-
-    // Scale the canvas up by the pixel ratio for crisp rendering
-    canvas.scale(pixelsPerUnit);
-
-    if (clipsToBox) {
-      canvas.clipRect(Rect.fromLTWH(0, 0, width, height));
-    }
-
-    // The pen goes a whole number of pixels in, plus this raster's phase.
-    painter.paint(
-      canvas,
-      Offset(
-        rasterLeft + subpixelPhase / (subpixelPhases * pixelsPerUnit),
-        rasterTop,
-      ),
-    );
-    final picture = recorder.endRecording();
-
-    final image = Flut5PictureImages.make(picture, iWidth, iHeight);
-
-    picture.dispose();
-    painter.dispose();
-
-    final cachedText = Flut5CachedText(
-      image,
-      width,
-      height,
-      drawWidth,
-      leftPad,
-      iWidth / pixelsPerUnit,
-      iHeight / pixelsPerUnit,
+    final cachedText = Flut5CachedText._(
+      iWidth,
+      iHeight,
+      pixelsPerUnit,
+      width: width,
+      height: height,
+      drawWidth: drawWidth,
+      leftPad: leftPad,
       rasterLeft: rasterLeft,
       rasterTop: rasterTop,
-      pixelsPerUnit: pixelsPerUnit,
+      painter: painter,
+      clipsToBox: clipsToBox,
       subpixelPhase: subpixelPhase,
     );
+    _atlas.addToSheet(cachedText, sharesSheet: sharesImage);
     cachedText._lastUsedTick = ++_accessTick;
     _cache[key] = cachedText;
     cachedText._entry = _cache.entryOf(key);
@@ -2157,25 +1487,15 @@ class Flut5TextCache._() {
     // for the filters' edge rounding.
     final padPx = (reach * ratio).ceil() + 2;
     final pad = padPx / ratio;
-    final width = text.image.width + 2 * padPx;
-    final height = text.image.height + 2 * padPx;
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder)
-      ..scale(ratio)
-      ..drawImageRect(
-        text.image,
-        text.srcRect,
-        Rect.fromLTWH(pad, pad, text.blitWidth, text.blitHeight),
-        filter,
-      );
-    final picture = recorder.endRecording();
-    final raster = Flut5ShadowRaster(
-      Flut5PictureImages.make(picture, width, height),
+    final raster = Flut5ShadowRaster._(
+      text._pixelWidth + 2 * padPx,
+      text._pixelHeight + 2 * padPx,
+      ratio,
+      text,
+      filter,
       pad,
-      Size(width / ratio, height / ratio),
-      pixelsPerUnit: ratio,
     );
-    picture.dispose();
+    _atlas.addToSheet(raster, sharesSheet: text._sheet._isShared);
 
     if (shadows.length >= _shadowsPerText) {
       final oldestKey = shadows.keys.first;
@@ -2185,7 +1505,7 @@ class Flut5TextCache._() {
       }
       text._shadowBytes -= oldest.bytes;
       _cacheBytes -= oldest.bytes;
-      _droppedShadows.add(oldest);
+      _droppedRasters.add(oldest);
     }
     shadows[key] = raster;
     text._keepLastShadow(key, raster);
@@ -2223,9 +1543,6 @@ class Flut5TextCache._() {
       return;
     }
 
-    // Evicting frees rasters that sprites queued for drawing may still need:
-    // get them onto their pages first.
-    if (!pictureImagesReplay) _commitWaitingSlots();
     if (!_textureGrowthStopWarned) {
       _textureGrowthStopWarned = true;
       final reason = _cacheBytes > maxCacheBytes
@@ -3020,22 +2337,7 @@ class Flut5TextCache._() {
   }
 
   void clear() {
-    _cropQueue.clear();
-    _cropQueueHead = 0;
-    _cropInFlight = 0;
-    _cropRunId++;
-    _atlasNeedsCropCompaction = false;
-    _croppedSinceCompaction = 0;
-    _clearAtlas();
-    for (final texture in _cache.values) {
-      texture._hasLeftCache = true;
-      texture.dispose();
-    }
-    _cache.clear();
-    _cacheBytes = 0;
-    _atlasPageLimit = _firstAtlasPageLimit;
-    _atlasFilledThisFrame = false;
-    _atlasLimitWarned = false;
+    _dropTextures();
     _recentStyles.clear();
     _dropFonts();
     _framesWithNewStyles = 0;

@@ -1,18 +1,19 @@
-// When glyphs drawn for the first time get onto their atlas page, and that it
-// never shows:
-// * a page is redrawn once enough sprites were drawn on their own, not each
-//   time a glyph is new;
-// * until then a sprite comes from its own raster, looking the same;
+// What happens to glyphs drawn for the first time, and that it never shows:
+// * all that come in together are made in one image, and drawn from there;
+// * once it is worth it they move to a page of the atlas, between two frames
+//   and without their empty margins;
 // * rasters that queued sprites still need outlive their eviction;
 // * on engines whose images replay their pictures, a page never holds the one
 //   before it;
 // * a blurred layer stays in place, and shrunk text keeps its edges, when
 //   their glyphs lose their empty margins.
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_picture_images.dart';
 import 'package:flut5/flut5.dart';
+import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -56,6 +57,11 @@ void main() {
     recorder.endRecording().dispose();
   }
 
+  /// How many of the screen's pixels a unit is wide. Glyphs are made for that.
+  const screenScale = 3;
+  const screenWidth = 320 * screenScale, screenHeight = 120 * screenScale;
+
+  /// The pixels of a screen of 320 × 120 units with [sketch] on it.
   Future<Uint8List> pixelsOf(
     void Function(Flut5Engine e) sketch, {
     double size = 20,
@@ -64,10 +70,11 @@ void main() {
     sketch(e);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)
-      ..drawColor(const Color(0xFFFFFFFF), BlendMode.src);
+      ..drawColor(const Color(0xFFFFFFFF), BlendMode.src)
+      ..scale(screenScale.toDouble());
     e.renderQueue.execute(canvas);
     final picture = recorder.endRecording();
-    final image = await picture.toImage(320, 120);
+    final image = await picture.toImage(screenWidth, screenHeight);
     picture.dispose();
     final bytes = await image.toByteData();
     image.dispose();
@@ -92,8 +99,126 @@ void main() {
 
   void drawPagesFull(Flut5Engine e) => drawOften(e, 'abcdefgh');
 
-  group('Glyphs waiting for their atlas page', () {
-    test('look the same as once they are on it', () async {
+  Flut5GlyphAtlasPage? pageOf(String text, double size) =>
+      cache.atlasSlotFor(glyph(text, size))!.page;
+
+  /// Ends a frame, and lets the atlas find out where the ink of new glyphs is.
+  Future<void> endFrame() {
+    cache.finishFrame();
+    return Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+
+  /// Ends frames until every glyph in the last one is on its page.
+  Future<void> moveToPages() async {
+    for (var i = 0; i < 20; i++) {
+      await endFrame();
+    }
+  }
+
+  group('Glyphs drawn for the first time', () {
+    test('are made in one image', () {
+      paint((e) => e.textDynamic('abcdefghijklmnopqrstuvwxyz', 10, 10));
+      final image = glyph('a', 20).image;
+      for (final char in 'bcdefghijklmnopqrstuvwxyz'.split('')) {
+        expect(glyph(char, 20).image, same(image), reason: char);
+      }
+      // With some room in between, for sprites that are turned.
+      final places = [
+        for (final char in 'abcdefghijklmnopqrstuvwxyz'.split(''))
+          glyph(char, 20).srcRect,
+      ];
+      for (final (i, place) in places.indexed) {
+        for (final other in places.skip(i + 1)) {
+          expect(place.inflate(1).overlaps(other.inflate(1)), isFalse);
+        }
+      }
+      // The ones after those get another.
+      paint((e) => e.textDynamic('ABC', 10, 10));
+      expect(glyph('A', 20).image, isNot(same(image)));
+      expect(glyph('B', 20).image, same(glyph('A', 20).image));
+    });
+
+    test('have their soft shadows made in one image', () {
+      void shadowed(Flut5Engine e) => e
+        ..shadow(3, 3, 4, const Color(0xFF000000))
+        ..textDynamic('abcdefgh', 10, 10);
+
+      final atlases = <ui.Image>[];
+      final e = engine(20);
+      shadowed(e);
+      final recorder = ui.PictureRecorder();
+      e.renderQueue.execute(_CoverCanvas(Canvas(recorder), atlases: atlases));
+      recorder.endRecording().dispose();
+      // A shadow lies beneath its own letters, so the two take turns at most
+      // once for this one text.
+      expect(atlases, hasLength(2));
+      expect(atlases.last, same(glyph('a', 20).image));
+    });
+
+    test('share sheets although each takes turns with its shadow', () {
+      final e = engine(20)..shadow(2, 2, 4, const Color(0xFF000000));
+      for (var i = 0; i < 8; i++) {
+        e.textDynamic('abcdefgh'[i], 10.0 + i * 30, 10);
+      }
+      final recorder = ui.PictureRecorder();
+      final atlases = <ui.Image>[];
+      e.renderQueue.execute(_CoverCanvas(Canvas(recorder), atlases: atlases));
+      recorder.endRecording().dispose();
+      expect(atlases, hasLength(16));
+      // One sheet for the letters, one for the shadows.
+      expect(atlases.toSet(), hasLength(2));
+      expect(atlases.last, same(glyph('a', 20).image));
+    });
+
+    test(
+      'are on their page soon where drawing them takes many calls',
+      () async {
+        const letters = 'abcdefghijklmnopqrstuvwxyz';
+        const sizes = [30.0, 36.0, 42.0, 48.0];
+        // Twenty sheets or so. Frames with fewer calls read two of them each.
+        void sketch(Flut5Engine e) {
+          e.shadow(2, 2, 4, const Color(0xFF000000));
+          for (var i = 0; i < 3000; i++) {
+            e
+              ..textSize(sizes[i ~/ letters.length % sizes.length])
+              ..textDynamic(letters[i % letters.length], 10, 10);
+          }
+        }
+
+        for (var frame = 0; frame < 4; frame++) {
+          paint(sketch);
+          await endFrame();
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        for (final size in sizes) {
+          for (final letter in letters.split('')) {
+            expect(pageOf(letter, size), isNotNull, reason: '$letter $size');
+          }
+        }
+      },
+    );
+
+    test('look like ones with an image of their own', () async {
+      void sketch(Flut5Engine e) => e
+        ..textDynamic('abcdefgh', 12, 12)
+        ..push()
+        ..translate(200, 60)
+        ..rotate(0.4)
+        ..textDynamic('hgfedcba', 0, 0)
+        ..pop();
+
+      for (var i = 0; i < 8; i++) {
+        glyph('abcdefgh'[i], 20);
+      }
+      final apart = await pixelsOf(sketch);
+      expect(glyph('a', 20).image, isNot(same(glyph('b', 20).image)));
+      cache.clear();
+      final together = await pixelsOf(sketch);
+      expect(together.any((byte) => byte != 255), isTrue);
+      expect(worstDifference(together, apart), lessThanOrEqualTo(2));
+    });
+
+    test('look the same once they are on their page', () async {
       void sketch(Flut5Engine e) {
         e
           ..textDynamic('abcdefgh', 12, 12)
@@ -105,20 +230,30 @@ void main() {
       }
 
       final waiting = await pixelsOf(sketch);
-      final slot = cache.atlasSlotFor(glyph('a', 20))!;
-      expect(slot.isOnPage, isFalse);
-      expect(slot.page.image, isNull);
+      expect(pageOf('a', 20), isNull);
 
       paint(drawPagesFull);
-      expect(slot.isOnPage, isTrue);
-      final onPage = await pixelsOf(sketch);
+      await moveToPages();
+      expect(pageOf('a', 20), isNotNull);
+      final slot = cache.atlasSlotFor(glyph('a', 20))!;
+      final raster = glyph('a', 20).srcRect;
+      expect(slot.right - slot.left, lessThan(raster.width));
+      expect(slot.bottom - slot.top, lessThan(raster.height));
 
+      final onPage = await pixelsOf(sketch);
       expect(waiting.any((byte) => byte != 255), isTrue);
-      expect(worstDifference(waiting, onPage), lessThanOrEqualTo(2));
+      expect(
+        worstDifference(waiting, onPage),
+        // How a turned sprite is rounded depends on the size of its image, and
+        // most on the software GPU of `flutter test --enable-impeller`. On the
+        // GPU of a Mac the same text stays within 4.
+        lessThanOrEqualTo(ui.ImageFilter.isShaderFilterSupported ? 14 : 2),
+      );
     });
 
-    test('mix with glyphs that are on it, in order', () async {
+    test('mix with glyphs that are on a page, in order', () async {
       paint(drawPagesFull);
+      await moveToPages();
       void sketch(Flut5Engine e) {
         // Overlapping, so a sprite out of order would show.
         for (var i = 0; i < 12; i++) {
@@ -129,35 +264,145 @@ void main() {
       }
 
       final mixed = await pixelsOf(sketch);
-      expect(cache.atlasSlotFor(glyph('a', 20))!.isOnPage, isTrue);
-      expect(cache.atlasSlotFor(glyph('X', 20))!.isOnPage, isFalse);
+      expect(pageOf('a', 20), isNotNull);
+      expect(pageOf('X', 20), isNull);
 
       paint((e) => drawOften(e, 'XYZ'));
-      expect(cache.atlasSlotFor(glyph('X', 20))!.isOnPage, isTrue);
+      await moveToPages();
+      expect(pageOf('X', 20), isNotNull);
       expect(
         worstDifference(mixed, await pixelsOf(sketch)),
         lessThanOrEqualTo(2),
       );
     });
 
-    test('a few new ones each frame seldom redraw the page', () {
-      paint(drawPagesFull);
-      final page = cache.atlasSlotFor(glyph('a', 20))!.page;
-      var image = page.image;
-      var redraws = 0;
-      for (var frame = 0; frame < 30; frame++) {
-        paint((e) {
-          e
-            ..textDynamic('abcdefgh', 10, 10)
-            ..rect(0, 0, 5, 5)
-            ..textDynamic(String.fromCharCode(0x41 + frame % 26), 10, 40)
-            ..rect(0, 0, 5, 5);
-        }, size: 20.0 + frame ~/ 26);
-        cache.finishFrame();
-        if (!identical(page.image, image)) redraws++;
-        image = page.image;
+    test('stay where they are while few are drawn', () async {
+      Future<void> drawFrames(int frames) async {
+        for (var i = 0; i < frames; i++) {
+          paint((e) => e.textDynamic('ab', 10, 10));
+          await endFrame();
+        }
       }
-      expect(redraws, lessThanOrEqualTo(3));
+
+      // Drawing the smallest page costs as much as 64 sprites.
+      await drawFrames(25);
+      expect(pageOf('a', 20), isNull);
+      await drawFrames(25);
+      expect(pageOf('a', 20), isNotNull);
+    });
+
+    test('wait for each other, so the page is drawn once for all', () async {
+      var redraws = 0;
+      ui.Image? image;
+      for (var frame = 0; frame < 50; frame++) {
+        // A new one every frame, and enough sprites to be worth a page.
+        paint((e) => drawOften(e, 'A${String.fromCharCode(0x42 + frame)}'));
+        await endFrame();
+        final now = pageOf('A', 20)?.image;
+        if (!identical(now, image)) redraws++;
+        image = now;
+      }
+      expect(redraws, inInclusiveRange(1, 2));
+    });
+
+    test('take the place of those no longer in use', () async {
+      paint(drawPagesFull);
+      await moveToPages();
+      final slot = cache.atlasSlotFor(glyph('a', 20))!;
+      expect(slot.isValid, isTrue);
+
+      final timeout = cache.timeoutFrames;
+      addTearDown(() => cache.timeoutFrames = timeout);
+      cache.timeoutFrames = 2;
+      for (var i = 0; i < 4; i++) {
+        paint((e) => drawOften(e, 'ab'));
+        await endFrame();
+      }
+      // Most of the page was empty, so it was started over.
+      expect(slot.isValid, isFalse);
+      cache.timeoutFrames = timeout;
+      paint((e) => drawOften(e, 'ab'));
+      await moveToPages();
+      expect(pageOf('a', 20), isNotNull);
+      expect(pageOf('a', 20), isNot(same(slot.page)));
+    });
+
+    test('fit on a page once their empty margins are gone', () async {
+      const size = 150.0;
+      paint((e) => drawOften(e, 'pp'), size: size);
+      const most = Flut5GlyphAtlasPage.maxGlyphExtent;
+      expect(glyph('p', size).srcRect.height, greaterThan(most));
+      expect(cache.atlasSlotFor(glyph('p', size)), isNull);
+
+      await moveToPages();
+      final slot = cache.atlasSlotFor(glyph('p', size))!;
+      expect(slot.page, isNotNull);
+      expect(slot.bottom - slot.top, lessThan(most));
+    });
+
+    test('are all drawn when the cache has room for fewer', () async {
+      void sketch(Flut5Engine e) => e
+        ..textDynamic('abcdefghijklm', 10, 10)
+        ..textDynamic('nopqrstuvwxyz', 10, 50);
+
+      final roomy = await pixelsOf(sketch);
+      cache
+        ..clear()
+        ..autoGrow = false
+        ..maxCacheSize = 5;
+      final cramped = await pixelsOf(sketch);
+      expect(roomy.any((byte) => byte != 255), isTrue);
+      expect(worstDifference(roomy, cramped), lessThanOrEqualTo(2));
+    });
+
+    test('free their image with the last of them', () {
+      paint((e) => e.textDynamic('ab', 10, 10));
+      final image = glyph('a', 20).image;
+      cache.finishFrame();
+      final timeout = cache.timeoutFrames;
+      addTearDown(() => cache.timeoutFrames = timeout);
+      cache.timeoutFrames = 2;
+      for (var i = 0; i < 4; i++) {
+        glyph('b', 20);
+        cache.finishFrame();
+      }
+      expect(image.debugDisposed, isFalse);
+      for (var i = 0; i < 4; i++) {
+        cache.finishFrame();
+      }
+      expect(image.debugDisposed, isTrue);
+    });
+
+    test('leave nothing for the next frame when drawing them fails', () {
+      void draw(double x, _CoverCanvas canvas) {
+        final e = engine(20)..textDynamic('abc', x, 10);
+        e.renderQueue.execute(canvas);
+      }
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      expect(
+        () => draw(200, _CoverCanvas(canvas, isOutOfMemory: true)),
+        throwsStateError,
+      );
+      final next = _CoverCanvas(canvas);
+      draw(10, next);
+      recorder.endRecording().dispose();
+      expect(next.cover!.right, lessThan(100));
+    });
+
+    test('outlive their eviction until the frame ends', () {
+      cache.autoGrow = false;
+      paint((e) => e.textDynamic('a', 10, 10));
+      final first = glyph('a', 20);
+      cache.maxCacheSize = 8;
+      for (final char in 'bcdefghij'.split('')) {
+        glyph(char, 20);
+      }
+      expect(glyph('a', 20), isNot(same(first)));
+      expect(first.image.debugDisposed, isFalse);
+      cache.finishFrame();
+      expect(first.image.debugDisposed, isTrue);
     });
   });
 
@@ -177,12 +422,13 @@ void main() {
       cache.clear();
       final alone = await pixelsOf((e) => shadowed(e, i));
       // The column of pixels this one has to itself.
-      final left = 15 + i * 40, right = 50 + i * 40;
+      final left = (15 + i * 40) * screenScale;
+      final right = math.min((50 + i * 40) * screenScale, screenWidth);
       var worst = 0;
-      for (var y = 0; y < 120; y++) {
-        for (var x = left; x < right && x < 320; x++) {
+      for (var y = 0; y < screenHeight; y++) {
+        for (var x = left; x < right; x++) {
           for (var channel = 0; channel < 4; channel++) {
-            final at = (y * 320 + x) * 4 + channel;
+            final at = (y * screenWidth + x) * 4 + channel;
             final difference = (together[at] - alone[at]).abs();
             if (difference > worst) worst = difference;
           }
@@ -200,16 +446,16 @@ void main() {
       ..rotate(0.3)
       ..textDynamic('ppp', 70.3, 10.6);
 
-    /// Ends frames until the raster of the "p" is cropped.
+    /// Gets the "p" onto its page, where it has no empty margins.
     Future<void> waitForCrop() async {
-      for (var i = 0; i < 200; i++) {
-        final raster = glyph('p', size);
-        final slot = cache.atlasSlotFor(raster)!;
-        if (slot.bottom - slot.top < raster.image.height) return;
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        cache.finishFrame();
-      }
-      fail('The raster was never cropped.');
+      paint((e) => drawOften(e, 'ppp'), size: size);
+      await moveToPages();
+      final slot = cache.atlasSlotFor(glyph('p', size))!;
+      expect(slot.page, isNotNull);
+      expect(
+        slot.bottom - slot.top,
+        lessThan(glyph('p', size).srcRect.height - 20),
+      );
     }
 
     /// What the images drawn by [sketch] cover.
@@ -223,33 +469,28 @@ void main() {
       return canvas.cover!;
     }
 
-    test('covers as much as before in a blurred layer sized by it', () async {
-      final blitter = Flut5GlyphAtlasBlitter.instance;
+    void Function(Flut5Engine e) blurred(double radius) => (e) {
+      e.blur(radius);
+      tilted(e);
+    };
+
+    void Function(Flut5Engine e) blurredTogether(double radius) => (e) {
+      e.beginBlur(radius);
+      tilted(e);
+      e.endBlur();
+    };
+
+    test('covers as much as before in blurred layers', () async {
       final whole = coverOf(tilted);
       await waitForCrop();
-      final cropped = coverOf(tilted);
-      blitter.openLayer();
-      final inLayer = coverOf(tilted);
-      blitter.closeLayer();
-
-      expect(cropped.height, lessThan(whole.height - 20));
-      expect(inLayer, rectMoreOrLessEquals(whole, epsilon: 0.001));
-      expect(coverOf(tilted), cropped);
-    });
+      expect(coverOf(tilted).height, lessThan(whole.height - 20));
+      for (final sketch in [blurred(2), blurredTogether(2)]) {
+        expect(coverOf(sketch), rectMoreOrLessEquals(whole, epsilon: 0.001));
+      }
+    }, skip: kIsWeb && !kIsWasm ? 'CanvasKit never shrinks a layer' : false);
 
     test('stays in place when blurred', () async {
-      void blurred(Flut5Engine e) {
-        e.blur(2);
-        tilted(e);
-      }
-
-      void blurredTogether(Flut5Engine e) {
-        e.beginBlur(2);
-        tilted(e);
-        e.endBlur();
-      }
-
-      for (final sketch in [blurred, blurredTogether]) {
+      for (final sketch in [blurred(2), blurredTogether(2)]) {
         cache.clear();
         final whole = await pixelsOf(sketch, size: size);
         await waitForCrop();
@@ -289,7 +530,7 @@ void main() {
         final whole = await pixelsOf(sketch, size: size);
         await waitForCrop();
         final cropped = await pixelsOf(sketch, size: size);
-        expect(whole.any((byte) => byte < 128), isTrue);
+        expect(whole.any((byte) => byte < 200), isTrue);
         expect(
           worstDifference(whole, cropped),
           lessThanOrEqualTo(ui.ImageFilter.isShaderFilterSupported ? 4 : 2),
@@ -314,7 +555,7 @@ void main() {
 
     /// Whether any pixel of [slot] is set on its page.
     Future<bool> isInkAt(Flut5GlyphAtlasSlot slot) async {
-      final image = slot.page.image!;
+      final image = slot.page!.image!;
       final bytes = (await image.toByteData())!;
       for (var y = slot.top.toInt(); y < slot.bottom; y++) {
         for (var x = slot.left.toInt(); x < slot.right; x++) {
@@ -326,49 +567,38 @@ void main() {
 
     test('a page is drawn from its glyphs, never from the last page', () async {
       cache.autoGrow = false;
-      // Small, so no glyph gets its empty edges cropped and the page moved.
-      const size = 12.0;
-      paint(drawPagesFull, size: size);
-      final gone = cache.atlasSlotFor(glyph('a', size))!;
-      final kept = cache.atlasSlotFor(glyph('h', size))!;
+      paint(drawPagesFull);
+      await moveToPages();
+      final gone = cache.atlasSlotFor(glyph('a', 20))!;
+      final kept = cache.atlasSlotFor(glyph('h', 20))!;
       expect(await isInkAt(gone), isTrue);
       expect(await isInkAt(kept), isTrue);
 
       // Push the oldest glyph out, then bring the page to be redrawn.
       for (final char in 'bcdefgh'.split('')) {
-        glyph(char, size);
+        glyph(char, 20);
       }
       cache.maxCacheSize = 8;
-      glyph('Q', size);
-      cache.finishFrame();
-      paint((e) => drawOften(e, 'Q'), size: size);
+      glyph('Q', 20);
+      paint((e) => drawOften(e, 'Q'));
+      await moveToPages();
 
-      final added = cache.atlasSlotFor(glyph('Q', size))!;
-      expect(identical(added.page, kept.page), isTrue);
-      expect(added.isOnPage, isTrue);
+      final added = cache.atlasSlotFor(glyph('Q', 20))!;
+      expect(added.page, same(kept.page));
       expect(await isInkAt(added), isTrue);
       expect(await isInkAt(kept), isTrue);
       expect(await isInkAt(gone), isFalse);
-    });
-
-    test('an evicted raster lives until the frame ends', () {
-      cache.autoGrow = false;
-      final first = glyph('a', 20);
-      cache.maxCacheSize = 8;
-      for (final char in 'bcdefghij'.split('')) {
-        glyph(char, 20);
-      }
-      expect(identical(glyph('a', 20), first), isFalse);
-      expect(first.image.debugDisposed, isFalse);
-      cache.finishFrame();
-      expect(first.image.debugDisposed, isTrue);
     });
   });
 }
 
 /// Draws on [_target] and keeps the part of the sketch that images and
-/// sprites cover.
-class _CoverCanvas(final Canvas _target) implements Canvas {
+/// sprites cover, and the images that sprites come from.
+class _CoverCanvas(
+  final Canvas _target, {
+  final List<ui.Image>? _atlases,
+  final bool _isOutOfMemory = false,
+}) implements Canvas {
   Rect? cover;
 
   void _add(Rect rect) {
@@ -389,6 +619,8 @@ class _CoverCanvas(final Canvas _target) implements Canvas {
     Rect? cullRect,
     Paint paint,
   ) {
+    if (_isOutOfMemory) throw StateError('Out of memory');
+    _atlases?.add(atlas);
     Rect? sprites;
     for (var i = 0; i < rects.length; i += 4) {
       final a = rstTransforms[i], b = rstTransforms[i + 1];

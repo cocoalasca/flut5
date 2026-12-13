@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../../../text/flut5_text_cache.dart';
@@ -55,9 +56,10 @@ class BlurRenderItem(
     canvas.restore();
   }
 
-  /// The text that has to know when it is drawn into a layer, where a layer's
-  /// size depends on what is drawn into it.
-  static final Flut5GlyphAtlasBlitter? _textInLayers = _boundLayers
+  /// The text that has to know when it is drawn into a layer, where a layer is
+  /// only as large as what is drawn into it, whatever bounds it is given: on
+  /// every engine but CanvasKit.
+  static final Flut5GlyphAtlasBlitter? _textInLayers = kIsWeb && !kIsWasm
       ? null
       : Flut5GlyphAtlasBlitter.instance;
 
