@@ -51,6 +51,13 @@ class Flut5FramePacer() {
     _wakesBy = null;
   }
 
+  /// Tells that the ticker sleeps for another reason than the cap: when it
+  /// wakes says nothing about the display then.
+  void pause() {
+    _lastTick = null;
+    _wakesBy = null;
+  }
+
   /// Whether a sketch held at [cap] frames per second (`null` for none) draws
   /// on the display frame at [elapsed].
   ///

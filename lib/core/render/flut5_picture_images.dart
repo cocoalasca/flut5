@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart' show kIsWasm, visibleForTesting;
 
 /// Whether an image made from a picture goes on replaying that picture each
@@ -13,3 +15,20 @@ bool get pictureImagesReplay => debugPictureImagesReplay ?? kIsWasm;
 /// Stands in for [kIsWasm] in tests.
 @visibleForTesting
 bool? debugPictureImagesReplay;
+
+/// Makes images from pictures, and counts what they hold on to while
+/// [pictureImagesReplay].
+abstract final class Flut5PictureImages() {
+  /// Bytes of all images made so far, with their pictures. How much this has
+  /// grown tells how much the frames drawn in the meantime hold on to at most.
+  static int get bytesMade => _bytesMade;
+  static int _bytesMade = 0;
+
+  /// An image of [width] × [height] pixels of what [picture] draws.
+  static ui.Image make(ui.Picture picture, int width, int height) {
+    if (pictureImagesReplay) {
+      _bytesMade += picture.approximateBytesUsed + width * height * 4;
+    }
+    return picture.toImageSync(width, height);
+  }
+}

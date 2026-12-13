@@ -141,6 +141,9 @@ class _Flut5CanvasState()
   /// Ends the ticker's sleep between two draws.
   Timer? _wakeTimer;
 
+  /// Whether it sleeps until the GPU has caught up with the trail.
+  bool _waitsForTrail = false;
+
   /// The view this canvas is in, whose pixels the painter lines up with.
   ui.FlutterView? _view;
 
@@ -193,6 +196,7 @@ class _Flut5CanvasState()
     repaint: _repaint,
     screenTransform: _screenTransform,
     view: () => _view,
+    onTrailCaughtUp: _onTrailCaughtUp,
   );
 
   void _attachLoopControls(Flut5Engine engine) {
@@ -351,18 +355,44 @@ class _Flut5CanvasState()
     _wakeTimer?.cancel();
     _wakeTimer = null;
     final cap = widget.sketch.flut5.frameRateCap;
-    if (_pacer.drawsAt(elapsed, cap)) _repaint.refresh();
+    final draws = _pacer.drawsAt(elapsed, cap);
+    if (draws) _repaint.refresh();
     final sleep = _pacer.sleepAfter(elapsed, cap);
-    if (sleep > Duration.zero) {
-      _ticker.muted = true;
-      _wakeTimer = Timer(sleep, _wakeTicker);
+    final trailWait = _painter.trailWait(afterNext: draws);
+    if (trailWait > sleep) {
+      _waitForTrail(trailWait);
+    } else if (sleep > Duration.zero) {
+      _sleepFor(sleep);
     }
+  }
+
+  void _sleepFor(Duration time) {
+    _ticker.muted = true;
+    _wakeTimer = Timer(time, _wakeTicker);
+  }
+
+  /// Sleeps until the GPU has caught up with the trail. A frame in the meantime
+  /// would only have it draw the last one again.
+  void _waitForTrail(Duration time) {
+    _pacer.pause();
+    _waitsForTrail = true;
+    _sleepFor(time);
+  }
+
+  void _onTrailCaughtUp() {
+    if (_waitsForTrail) _wakeTicker();
   }
 
   void _wakeTicker() {
     _wakeTimer?.cancel();
     _wakeTimer = null;
+    _waitsForTrail = false;
     if (!mounted) return;
+    final trailWait = _painter.trailWait(afterNext: false);
+    if (trailWait > Duration.zero) {
+      _waitForTrail(trailWait);
+      return;
+    }
     _ticker.muted = !TickerMode.getValuesNotifier(context).value.enabled;
   }
 
@@ -606,12 +636,21 @@ class Flut5Painter({
   /// The view the canvas is in, when the host can tell. With it the painter
   /// knows whether the canvas lies on whole pixels of the screen.
   final ui.FlutterView? Function()? view,
+
+  /// Called when the GPU has caught up before a [trailWait] was over.
+  final VoidCallback? onTrailCaughtUp,
 }) extends CustomPainter {
   /// Draws the frames that let earlier ones show through.
   late final Flut5TrailRenderer _trail = Flut5TrailRenderer(
     sketch.flut5,
     isCanvasKit: _isCanvasKit,
+    onCaughtUp: onTrailCaughtUp,
   );
+
+  /// How long the sketch has to wait with its next frame, or with the one
+  /// [afterNext], for the GPU to draw the trail up to the last ones.
+  Duration trailWait({required bool afterNext}) =>
+      _trail.wait(afterNext: afterNext);
 
   static bool get _isCanvasKit =>
       Flut5Canvas.debugIsJsWebOverride ?? (kIsWeb && !kIsWasm);

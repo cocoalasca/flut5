@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../flut5_console.dart';
 import '../flut5_glyph_grid.dart';
+import '../flut5_picture_images.dart';
 import '../flut5_render_item.dart';
 
 /// One entry of [ImageAtlasRenderItem]'s padded-copy cache.
@@ -157,7 +158,7 @@ class ImageAtlasRenderItem({
     final recorder = ui.PictureRecorder();
     Canvas(recorder).drawImage(source, const Offset(1, 1), _padCopyPaint);
     final picture = recorder.endRecording();
-    final padded = picture.toImageSync(w + 2, h + 2);
+    final padded = Flut5PictureImages.make(picture, w + 2, h + 2);
     picture.dispose();
     _paddedCache[source] = _PaddedCopy(padded, bytes, _paddedFrame);
     _paddedBytes += bytes;

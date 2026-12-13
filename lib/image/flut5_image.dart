@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show AssetManifest, rootBundle;
 import '../core/flut5_color_resolver.dart';
 import '../core/flut5_console.dart';
 import '../core/flut5_engine_colors.dart';
+import '../core/render/flut5_picture_images.dart';
 import '../core/render/flut5_wide_gamut.dart';
 import 'flut5_image_handles.dart';
 import 'flut5_pixel_upload.dart';
@@ -126,7 +127,7 @@ class Flut5Image._(
     final canvas = Canvas(recorder);
     paint?.call(canvas);
     final picture = recorder.endRecording();
-    final bitmap = picture.toImageSync(width, height);
+    final bitmap = Flut5PictureImages.make(picture, width, height);
     picture.dispose();
     return bitmap;
   }
@@ -686,7 +687,7 @@ class Flut5Image._(
       _resamplePaint,
     );
     final picture = recorder.endRecording();
-    final resized = picture.toImageSync(targetW, targetH);
+    final resized = Flut5PictureImages.make(picture, targetW, targetH);
     picture.dispose();
     // The CPU copy was the old size and can't be resampled to match the GPU
     // result exactly — drop it; `loadPixels()` reads the new bitmap.

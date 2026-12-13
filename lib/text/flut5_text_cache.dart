@@ -1412,7 +1412,7 @@ class Flut5TextCache._() {
     }
     _drawSlots(canvas, page._waitingSlots);
     final picture = recorder.endRecording();
-    page.image = picture.toImageSync(width, height);
+    page.image = Flut5PictureImages.make(picture, width, height);
     picture.dispose();
     // Pictures already recorded hold on to the image they draw.
     previous?.dispose();
@@ -2086,7 +2086,7 @@ class Flut5TextCache._() {
     );
     final picture = recorder.endRecording();
 
-    final image = picture.toImageSync(iWidth, iHeight);
+    final image = Flut5PictureImages.make(picture, iWidth, iHeight);
 
     picture.dispose();
     painter.dispose();
@@ -2167,7 +2167,7 @@ class Flut5TextCache._() {
       );
     final picture = recorder.endRecording();
     final raster = Flut5ShadowRaster(
-      picture.toImageSync(width, height),
+      Flut5PictureImages.make(picture, width, height),
       pad,
       Size(width / ratio, height / ratio),
       pixelsPerUnit: ratio,

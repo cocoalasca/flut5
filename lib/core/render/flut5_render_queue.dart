@@ -15,6 +15,7 @@ import 'flut5_dash.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
+import 'flut5_picture_images.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
@@ -5510,7 +5511,7 @@ class _PixelatePass(
       canvas.restore();
     }
     final picture = recorder.endRecording();
-    var image = picture.toImageSync(_cols, _rows);
+    var image = Flut5PictureImages.make(picture, _cols, _rows);
     picture.dispose();
     final palette = _palette;
     if (palette != null) {
@@ -5576,7 +5577,7 @@ class _PixelatePass(
       Paint()..shader = shader,
     );
     final picture = recorder.endRecording();
-    final snapped = picture.toImageSync(_cols, _rows);
+    final snapped = Flut5PictureImages.make(picture, _cols, _rows);
     picture.dispose();
     shader.dispose();
     return snapped;
@@ -5645,7 +5646,7 @@ class _PaletteImages() {
       );
     }
     final picture = recorder.endRecording();
-    final image = picture.toImageSync(palette.length, 3);
+    final image = Flut5PictureImages.make(picture, palette.length, 3);
     picture.dispose();
     return _current[key] = image;
   }

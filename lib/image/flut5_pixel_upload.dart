@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/painting.dart';
 
+import '../core/render/flut5_picture_images.dart';
+
 /// Turns a straight-alpha RGBA buffer — the `pixels` a sketch edits — into a
 /// drawable [ui.Image], **synchronously**, so `image()` straight after
 /// `updatePixels()` draws the edit and not the previous bitmap.
@@ -247,7 +249,7 @@ class Flut5PixelUploader() {
       _atlasPaint,
     );
     final picture = recorder.endRecording();
-    final image = picture.toImageSync(width, height);
+    final image = Flut5PictureImages.make(picture, width, height);
     picture.dispose();
     return image;
   }

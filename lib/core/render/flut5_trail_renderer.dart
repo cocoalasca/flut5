@@ -2,14 +2,16 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
+import 'flut5_picture_images.dart';
 import 'flut5_render_queue.dart';
 import 'flut5_screen_fit.dart';
 import 'flut5_snapshot_size.dart';
+import 'flut5_trail_chain.dart';
 import 'flut5_trail_picture.dart';
 import 'flut5_trail_planner.dart';
 import 'flut5_wide_gamut.dart';
@@ -22,18 +24,24 @@ import 'flut5_wide_gamut.dart';
 /// picture, [Flut5Engine.frameSnapshot], plus the frames that aren't part of
 /// it yet.
 ///
-/// A native app stores the frame with the trail first and shows that picture,
-/// wherever it has the very pixels the frame would have had on the screen, so
-/// nothing is drawn twice. Otherwise the frame is drawn over the trail, and a
-/// second time to store it.
+/// Native apps and WebAssembly store the frame with the trail first and show
+/// that picture, wherever it has the very pixels the frame would have had on
+/// the screen, so nothing is drawn twice. Otherwise the frame is drawn over the
+/// trail, and a second time to store it.
 class Flut5TrailRenderer(
   final Flut5Engine _engine, {
 
   /// Whether pictures are stored by CanvasKit, which is slow at it.
   required final bool _isCanvasKit,
+
+  /// Called when the GPU has caught up that the sketch had to [wait] for.
+  final void Function()? _onCaughtUp,
 }) {
   /// Frames the snapshot doesn't hold yet, oldest first, in logical pixels.
   final List<ui.Picture> _unstoredFrames = [];
+
+  /// Frames that may wait for a GPU that can't take another snapshot.
+  static const int _mostWaitingFrames = 60;
 
   /// Frames that share the snapshot being stored, shown until it is there.
   final List<ui.Picture> _framesBeingStored = [];
@@ -41,6 +49,11 @@ class Flut5TrailRenderer(
   /// Pictures the frame on screen was composed from, kept until the next
   /// paint.
   final List<ui.Picture> _shownPictures = [];
+
+  /// Looks after the snapshots where each goes on drawing the one before.
+  late final Flut5TrailChain? _chain = pictureImagesReplay
+      ? Flut5TrailChain(onCaughtUp: () => _onCaughtUp?.call())
+      : null;
 
   /// The [Flut5Engine.frameSnapshotEpoch] the kept frames belong to.
   int _epoch = -1;
@@ -56,6 +69,11 @@ class Flut5TrailRenderer(
   bool _timesFrames = false;
   int _calibrationRun = 0;
 
+  /// How long the next frame, or the one [afterNext], has to wait for the GPU
+  /// to draw the ones before, unless it catches up earlier.
+  Duration wait({required bool afterNext}) =>
+      _chain?.wait(afterNext: afterNext) ?? Duration.zero;
+
   /// Lets go of the pictures the last frame was composed from, which is on
   /// screen by the time the next one is painted.
   void releaseShownPictures() {
@@ -69,6 +87,7 @@ class Flut5TrailRenderer(
     _stopTimingFrames();
     releaseShownPictures();
     _dropKeptFrames();
+    _chain?.dispose();
   }
 
   /// Stores what `setup()` drew, for the frames to be drawn over it.
@@ -99,6 +118,7 @@ class Flut5TrailRenderer(
     _followEpoch();
     _stopTimingFrames();
     _dropKeptFrames();
+    _chain?.end();
     _engine
       ..noteFrameSnapshotShown(false)
       ..noteTrailBatchPending(false)
@@ -145,8 +165,9 @@ class Flut5TrailRenderer(
 
     final framesPerSnapshot = _framesPerSnapshotFor(queue);
     _engine.noteFramesPerSnapshot(framesPerSnapshot);
-    final isStoring = _engine.isFrameSnapshotInFlight;
-    if (!_isOnInterval || (isStoring && framesPerSnapshot == 1)) {
+    final isStoring = _isStoring;
+    final canWait = framesPerSnapshot > 1 || _canWaitForGpu;
+    if (!_isOnInterval || (isStoring && !canWait)) {
       if (_isOnInterval) _engine.noteFrameSnapshotDropped();
       _shownPictures.add(frame);
       return;
@@ -162,18 +183,26 @@ class Flut5TrailRenderer(
   /// Whether the next snapshot can take the place of the frame on the screen:
   /// it has the very pixels the frame would have had there.
   bool _canShowSnapshot(Size size, Flut5ScreenFit fit) {
-    if (kIsWeb || _isCanvasKit || !fit.isExact || _losesPictures) return false;
+    if (_isCanvasKit || !fit.isExact || _losesPictures) return false;
     // It holds neither colours beyond sRGB nor what is behind the canvas.
     if (Flut5WideGamut.isUsed || _mixesWithPage) return false;
     final batchFrames = _engine.frameSnapshotBatchFrames ?? 1;
     return batchFrames == 1 &&
         _engine.effectiveFrameSnapshotInterval <= 1 &&
-        !_engine.isFrameSnapshotInFlight &&
+        !_isStoring &&
         Flut5SnapshotSize.best(
           _engine,
           size,
         ).matches(size, _engine.devicePixelRatio);
   }
+
+  /// Whether the next snapshot has to wait for the ones before.
+  bool get _isStoring =>
+      _engine.isFrameSnapshotInFlight || (_chain?.isFull ?? false);
+
+  /// Whether one more frame can wait for a chain that [Flut5TrailChain.isFull].
+  bool get _canWaitForGpu =>
+      _chain != null && _unstoredFrames.length < _mostWaitingFrames;
 
   /// iOS keeps apps in the background from the GPU. A picture stored there
   /// comes out empty, and the trail would be lost with it.
@@ -230,8 +259,12 @@ class Flut5TrailRenderer(
   /// snapshot, see [Flut5Engine.useLayeredTrails].
   void _drawLayeredFrame(Canvas canvas, Size size, Flut5RenderQueue queue) {
     _drawSyntheticFade(canvas, queue);
-    if (!_isOnInterval || _engine.isFrameSnapshotInFlight) {
-      if (_isOnInterval) _engine.noteFrameSnapshotDropped();
+    if (!_isOnInterval || _isStoring) {
+      if (_isOnInterval && _canWaitForGpu) {
+        _unstoredFrames.add(_record(size, queue.execute));
+      } else if (_isOnInterval) {
+        _engine.noteFrameSnapshotDropped();
+      }
       queue.executeForeground(canvas);
       return;
     }
@@ -337,19 +370,24 @@ class Flut5TrailRenderer(
     void Function(Canvas canvas)? drawOnTop,
     bool isShown = false,
   }) {
-    final target = isShown
+    final chain = _chain;
+    // Links of a chain take no longer to store the finer they are.
+    final target = isShown || chain != null
         ? Flut5SnapshotSize.best(_engine, size)
         : Flut5SnapshotSize.current(_engine, size);
+    if (chain != null && drawOnTop != null) {
+      _unstoredFrames.add(_record(size, drawOnTop));
+      drawOnTop = null;
+    }
+    if (!keepsOldOne) chain?.restart();
     final picture = _recordSnapshot(target, (canvas) {
-      if (keepsOldOne) _drawSnapshotInto(canvas, target, size);
+      if (keepsOldOne && !(chain?.drawCopy(canvas, target) ?? false)) {
+        _drawSnapshotInto(canvas, target, size);
+      }
       _unstoredFrames.forEach(canvas.drawPicture);
       drawOnTop?.call(canvas);
     });
-    final storesNow = isShown || _engine.useSyncSnapshotCapture;
-    final staysOnScreen = !storesNow && _unstoredFrames.length > 1;
-    (staysOnScreen ? _framesBeingStored : _shownPictures).addAll(
-      _unstoredFrames,
-    );
+    final frames = _unstoredFrames.toList();
     _unstoredFrames.clear();
     _engine
       ..noteTrailBatchPending(false)
@@ -359,9 +397,16 @@ class Flut5TrailRenderer(
         appliedResolutionRatio: target.appliedRatio,
         floorResolutionRatio: target.floorRatio,
       );
-    if (storesNow) return _storeNow(picture, target, size);
-    _storeLater(picture, target, size);
-    return false;
+    if (!isShown && chain == null && !_engine.useSyncSnapshotCapture) {
+      (frames.length > 1 ? _framesBeingStored : _shownPictures).addAll(frames);
+      _storeLater(picture, target, size);
+      return false;
+    }
+    final isStored = _storeNow(picture, target, size);
+    final isKept =
+        isStored && (chain?.add(_engine.frameSnapshot!, frames) ?? false);
+    if (!isKept) _shownPictures.addAll(frames);
+    return isStored;
   }
 
   /// Stores [picture] in this frame. Returns whether that worked.
@@ -499,6 +544,7 @@ class Flut5TrailRenderer(
     _epoch = epoch;
     _isOpaque = false;
     _dropKeptFrames();
+    _chain?.restart();
   }
 
   void _dropKeptFrames() {

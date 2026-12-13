@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
+import '../core/render/flut5_picture_images.dart';
+
 /// A shadow silhouette baked from a bitmap: white, shaped by the bitmap's own
 /// alpha, spread and blurred. Recoloured when it is drawn, so changing a
 /// shadow's colour or offset reuses it.
@@ -163,7 +165,7 @@ abstract final class Flut5ImageShadows() {
       )
       ..restore();
     final picture = recorder.endRecording();
-    final baked = picture.toImageSync(width, height);
+    final baked = Flut5PictureImages.make(picture, width, height);
     picture.dispose();
     return Flut5BakedImageShadow(baked, pad, Size(logicalW, logicalH));
   }
