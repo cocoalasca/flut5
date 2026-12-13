@@ -1350,13 +1350,16 @@ class Flut5RenderQueue() {
   /// analytically. Measured on Impeller it is also the closer of the two to
   /// an exact Gaussian. A stroke, gradient, shadow, blend mode or filter
   /// keeps the layer: a stroke blurs together with its fill there, and
-  /// Impeller's mask blur misses stroked corners at small radii.
+  /// Impeller's mask blur misses stroked corners at small radii. So does a
+  /// canvas scaled more one way than another, unless on Impeller: a layer's
+  /// blur is stretched with everything in it, Skia's mask blur is not.
   Paint? _maskBlurredFill(Paint? fill, Paint? stroke) {
     final layer = _blurLayer;
     if (layer == null ||
         fill == null ||
         stroke != null ||
         _activeShadow != null ||
+        (_canvasStretched && !Flut5SoftFill.onImpeller) ||
         fill.shader != null ||
         fill.blendMode != BlendMode.srcOver ||
         fill.maskFilter != null ||

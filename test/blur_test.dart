@@ -488,6 +488,35 @@ void main() {
       }
     });
 
+    test('a stretched canvas stretches every blur with it', () async {
+      // How far the light lies from the middle, sideways and up and down.
+      Future<(double, double)> spread(Flut5Engine e) async {
+        e
+          ..translate(100, 100)
+          ..scale(3, 1)
+          ..blur(5);
+        e.circle(0, 0, 10);
+        final p = await _pixels(e.renderQueue.execute);
+        var light = 0.0, xx = 0.0, yy = 0.0;
+        for (var y = 0; y < 200; y++) {
+          for (var x = 0; x < 200; x++) {
+            final a = p[(y * 200 + x) * 4 + 3];
+            light += a;
+            xx += a * (x - 99.5) * (x - 99.5);
+            yy += a * (y - 99.5) * (y - 99.5);
+          }
+        }
+        return (math.sqrt(xx / light), math.sqrt(yy / light));
+      }
+
+      // A fill carries a mask filter where it can, an outline has a layer.
+      // The engines round a layer's blur their own way, by up to a tenth.
+      for (final make in [filled, outlined]) {
+        final (sideways, upright) = await spread(make());
+        expect(sideways / upright, closeTo(3, .4));
+      }
+    });
+
     test('edges soften instead of clamping, on both routes', () async {
       for (final make in [filled, outlined]) {
         final e = make()..blur(6);
