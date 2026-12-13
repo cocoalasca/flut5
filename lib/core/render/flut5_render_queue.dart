@@ -2413,7 +2413,7 @@ class Flut5RenderQueue() {
       corners[i] = points[i];
     }
     if (_foldHasLinear) stroke = _foldStroke(stroke);
-    final bounds = _needsBox(fill, stroke, oriented)
+    final bounds = _wantsBox(fill, stroke, oriented)
         ? _foldedCornerBounds(length)
         : null;
     final path = _beginShape(fill, stroke, bounds, oriented: oriented);

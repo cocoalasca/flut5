@@ -127,6 +127,17 @@ bool _awayFromEdges(Uint8List pixels, int x, int y) {
   return true;
 }
 
+/// A dented polygon around ([x], [y]), by `beginShape()` and `endShape()`.
+void _customPolygon(Flut5Engine e, double x, double y, int corners) {
+  e.beginShape();
+  for (var i = 0; i < corners * 2; i++) {
+    final reach = i.isEven ? 5.0 : 3.0;
+    final angle = i * math.pi / corners;
+    e.vertex(x + math.cos(angle) * reach, y + math.sin(angle) * reach);
+  }
+  e.endShape(close: true);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -141,6 +152,29 @@ void main() {
           run.e.rect(x, y, 9.5, 8.25);
         } else {
           run.e.triangle(x, y + 9, x + 5, y, x + 10, y + 9);
+        }
+        run.shapeDone();
+      }
+    }
+
+    expect(await _expectSameShapes(scene), 4);
+  });
+
+  test('custom polygons go back to the batch of their colour too', () async {
+    void scene(_Run run) {
+      final random = math.Random(2);
+      final e = run.e..noStroke();
+      for (var i = 0; i < 150; i++) {
+        run.fill(_palette[random.nextInt(4)]);
+        final x = 11.3 + (i % 15) * 20.0, y = 11.7 + (i ~/ 15) * 20.0;
+        if (i.isEven) {
+          _customPolygon(e, x, y, 5 + i % 3);
+        } else {
+          e.push();
+          e.translate(x, y);
+          e.rotate(i * 0.3);
+          _customPolygon(e, 0, 0, 5 + i % 3);
+          e.pop();
         }
         run.shapeDone();
       }
@@ -237,7 +271,7 @@ void main() {
           if (crowded) continue;
           placed.add((colour, x, y));
           run.fill(_palette[colour]);
-          switch (drawn % 6) {
+          switch (drawn % 7) {
             case 0:
               e.polygon(x, y, 5 + random.nextInt(4), 14);
             case 1:
@@ -248,6 +282,8 @@ void main() {
               e.arc(x, y, 14, 12, 0.3, 4, ArcMode.chord);
             case 4:
               e.star(x, y, 3, 7, 5);
+            case 5:
+              _customPolygon(e, x, y, 3 + random.nextInt(4));
             default:
               e.push();
               e.translate(x, y);
