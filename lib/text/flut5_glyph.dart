@@ -451,6 +451,9 @@ class Flut5GlyphParser._() {
 
 /// Samples points along path commands for textToPoints / textToContours.
 class Flut5GlyphSampler._() {
+  /// The most points a contour is sampled into, however dense the request.
+  static const int maxPointsPerContour = 10000;
+
   /// Samples points along all segments in [commands].
   ///
   /// [sampleFactor] controls density — higher values produce more points.
@@ -685,7 +688,9 @@ class Flut5GlyphSampler._() {
         ? (totalLen / baseStep).ceil()
         : (totalLen / baseStep).ceil() + 1;
     final minCount = closed ? (hasCurve ? 8 : 4) : 2;
-    final sampleCount = math.max(requestedCount, minCount).clamp(1, 10000);
+    final sampleCount = math
+        .max(requestedCount, minCount)
+        .clamp(1, maxPointsPerContour);
 
     final out = <Flut5Vector>[];
     var segmentIndex = 0;

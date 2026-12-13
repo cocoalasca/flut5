@@ -67,6 +67,67 @@ Flut5Font _font({int advance = 137}) => Flut5Font.internal(
   ],
 );
 
+/// A font whose only letter, 'x', has the outline [commands], drawn at one
+/// pixel per unit when the text size is 100.
+Flut5Font _fontOf(List<PathCommand> commands) => Flut5Font.internal(
+  unitsPerEm: 100,
+  numGlyphs: 2,
+  numberOfHMetrics: 2,
+  charToGlyph: const {120: 1},
+  glyphs: [
+    Flut5Glyph.empty,
+    Flut5Glyph(commands: commands, xMin: 0, yMin: 0, xMax: 0, yMax: 0),
+  ],
+  advanceWidths: const [50, 100],
+  lsbs: const [0, 0],
+);
+
+/// Checks every cell of the grid of 'x' against the letter's real outline:
+/// filled where its center is inside, empty where it is outside and the
+/// outline stays out of the cell and its neighbors.
+void _expectGridFollowsOutline(
+  Flut5Font font, {
+  required double size,
+  required double cell,
+}) {
+  final grid = font.textToGrid('x', 0, 0, size, cellSize: cell);
+  final outline = font.getGlyphPath(1);
+  final scale = size / 100;
+
+  final nearOutline = <(int, int)>{};
+  for (final contour in outline.computeMetrics()) {
+    final step = 0.2 * cell / scale;
+    (int, int)? previous;
+    for (var along = 0.0; along < contour.length; along += step) {
+      final point = contour.getTangentForOffset(along)!.position;
+      final col = ((point.dx * scale - grid.x) / cell).floor();
+      final row = ((-point.dy * scale - grid.y) / cell).floor();
+      if (previous == (col, row)) continue;
+      previous = (col, row);
+      for (var c = col - 1; c <= col + 1; c++) {
+        for (var r = row - 1; r <= row + 1; r++) {
+          nearOutline.add((c, r));
+        }
+      }
+    }
+  }
+
+  for (final found in grid.allCells) {
+    final center = found.position;
+    final isInside = outline.contains(
+      Offset(center.x / scale, -center.y / scale),
+    );
+    if (!isInside && nearOutline.contains((found.col, found.row))) continue;
+    expect(
+      found.isFilled,
+      isInside,
+      reason:
+          'size $size, cell $cell: column ${found.col} of ${grid.cols}, '
+          'row ${found.row} of ${grid.rows}',
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -119,6 +180,66 @@ void main() {
     expect(i.stateAt(1, 0).isFilled, isTrue);
     expect(i.stateAt(1, 3), Flut5CellState.empty);
     expect(i.stateAt(1, 7).isFilled, isTrue);
+  });
+
+  test('every cell follows the outline, however thin its parts are', () {
+    final font = _fontOf(const [
+      // A round letter with an off-center hole …
+      MoveToCommand(50, 0),
+      QuadToCommand(100, 0, 100, 50),
+      QuadToCommand(100, 100, 50, 100),
+      QuadToCommand(0, 100, 0, 50),
+      QuadToCommand(0, 0, 50, 0),
+      CloseCommand(),
+      MoveToCommand(50, 12),
+      CubicToCommand(20, 12, 14, 60, 45, 71),
+      CubicToCommand(80, 80, 88, 12, 50, 12),
+      CloseCommand(),
+      // … a hairline across both, and a sliver on its own.
+      MoveToCommand(-10, 47.3),
+      LineToCommand(-10, 48.1),
+      LineToCommand(112, 55.9),
+      LineToCommand(112, 55.1),
+      CloseCommand(),
+      MoveToCommand(120, 0),
+      LineToCommand(121, 0),
+      LineToCommand(134, 100),
+      CloseCommand(),
+    ]);
+    for (final size in [12.0, 61.7, 200.0]) {
+      for (final cell in [0.8, 1.0, 3.3, 7.0]) {
+        _expectGridFollowsOutline(font, size: size, cell: cell);
+      }
+    }
+  });
+
+  test('an outline too long to be sampled finely still fills its inside', () {
+    const teeth = 150;
+    final font = _fontOf([
+      const MoveToCommand(0, -4),
+      for (var tooth = 0; tooth < teeth; tooth++) ...[
+        LineToCommand(tooth * 4, 100),
+        LineToCommand(tooth * 4 + 2.3, 100),
+        LineToCommand(tooth * 4 + 2.3, 0),
+        LineToCommand(tooth * 4 + 4, 0),
+      ],
+      const LineToCommand(teeth * 4, -4),
+      const CloseCommand(),
+    ]);
+    final samples = font.textToPoints('x', 0, 0, 100, sampleFactor: 12);
+    expect(samples, hasLength(Flut5GlyphSampler.maxPointsPerContour));
+
+    final outline = font.getGlyphPath(1);
+    final grid = font.textToGrid('x', 0, 0, 100, cellSize: 0.5);
+    for (final found in grid.allCells) {
+      final center = found.position;
+      if (!outline.contains(Offset(center.x, -center.y))) continue;
+      expect(
+        found.isFilled,
+        isTrue,
+        reason: 'column ${found.col}, row ${found.row}',
+      );
+    }
   });
 
   test('spacing and newlines retain source indices and reset line start', () {

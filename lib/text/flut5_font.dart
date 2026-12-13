@@ -819,8 +819,9 @@ class Flut5Font.internal({
   ) {
     final cell = (cellSize == null || cellSize <= 0) ? 4.0 : cellSize;
     final leading = lineHeight ?? fontSize;
+    final scale = fontSize / unitsPerEm;
     if (!cell.isFinite ||
-        !fontSize.isFinite ||
+        !scale.isFinite ||
         !letterSpacing.isFinite ||
         !leading.isFinite) {
       return _TextGridResult(const [], 0, 0, 0, 0, 0);
@@ -834,8 +835,7 @@ class Flut5Font.internal({
 
     // Lay out once in baseline-relative coordinates. All character bounds
     // must be known before rasterization to establish the shared cell lattice.
-    final glyphs = <(int, double, double, List<List<Flut5Vector>>)>[];
-    final scale = fontSize / unitsPerEm;
+    final glyphs = <_GridGlyph>[];
     double cursorX = 0, cursorY = 0;
     double minX = double.infinity, minY = double.infinity;
     double maxX = -double.infinity, maxY = -double.infinity;
@@ -847,28 +847,22 @@ class Flut5Font.internal({
         cursorX = 0;
         first = true;
         previousCR = rune == 13;
-        glyphs.add((0, 0, cursorY, const []));
+        glyphs.add(_GridGlyph(0, scale, 0, cursorY));
         continue;
       }
       previousCR = false;
       if (!first) cursorX += letterSpacing;
       first = false;
       final index = glyphIndexForChar(rune);
-      final contours = <List<Flut5Vector>>[];
+      final glyph = _GridGlyph(index, scale, cursorX, cursorY);
       for (final contour in _getGlyphContours(index, 6 / cell * scale, 0)) {
-        final points = <Flut5Vector>[];
-        for (final point in contour) {
-          final px = point.x * scale + cursorX;
-          final py = -point.y * scale + cursorY;
-          points.add(Flut5Vector(px, py));
-          minX = math.min(minX, px);
-          minY = math.min(minY, py);
-          maxX = math.max(maxX, px);
-          maxY = math.max(maxY, py);
-        }
-        contours.add(points);
+        glyph.addContour(contour);
       }
-      glyphs.add((index, cursorX, cursorY, contours));
+      minX = math.min(minX, glyph.minX);
+      minY = math.min(minY, glyph.minY);
+      maxX = math.max(maxX, glyph.maxX);
+      maxY = math.max(maxY, glyph.maxY);
+      glyphs.add(glyph);
       cursorX += advanceWidth(index) * scale;
     }
 
@@ -877,35 +871,19 @@ class Flut5Font.internal({
     if (minX <= maxX && minY <= maxY) {
       cols = math.max(1, ((maxX - minX) / cell).ceil());
       rows = math.max(1, ((maxY - minY) / cell).ceil());
-      for (final (index, gx, gy, contours) in glyphs) {
-        var left = cols, top = rows, right = -1, bottom = -1;
-        for (final contour in contours) {
-          for (final p in contour) {
-            final c = ((p.x - minX) / cell).floor().clamp(0, cols - 1);
-            final r = ((p.y - minY) / cell).floor().clamp(0, rows - 1);
-            left = math.min(left, c);
-            right = math.max(right, c);
-            top = math.min(top, r);
-            bottom = math.max(bottom, r);
-          }
-        }
-        if (right < left) {
+      for (final glyph in glyphs) {
+        if (glyph.isBlank) {
           chars.add(Flut5TextGrid.empty);
           continue;
         }
-        final matrix = Float64List(16)
-          ..[0] = scale
-          ..[5] = -scale
-          ..[10] = 1
-          ..[12] = gx
-          ..[13] = gy
-          ..[15] = 1;
-        final path = Path()
-          ..addPath(getGlyphPath(index), Offset.zero, matrix4: matrix);
+        final left = _cellAt((glyph.minX - minX) / cell, cols);
+        final top = _cellAt((glyph.minY - minY) / cell, rows);
+        final right = _cellAt((glyph.maxX - minX) / cell, cols);
+        final bottom = _cellAt((glyph.maxY - minY) / cell, rows);
         chars.add(
           _rasterizeGrid(
-            contours,
-            path,
+            glyph,
+            getGlyphPath(glyph.index),
             minX + left * cell,
             minY + top * cell,
             cell,
@@ -940,8 +918,8 @@ class Flut5Font.internal({
   }
 
   static Flut5TextGrid _rasterizeGrid(
-    List<List<Flut5Vector>> contours,
-    Path path,
+    _GridGlyph glyph,
+    Path outline,
     double minX,
     double minY,
     double cell,
@@ -956,24 +934,38 @@ class Flut5Font.internal({
 
     // Edge pass — walk every contour segment and mark each cell it crosses.
     // Contours are closed with no repeated first point, so the last segment
-    // wraps back to index 0.
-    for (final contour in contours) {
-      if (contour.length < 2) continue;
-      for (int i = 0; i < contour.length; i++) {
-        final a = contour[i];
-        final b = contour[(i + 1) % contour.length];
-        _markSegmentCells(cells, a, b, minX, minY, cell, cols, rows);
+    // wraps back to the first point.
+    for (final points in glyph.contours) {
+      if (points.length < 4) continue;
+      for (int i = 0; i < points.length; i += 2) {
+        final next = i + 2 < points.length ? i + 2 : 0;
+        _markSegmentCells(
+          cells,
+          (points[i] - minX) / cell,
+          (points[i + 1] - minY) / cell,
+          (points[next] - minX) / cell,
+          (points[next + 1] - minY) / cell,
+          cols,
+          rows,
+        );
       }
     }
 
-    // Fill pass — every cell the outline missed is cleanly in or out.
+    // Fill pass — every cell the outline missed is cleanly in or out. So is
+    // a whole run of them in a row: the outline can't get in between without
+    // marking a cell, so the first one answers for the rest.
+    final runsAgree = glyph.isFinelySampled;
     for (int r = 0; r < rows; r++) {
       final row = cells[r];
       final double cy = minY + (r + 0.5) * cell;
       for (int c = 0; c < cols; c++) {
         if (row[c] == Flut5CellState.edge) continue;
-        if (path.contains(Offset(minX + (c + 0.5) * cell, cy))) {
-          row[c] = Flut5CellState.interior;
+        final inside = glyph.covers(outline, minX + (c + 0.5) * cell, cy);
+        if (inside) row[c] = Flut5CellState.interior;
+        if (!runsAgree) continue;
+        while (c + 1 < cols && row[c + 1] != Flut5CellState.edge) {
+          c++;
+          if (inside) row[c] = Flut5CellState.interior;
         }
       }
     }
@@ -987,30 +979,18 @@ class Flut5Font.internal({
     );
   }
 
-  /// Marks every cell the segment [a]–[b] passes through as an edge, using a
-  /// grid traversal so no cell is skipped no matter how the segment slants.
+  /// Marks every cell the segment from ([gx0], [gy0]) to ([gx1], [gy1]),
+  /// measured in cells, passes through as an edge, using a grid traversal so
+  /// no cell is skipped no matter how the segment slants.
   static void _markSegmentCells(
     List<List<Flut5CellState>> cells,
-    Flut5Vector a,
-    Flut5Vector b,
-    double originX,
-    double originY,
-    double cellSize,
+    double gx0,
+    double gy0,
+    double gx1,
+    double gy1,
     int cols,
     int rows,
   ) {
-    void mark(int col, int row) {
-      // Points sitting exactly on the box's far edge floor to cols/rows;
-      // clamp them back into the last cell rather than dropping them.
-      final c = col.clamp(0, cols - 1);
-      final r = row.clamp(0, rows - 1);
-      cells[r][c] = Flut5CellState.edge;
-    }
-
-    final double gx0 = (a.x - originX) / cellSize;
-    final double gy0 = (a.y - originY) / cellSize;
-    final double gx1 = (b.x - originX) / cellSize;
-    final double gy1 = (b.y - originY) / cellSize;
     if (!gx0.isFinite || !gy0.isFinite || !gx1.isFinite || !gy1.isFinite) {
       return;
     }
@@ -1019,7 +999,7 @@ class Flut5Font.internal({
     int row = gy0.floor();
     final int endCol = gx1.floor();
     final int endRow = gy1.floor();
-    mark(col, row);
+    cells[_within(row, rows)][_within(col, cols)] = Flut5CellState.edge;
     if (col == endCol && row == endRow) return;
 
     final double dx = gx1 - gx0;
@@ -1049,9 +1029,18 @@ class Flut5Font.internal({
         row += stepRow;
         tMaxY += tDeltaY;
       }
-      mark(col, row);
+      cells[_within(row, rows)][_within(col, cols)] = Flut5CellState.edge;
     }
   }
+
+  /// The cell [distance], measured in cells from the box's edge, falls into.
+  static int _cellAt(double distance, int count) =>
+      _within(distance.floor(), count);
+
+  /// [index] held within [count] cells. Points sitting exactly on the box's
+  /// far edge floor to [count]; they belong to the last cell.
+  static int _within(int index, int count) =>
+      index < 0 ? 0 : (index < count ? index : count - 1);
 
   /// Returns cached sampled contours for [glyphIndex] in font-unit (y-up)
   /// space, sampling lazily on first access.
@@ -1104,20 +1093,74 @@ void _classifyGridBoundary(List<List<Flut5CellState>> cells) {
   final rows = cells.length;
   final cols = rows == 0 ? 0 : cells.first.length;
   for (var r = 0; r < rows; r++) {
+    final row = cells[r];
+    final onRim = r == 0 || r == rows - 1;
+    final above = cells[onRim ? r : r - 1], below = cells[onRim ? r : r + 1];
     for (var c = 0; c < cols; c++) {
-      if (!cells[r][c].isFilled) continue;
+      if (!row[c].isFilled) continue;
       final exposed =
+          onRim ||
           c == 0 ||
           c == cols - 1 ||
-          r == 0 ||
-          r == rows - 1 ||
-          !cells[r][c - 1].isFilled ||
-          !cells[r][c + 1].isFilled ||
-          !cells[r - 1][c].isFilled ||
-          !cells[r + 1][c].isFilled;
-      cells[r][c] = exposed ? Flut5CellState.edge : Flut5CellState.interior;
+          !row[c - 1].isFilled ||
+          !row[c + 1].isFilled ||
+          !above[c].isFilled ||
+          !below[c].isFilled;
+      row[c] = exposed ? Flut5CellState.edge : Flut5CellState.interior;
     }
   }
+}
+
+/// A glyph on its way into a text grid: its sampled outline in pixels, from
+/// the start of the first baseline, and the box around it.
+final class _GridGlyph(
+  final int index,
+  final double _scale,
+  final double _originX,
+  final double _originY,
+) {
+  /// The points of each contour: x, y, x, y, …
+  final List<Float64List> contours = [];
+
+  double minX = double.infinity, minY = double.infinity;
+  double maxX = -double.infinity, maxY = -double.infinity;
+
+  /// Whether nothing is drawn: a space or a line break.
+  bool get isBlank => maxX < minX;
+
+  /// Whether the points lie so close together that the lines between them
+  /// stay within half a cell of the real outline. The sampler puts two in
+  /// each cell's length, but stops at a limit, and samples mirrored text (a
+  /// negative size) only coarsely.
+  bool isFinelySampled = _scale > 0;
+
+  /// Adds a contour sampled in font units.
+  void addContour(List<Flut5Vector> contour) {
+    if (contour.length >= Flut5GlyphSampler.maxPointsPerContour) {
+      isFinelySampled = false;
+    }
+    final points = Float64List(contour.length * 2);
+    for (var i = 0; i < contour.length; i++) {
+      final point = contour[i];
+      final x = point.x * _scale + _originX;
+      final y = -point.y * _scale + _originY;
+      points[i * 2] = x;
+      points[i * 2 + 1] = y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    contours.add(points);
+  }
+
+  /// Whether the glyph's [outline], in font units, covers the point ([x],
+  /// [y]) in pixels.
+  bool covers(Path outline, double x, double y) =>
+      _scale != 0 &&
+      outline.contains(
+        Offset((x - _originX) / _scale, (_originY - y) / _scale),
+      );
 }
 
 class _TextGridResult(
