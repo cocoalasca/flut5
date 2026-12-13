@@ -131,14 +131,14 @@ sealed class const Flut5SoftFill() {
   /// [stroke], or `null` if only a real blur is as good.
   ///
   /// With straight ends a line is a rect, and its round ends are lost in a
-  /// blur of half its width. Impeller wants it short as well.
+  /// blur of half its width. Impeller wants any line thin.
   static Flut5SoftRect? ofLine(Offset a, Offset b, Paint stroke, double sigma) {
     final cap = stroke.strokeCap, blur = _realBlur(sigma);
     final line = Flut5SoftShape.line(a, b, stroke.strokeWidth, cap);
-    final holds = onImpeller
-        ? line.isSmallFor(blur)
-        : line.isThinFor(cap == StrokeCap.round ? blur : double.infinity);
-    return holds ? Flut5SoftRect(line, blur) : null;
+    final thin = onImpeller || cap == StrokeCap.round;
+    return line.isThinFor(thin ? blur : double.infinity)
+        ? Flut5SoftRect(line, blur)
+        : null;
   }
 
   /// Whether the corners of [card] are all rounded alike.
@@ -209,9 +209,9 @@ class const Flut5SoftUpright(final Rect rect, final double radius)
   }
 }
 
-/// A blurred rect in place of a small blurred shape: one with the same middle,
-/// the same spread in every direction and the same light. That is all a large
-/// blur leaves of a shape.
+/// A blurred rect in place of a small blurred shape or a thin line: one with
+/// the same middle, the same spread in every direction and the same light.
+/// That is all a large blur leaves of a shape.
 class Flut5SoftRect._(
   final Rect _rect,
 
@@ -237,15 +237,17 @@ class Flut5SoftRect._(
       height *= grow;
       light = 1;
     }
-    return Flut5SoftFill.onImpeller
+    return !Flut5SoftFill.onImpeller
+        ? Flut5SoftRect._placed(shape, width, height, light)
+        : shape.isSmallFor(sigma)
         ? Flut5SoftRect._square(shape, sigma, width * height, light)
-        : Flut5SoftRect._placed(shape, width, height, light);
+        : Flut5SoftRect._bar(shape, sigma, width, height, light);
   }
 
   /// Impeller blurs squares exactly, but takes up to a fifth of the light from
   /// other rects. It stretches a blur with the canvas, though, so a square
-  /// will do for every shape: stretched until its spread, blur included, is
-  /// that of the blurred shape.
+  /// will do for every small shape: stretched until its spread, blur included,
+  /// is that of the blurred shape.
   factory Flut5SoftRect._square(
     Flut5SoftShape shape,
     double sigma,
@@ -271,6 +273,29 @@ class Flut5SoftRect._(
     );
   }
 
+  /// For a line longer than its blur. Impeller's formula makes the ends of a
+  /// thin rect round and too steep, 19 of 255 levels off at worst. Stretching
+  /// the canvas along the line makes them softer. How much of it is best for
+  /// which length was found by trying lines of all shapes against an exact
+  /// blur: this leaves at most 10 levels.
+  factory Flut5SoftRect._bar(
+    Flut5SoftShape shape,
+    double sigma,
+    double length,
+    double width,
+    double light,
+  ) {
+    final stretch = math.min(math.max(.55 + .105 * length / sigma, .9), 1.42);
+    return Flut5SoftRect._placed(
+      shape,
+      (length + .27 * sigma) / stretch,
+      width,
+      light,
+      stretchAlong: stretch,
+      blur: MaskFilter.blur(BlurStyle.normal, sigma),
+    );
+  }
+
   factory Flut5SoftRect._placed(
     Flut5SoftShape shape,
     double width,
@@ -281,8 +306,10 @@ class Flut5SoftRect._(
     MaskFilter? blur,
   }) {
     final cos = shape.cos, sin = shape.sin;
-    final stretched = stretchAlong != stretchAcross;
-    if (!stretched && (sin == 0 || cos == 0)) {
+    final stretched = stretchAlong != 1 || stretchAcross != 1;
+    // Impeller gets no upright rect, see [Flut5SoftUpright].
+    final fits = width == height || !Flut5SoftFill.onImpeller;
+    if (!stretched && (sin == 0 || (cos == 0 && fits))) {
       return Flut5SoftRect._(
         Rect.fromCenter(
           center: Offset(shape.x, shape.y),

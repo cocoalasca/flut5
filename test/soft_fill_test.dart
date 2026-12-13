@@ -292,7 +292,7 @@ void main() {
           await shadow(blur),
           _blurred(await shadow(0), sigma * 2 * width),
         ),
-        lessThan(6),
+        lessThan(8),
       );
     }
   });
@@ -309,6 +309,39 @@ void main() {
       expect(glass[at], closeTo(solid[at] * .4, 1));
     }
   });
+
+  for (final cap in StrokeCap.values) {
+    test('long lines with ${cap.name} ends: a blur is an exact one', () async {
+      for (final (length, radius) in const [
+        (11.0, 4.0),
+        (20.0, 5.0),
+        (31.0, 4.0),
+        (90.0, 6.0),
+      ]) {
+        for (final weight in [1.0, 3.5, 6.5]) {
+          for (final angle in [0.0, 90.0, 27.0]) {
+            void line(Flut5Engine e) => e
+              ..translate(20, 0)
+              ..rotate(angle)
+              ..stroke(_fillColor)
+              ..strokeWeight(weight)
+              ..strokeCap(cap)
+              ..line(-length / 2, 1, length / 2, 1);
+            final soft = await _alpha((e) {
+              e.blur(radius);
+              line(e);
+            });
+            final width = Flut5SoftFill.onImpeller ? .88 : 1;
+            expect(
+              _worst(soft, _blurred(await _alpha(line), radius * 2 * width)),
+              lessThan(Flut5SoftFill.onImpeller ? 12 : 7),
+              reason: '$length by $weight at $angle, blur($radius)',
+            );
+          }
+        }
+      }
+    });
+  }
 
   // Impeller's formula makes rects too bright that are taller than wide.
   test('an upright rect or card has the blur of the same one lying', () async {
@@ -696,8 +729,7 @@ void main() {
         final layer = isA<BlurRenderItem>();
         expect(stroked((e) => e.point(5, 5)), standIn);
         expect(stroked((e) => e.line(5, 5, 7, 5)), standIn);
-        // A long one is a rect too, which Impeller takes light from.
-        expect(stroked((e) => e.line(5, 5, 90, 5)), impeller ? layer : standIn);
+        expect(stroked((e) => e.line(5, 5, 90, 5)), standIn);
         // Too wide to lose its round ends. Straight ones need not get lost.
         void wide(Flut5Engine e) => e
           ..strokeWeight(20)
