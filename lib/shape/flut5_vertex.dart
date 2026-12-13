@@ -132,6 +132,25 @@ class _VertexBuffer() {
     _ => _coords[_offsets[i] + 1],
   };
 
+  /// Turns the order of the vertices around. Only valid while [hasCurves] is
+  /// false.
+  void reverse() {
+    final c = _coords;
+    for (int i = 0, j = count * 2 - 2; i < j; i += 2, j -= 2) {
+      final x = c[i], y = c[i + 1];
+      c[i] = c[j];
+      c[i + 1] = c[j + 1];
+      c[j] = x;
+      c[j + 1] = y;
+    }
+  }
+
+  /// Every vertex as a point. Only valid while [hasCurves] is false.
+  List<Offset> corners() {
+    final c = _coords;
+    return [for (int i = 0; i < count * 2; i += 2) Offset(c[i], c[i + 1])];
+  }
+
   /// Which way the polygon through vertices `start .. start + n - 1` winds:
   /// `1` clockwise on screen, `-1` counter-clockwise, `0` when it does not
   /// keep turning one way around the average of its points and so may cross
@@ -554,6 +573,10 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
   /// Builds a [Path] from a recorded vertex sequence.
   void _buildPath(Path path, _VertexBuffer verts, bool close) {
     if (verts.isEmpty) return;
+    if (!verts.hasCurves && Flut5RenderQueue.addsWholePolygons) {
+      path.addPolygon(verts.corners(), close);
+      return;
+    }
 
     int i = 0;
 
@@ -673,30 +696,32 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
   // not, so stroked contours are always written exactly as given.
 
   void _drawPolygon(Paint? fill, Paint? stroke, bool close) {
-    final path = _shapePath(fill, stroke);
-    var oriented = false;
-    if (fill != null && _contours.isEmpty && !_vertices.hasCurves) {
-      final v = _vertices;
-      final turn = v.turn(0, v.count);
-      final reversed = turn < 0 && stroke == null;
-      oriented = turn > 0 || reversed;
-      if (reversed) {
-        final last = v.count - 1;
-        path.moveTo(v.endX(last), v.endY(last));
-        for (int i = last - 1; i >= 0; i--) {
-          path.lineTo(v.endX(i), v.endY(i));
-        }
-        if (close) path.close();
-      } else {
-        _buildPath(path, v, close);
-      }
-    } else {
-      _buildPath(path, _vertices, close);
+    final v = _vertices;
+    final plain = _contours.isEmpty && !v.hasCurves;
+    final turn = plain && fill != null ? v.turn(0, v.count) : 0;
+    final reversed = turn < 0 && stroke == null;
+    final oriented = turn > 0 || reversed;
 
-      // Add contour holes
-      for (final contour in _contours) {
-        _buildPath(path, contour, true);
-      }
+    if (plain && renderQueue.joinsShapeBatch(fill, stroke)) {
+      renderQueue.appendCorners(
+        v._coords,
+        v.count,
+        fill,
+        stroke,
+        close: close,
+        reversed: reversed,
+        oriented: oriented,
+      );
+      return;
+    }
+
+    final path = _shapePath(fill, stroke);
+    if (reversed) v.reverse();
+    _buildPath(path, v, close);
+
+    // Add contour holes
+    for (final contour in _contours) {
+      _buildPath(path, contour, true);
     }
 
     renderQueue.appendShapePath(path, fill, stroke, oriented: oriented);

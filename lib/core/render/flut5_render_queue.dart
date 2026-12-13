@@ -408,6 +408,15 @@ class Flut5RenderQueue() {
   @visibleForTesting
   static bool? debugWebBatching;
 
+  /// Whether a path is given a polygon in one call rather than corner by
+  /// corner. The outline is the same either way.
+  ///
+  /// On the web every call on a path crosses into Skia's WebAssembly module,
+  /// so one call is cheaper from three corners up: 2,000 shapes of 16 corners
+  /// take 5.0 ms to record on CanvasKit instead of 8.1. Natively a call costs
+  /// next to nothing and the list of corners is the dearer part.
+  static bool get addsWholePolygons => debugWebBatching ?? kIsWeb;
+
   /// True while the newest batch holds only kept circles, none of them in
   /// its path yet.
   bool _circleRunOpen = false;
@@ -669,6 +678,13 @@ class Flut5RenderQueue() {
     _polyXs = Float64List(len);
     _polyYs = Float64List(len);
   }
+
+  // ── Custom polygon scratch ────────────────────────────────────────────
+  //
+  // Single precision, like the corners in a path. Consumed synchronously by
+  // [appendCorners].
+  Float32List _corners = Float32List(64);
+  final Float32List _cornerStep = Float32List(3);
 
   // ── Geometry transform folding ────────────────────────────────────────
   // Similarities (translation, rotation, uniform scale) are baked into safe
@@ -2372,6 +2388,121 @@ class Flut5RenderQueue() {
     _pendingShapeHasContent = true;
   }
 
+  /// Append the polygon through [count] corners, the `x, y` pairs at the
+  /// start of [points], to the pending shape batch: what [appendShapePath]
+  /// does with a path of them, without making that path. Copying one costs
+  /// more than the corners do, above all on the web, where the copy is a
+  /// second native path.
+  ///
+  /// Only for paints [joinsShapeBatch] accepts. With [reversed] the corners go
+  /// in last to first; [oriented] as in [appendShapePath].
+  void appendCorners(
+    Float64List points,
+    int count,
+    Paint? fill,
+    Paint? stroke, {
+    required bool close,
+    bool reversed = false,
+    bool oriented = false,
+  }) {
+    _prepareGeometry(fill, stroke, alone: false);
+    final length = count * 2;
+    if (_corners.length < length) _corners = Float32List(length * 2);
+    final corners = _corners;
+    for (var i = 0; i < length; i++) {
+      corners[i] = points[i];
+    }
+    if (_foldHasLinear) stroke = _foldStroke(stroke);
+    final bounds = _needsBox(fill, stroke, oriented)
+        ? _foldedCornerBounds(length)
+        : null;
+    final path = _beginShape(fill, stroke, bounds, oriented: oriented);
+    if (!_foldIsIdentity) _foldCorners(length);
+    _addCornersTo(path, length, close: close, reversed: reversed);
+    _pendingShapeHasContent = true;
+  }
+
+  /// Moves and turns the first [length] numbers in [_corners] by the fold.
+  ///
+  /// In single precision and rounding after every step, as a path does when
+  /// it is added with a matrix. In doubles a corner would now and then land a
+  /// hair's breadth away, and an edge pixel come out a shade off.
+  void _foldCorners(int length) {
+    final corners = _corners, step = _cornerStep;
+    step[0] = _foldDx;
+    step[1] = _foldDy;
+    final dx = step[0], dy = step[1];
+    if (!_foldHasLinear) {
+      for (var i = 0; i < length; i += 2) {
+        corners[i] += dx;
+        corners[i + 1] += dy;
+      }
+      return;
+    }
+    step[0] = _foldA;
+    step[1] = _foldB;
+    final a = step[0], b = step[1];
+    for (var i = 0; i < length; i += 2) {
+      final x = corners[i], y = corners[i + 1];
+      step[0] = x * a;
+      step[1] = y * -b;
+      step[2] = step[0] + step[1];
+      corners[i] = step[2] + dx;
+      step[0] = y * a;
+      step[1] = x * b;
+      step[2] = step[0] + step[1];
+      corners[i + 1] = step[2] + dy;
+    }
+  }
+
+  /// Box of the first [length] numbers in [_corners] once folded, to be read
+  /// before [_foldCorners].
+  Rect _foldedCornerBounds(int length) {
+    final corners = _corners;
+    double left = corners[0], top = corners[1];
+    double right = left, bottom = top;
+    for (var i = 2; i < length; i += 2) {
+      final x = corners[i], y = corners[i + 1];
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+    final box = Rect.fromLTRB(left, top, right, bottom);
+    return _foldHasLinear ? _foldBounds(box) : box.translate(_foldDx, _foldDy);
+  }
+
+  void _addCornersTo(
+    Path path,
+    int length, {
+    required bool close,
+    required bool reversed,
+  }) {
+    final corners = _corners;
+    final first = reversed ? length - 2 : 0;
+    final step = reversed ? -2 : 2;
+    if (addsWholePolygons) {
+      path.addPolygon([
+        for (var i = first; i >= 0 && i < length; i += step)
+          Offset(corners[i], corners[i + 1]),
+      ], close);
+      return;
+    }
+    path.moveTo(corners[first], corners[first + 1]);
+    for (var i = first + step; i >= 0 && i < length; i += step) {
+      path.lineTo(corners[i], corners[i + 1]);
+    }
+    if (close) path.close();
+  }
+
+  /// True when a shape painted with [fill] and [stroke] goes into the pending
+  /// shape batch, rather than into a clip mask or an item of its own.
+  bool joinsShapeBatch(Paint? fill, Paint? stroke) =>
+      _clipRecordingPath == null &&
+      (fill != null || stroke != null) &&
+      !(_hasDash && stroke != null) &&
+      !_drawnAlone(fill, stroke);
+
   /// True when [appendShapePath] would copy a path painted with [fill] and
   /// [stroke] into a batch or clip mask rather than keep the [Path] object —
   /// i.e. when the caller may reuse one scratch path for every shape.
@@ -3160,6 +3291,21 @@ class Flut5RenderQueue() {
 
   void _addPolyTo(Path p, int n, {bool reversed = false}) {
     final xs = _polyXs, ys = _polyYs;
+    if (addsWholePolygons) {
+      final first = reversed ? n - 1 : 0;
+      final step = reversed ? -1 : 1;
+      final asGiven = _foldIsIdentity, onlyMoved = !_foldHasLinear;
+      p.addPolygon([
+        for (int i = first; i >= 0 && i < n; i += step)
+          if (asGiven)
+            Offset(xs[i], ys[i])
+          else if (onlyMoved)
+            Offset(xs[i] + _foldDx, ys[i] + _foldDy)
+          else
+            Offset(_foldX(xs[i], ys[i]), _foldY(xs[i], ys[i])),
+      ], true);
+      return;
+    }
     if (_foldIsIdentity) {
       if (reversed) {
         final last = n - 1;
