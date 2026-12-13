@@ -34,12 +34,33 @@ final class Flut5Vector._(final Float64List _s) extends Vector3 {
   factory Flut5Vector.zero() => Flut5Vector._(Float64List(3));
 
   // Two-slot exact trig cache for [rotate2D] (e.g. steering ±45° sensors).
+  // Static numbers and not an object: read from a large sketch loop, these
+  // are the faster of the two.
   static double _rotAngle0 = double.nan;
   static double _rotCos0 = 1.0;
   static double _rotSin0 = 0.0;
   static double _rotAngle1 = double.nan;
   static double _rotCos1 = 1.0;
   static double _rotSin1 = 0.0;
+
+  /// Angles [rotate2D] didn't find in the cache since it last kept one.
+  static int _rotMisses = 0;
+
+  /// One in this many new angles is kept. Where every vector has its own,
+  /// keeping each one would cost more than working out its cosine and sine:
+  /// compiled to JavaScript, writing a static number allocates.
+  static const int _rotMissesPerKeep = 8;
+
+  static void _noteRotation(double angle, double cosA, double sinA) {
+    if (++_rotMisses < _rotMissesPerKeep) return;
+    _rotMisses = 0;
+    _rotAngle1 = _rotAngle0;
+    _rotCos1 = _rotCos0;
+    _rotSin1 = _rotSin0;
+    _rotAngle0 = angle;
+    _rotCos0 = cosA;
+    _rotSin0 = sinA;
+  }
 
   // ── Magnitude ───────────────────────────────────────────────────────────
 
@@ -143,8 +164,11 @@ final class Flut5Vector._(final Float64List _s) extends Vector3 {
 
   /// Returns the cross product with [other] as a new [Flut5Vector].
   Flut5Vector crossProduct(Vector3 other) {
-    final result = super.cross(other);
-    return Flut5Vector(result.x, result.y, result.z);
+    final s = _s;
+    final o = other.storage;
+    final ax = s[0], ay = s[1], az = s[2];
+    final bx = o[0], by = o[1], bz = o[2];
+    return Flut5Vector(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
   }
 
   // ── Geometry ──────────────────────────────────────────────────────────
@@ -169,12 +193,7 @@ final class Flut5Vector._(final Float64List _s) extends Vector3 {
     } else {
       cosA = math.cos(angle);
       sinA = math.sin(angle);
-      _rotAngle1 = _rotAngle0;
-      _rotCos1 = _rotCos0;
-      _rotSin1 = _rotSin0;
-      _rotAngle0 = angle;
-      _rotCos0 = cosA;
-      _rotSin0 = sinA;
+      _noteRotation(angle, cosA, sinA);
     }
     final s = _s;
     final vx = s[0];
