@@ -5159,6 +5159,8 @@ class Flut5RenderQueue() {
     // A scroll container's content ends where the arc does, not its oval, and
     // only a path knows where that is.
     if (_chunkWidth > 0 || !(startAngle + sweepAngle).isFinite) return false;
+    // Beyond a full turn a path starts over, while an arc stays a full oval.
+    if (sweepAngle > 2 * math.pi) return false;
     return _addOtherToFillRun(
       ArcRenderItem(
         _movesOnly ? _moved(rect) : rect,

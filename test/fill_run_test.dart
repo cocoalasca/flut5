@@ -294,6 +294,30 @@ void main() {
       });
     });
 
+    test('an arc of more than a full turn starts over', () async {
+      // An arc and a path are smoothed differently along their edges.
+      int light(Uint8List pixels) {
+        var sum = 0;
+        for (var i = 0; i < pixels.length; i += 4) {
+          sum += pixels[i];
+        }
+        return sum;
+      }
+
+      for (final mode in ArcMode.values) {
+        for (final turns in [0.1, 0.5, 0.9, 1.0, 1.1, 1.5, 2.0, 3.2]) {
+          void draw(Flut5Engine e) =>
+              e.arc(160, 120, 200, 160, 0.4, 0.4 + turns * 2 * math.pi, mode);
+          final expected = light(await _merged(draw));
+          expect(
+            light(await _drawn(draw)),
+            closeTo(expected, expected * 0.002),
+            reason: '${mode.name}, $turns turns',
+          );
+        }
+      }
+    });
+
     test('ellipses, rounded rects and arcs are drawn as they are', () async {
       final spots = _scattered(45);
       void draw(Flut5Engine e) {
