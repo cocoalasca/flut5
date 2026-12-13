@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flut5/core/render/flut5_picture_images.dart';
 import 'package:flut5/flut5.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -446,6 +447,64 @@ void main() {
       final p = await _pixels(e.renderQueue.execute);
       // The halo reaches the block just outside the square.
       expect(_pixel(p, 55, 100) & 0xFF, inExclusiveRange(0, 255));
+    });
+  });
+
+  // CanvasKit takes longer for an image of another size than the last, so
+  // there the images of the blocks keep one size while they fit.
+  group('Image sizes', () {
+    setUpAll(Flut5Shaders.load);
+    tearDown(() => debugPictureImagesResize = null);
+
+    test('room to spare changes no block', () async {
+      for (final palette in [
+        null,
+        const [Colors.red, Colors.teal, Colors.indigo],
+      ]) {
+        Future<Uint8List> drawn() {
+          final e = filled();
+          // Wide, tall, small and past every side of the canvas.
+          for (final (x, y, w, h, block) in const [
+            (20.0, 30.0, 150.0, 12.0, 4.0),
+            (33.0, 10.0, 14.0, 170.0, 3.0),
+            (90.0, 90.0, 9.0, 9.0, 6.0),
+            (-30.0, -20.0, 70.0, 60.0, 5.0),
+            (150.0, 160.0, 90.0, 80.0, 7.0),
+            (60.0, 120.0, 40.0, 30.0, 2.0),
+          ]) {
+            e.beginPixelate(block, palette);
+            e.fill(Color.lerp(Colors.red, Colors.teal, x / 200)!);
+            // Skia's CPU renderer smooths a curve a little differently once
+            // the edge of the image cuts it, so none there.
+            e.rect(x, y, w, h, x + w > 200 ? 0 : 6);
+            e.endPixelate();
+          }
+          return _pixels(e.renderQueue.execute);
+        }
+
+        debugPictureImagesResize = false;
+        final exact = await drawn();
+        debugPictureImagesResize = true;
+        expect(await drawn(), exact, reason: 'palette $palette');
+        expect(await drawn(), exact, reason: 'palette $palette, again');
+      }
+    });
+
+    test('a size is kept while it fits and is not far too large', () {
+      debugPictureImagesResize = true;
+      final sizeFor = Flut5PictureImages.roomySize;
+      expect(sizeFor(500, 500), (512, 512));
+      expect(sizeFor(490, 300), (512, 512));
+      expect(sizeFor(10, 10), (32, 32));
+      // Small ones end up sharing a size, whichever way they lie.
+      expect(sizeFor(20, 100), (32, 128));
+      expect(sizeFor(100, 20), (128, 128));
+      expect(sizeFor(30, 30), (128, 128));
+      expect(sizeFor(200, 90), (224, 96));
+      expect(sizeFor(190, 80), (224, 96));
+      expect(sizeFor(30, 30), (32, 32));
+      debugPictureImagesResize = false;
+      expect(sizeFor(30, 31), (30, 31));
     });
   });
 }

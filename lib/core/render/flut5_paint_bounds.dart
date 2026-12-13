@@ -6,13 +6,16 @@ import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_render_item.dart';
 import 'items/flut5_arc_render_item.dart';
+import 'items/flut5_blur_render_item.dart';
 import 'items/flut5_circle_render_item.dart';
+import 'items/flut5_circle_run_render_item.dart';
 import 'items/flut5_ellipse_render_item.dart';
 import 'items/flut5_image_render_item.dart';
 import 'items/flut5_line_render_item.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
 import 'items/flut5_path_render_item.dart';
+import 'items/flut5_rect_outline_render_item.dart';
 import 'items/flut5_rect_render_item.dart';
 
 /// Everything [item] can paint, in its own coordinates: its geometry grown by
@@ -23,6 +26,7 @@ import 'items/flut5_rect_render_item.dart';
 /// Used wherever a draw may be left out or a layer bounded because of where
 /// the draw lands, so it errs on the large side.
 Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
+  if (item is BlurRenderItem) return item.paintBounds(aa);
   final ink = item.inkBounds;
   if (ink != null) return ink.inflate(aa);
   final parts = switch (item) {
@@ -35,6 +39,12 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
       :final strokePaint,
       :final shadow,
     ) => (item.bounds, fillPaint, strokePaint, shadow),
+    RectOutlineRenderItem(:final fillPaint, :final strokePaint) => (
+      item.bounds,
+      fillPaint,
+      strokePaint,
+      null,
+    ),
     LineRenderItem(:final strokePaint, :final shadow) => (
       item.bounds,
       null,
@@ -54,6 +64,7 @@ Rect? flut5PaintBounds(Flut5RenderItem item, double aa) {
       shadow,
     ),
     ImageRenderItem(:final dst, :final shadow) => (dst, null, null, shadow),
+    CircleRunRenderItem() => (item.bounds, null, null, null),
     _ => null,
   };
   if (parts == null) return null;

@@ -61,16 +61,19 @@ class BlurRenderItem(
       ? null
       : Flut5GlyphAtlasBlitter.instance;
 
-  /// Everything [items] paint and the blur spreads them over, or `null`
-  /// when one of them can't say. The bounds clip the blurred result too, so
-  /// they reach three sigmas past the paint, where Skia's kernel ends.
-  /// Anti-aliasing reaches up to a device pixel past the geometry, so two
-  /// device pixels are added, measured in this canvas's units by its
-  /// smallest scale.
+  /// The bounds of the layer. Anti-aliasing reaches up to a device pixel past
+  /// the geometry, so two device pixels are added, measured in this canvas's
+  /// units by its smallest scale.
   Rect? _layerBounds(Canvas canvas) {
     final minScale = _minCanvasScale(canvas);
-    if (minScale == null) return null;
-    final aa = 2 / minScale;
+    return minScale == null ? null : paintBounds(2 / minScale);
+  }
+
+  /// Everything [items] paint, with [aa] for edge anti-aliasing, and the blur
+  /// spreads them over, or `null` when one of them can't say. A layer's bounds
+  /// clip the blurred result too, so this reaches three sigmas past the paint,
+  /// where Skia's kernel ends.
+  Rect? paintBounds(double aa) {
     Rect? result;
     for (final item in items) {
       final r = flut5PaintBounds(item, aa);

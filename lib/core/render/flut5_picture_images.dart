@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kIsWasm, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show kIsWasm, kIsWeb, visibleForTesting;
 
 /// Whether an image made from a picture goes on replaying that picture each
 /// time the GPU needs its pixels.
@@ -15,6 +17,17 @@ bool get pictureImagesReplay => debugPictureImagesReplay ?? kIsWasm;
 /// Stands in for [kIsWasm] in tests.
 @visibleForTesting
 bool? debugPictureImagesReplay;
+
+/// Whether an image of another size than the last one takes longer to make.
+///
+/// CanvasKit draws every image on one hidden canvas. For another size it
+/// resizes that canvas and sets up its drawing surface again, which takes 0.4
+/// to 0.8 ms: as long as making a small image does.
+bool get pictureImagesResize => debugPictureImagesResize ?? kIsWeb && !kIsWasm;
+
+/// Stands in for [kIsWeb] and [kIsWasm] in tests.
+@visibleForTesting
+bool? debugPictureImagesResize;
 
 /// Makes images from pictures, and counts what they hold on to while
 /// [pictureImagesReplay].
@@ -31,4 +44,41 @@ abstract final class Flut5PictureImages() {
     }
     return picture.toImageSync(width, height);
   }
+
+  /// Images up to this many pixels take about as long to make as tiny ones.
+  static const int _smallImage = 1 << 14;
+  static const int _sizeStep = 32;
+
+  static int _roomyWidth = 0;
+  static int _roomyHeight = 0;
+
+  /// The size to [make] an image in that needs [width] × [height] pixels and
+  /// is gone by the end of the frame.
+  ///
+  /// The same as asked for, except while [pictureImagesResize]: then the size
+  /// of the last one that came from here if this one fits, so that images made
+  /// one after the other rarely change size. What isn't needed stays empty.
+  static (int width, int height) roomySize(int width, int height) {
+    if (!pictureImagesResize) return (width, height);
+    final most = math.max(_smallImage, width * height * 4);
+    if (width <= _roomyWidth &&
+        height <= _roomyHeight &&
+        _roomyWidth * _roomyHeight <= most) {
+      return (_roomyWidth, _roomyHeight);
+    }
+    var roomyWidth = _stepUp(width), roomyHeight = _stepUp(height);
+    // Make room for the last one too if both fit into a small image.
+    final bothWidth = math.max(roomyWidth, _roomyWidth);
+    final bothHeight = math.max(roomyHeight, _roomyHeight);
+    if (bothWidth * bothHeight <= _smallImage) {
+      roomyWidth = bothWidth;
+      roomyHeight = bothHeight;
+    }
+    _roomyWidth = roomyWidth;
+    _roomyHeight = roomyHeight;
+    return (roomyWidth, roomyHeight);
+  }
+
+  static int _stepUp(int size) =>
+      (size + _sizeStep - 1) ~/ _sizeStep * _sizeStep;
 }

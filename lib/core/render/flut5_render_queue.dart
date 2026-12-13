@@ -5614,6 +5614,9 @@ class _PixelatePass(
     _firstRow = firstRow;
     _cols = lastCol - firstCol;
     _rows = lastRow - firstRow;
+    final (width, height) = Flut5PictureImages.roomySize(_cols, _rows);
+    _imageCols = width;
+    _imageRows = height;
     _size = size;
     final blocks = Matrix4.translationValues(
       -firstCol.toDouble(),
@@ -5641,6 +5644,11 @@ class _PixelatePass(
   late final int _firstRow;
   late final int _cols;
   late final int _rows;
+
+  /// Size of the image of the blocks: there may be empty ones after the last
+  /// column and row.
+  late final int _imageCols;
+  late final int _imageRows;
   late final double _size;
 
   /// Draws the pixelated scope onto [parent] and returns it.
@@ -5653,7 +5661,7 @@ class _PixelatePass(
       canvas.restore();
     }
     final picture = recorder.endRecording();
-    var image = Flut5PictureImages.make(picture, _cols, _rows);
+    var image = Flut5PictureImages.make(picture, _imageCols, _imageRows);
     picture.dispose();
     final palette = _palette;
     if (palette != null) {
@@ -5708,8 +5716,8 @@ class _PixelatePass(
       return null;
     }
     final shader = program.fragmentShader()
-      ..setFloat(0, _cols.toDouble())
-      ..setFloat(1, _rows.toDouble())
+      ..setFloat(0, _imageCols.toDouble())
+      ..setFloat(1, _imageRows.toDouble())
       ..setFloat(2, palette.length.toDouble())
       ..setImageSampler(0, blocks)
       ..setImageSampler(1, _palettes.lookup(palette));
@@ -5719,7 +5727,7 @@ class _PixelatePass(
       Paint()..shader = shader,
     );
     final picture = recorder.endRecording();
-    final snapped = Flut5PictureImages.make(picture, _cols, _rows);
+    final snapped = Flut5PictureImages.make(picture, _imageCols, _imageRows);
     picture.dispose();
     shader.dispose();
     return snapped;
