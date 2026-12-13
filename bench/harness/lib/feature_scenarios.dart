@@ -62,6 +62,16 @@ final List<BenchScenarioSpec> featureScenarioCatalog = [
     captureSteps: _movingCaptureSteps,
     create: () => TextOutlinesBenchScenario(),
   ),
+  BenchScenarioSpec(
+    id: 'shape_runs_2600',
+    title: 'Custom shapes in runs of one colour: plain, turned, outlined',
+    category: 'feature',
+    seed: 26,
+    elementCount: 2600,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => ShapeRunsBenchScenario(),
+  ),
 ];
 
 /// Blur by each of its routes: a mask filter for shapes with only a plain
@@ -538,6 +548,122 @@ class TextOutlinesBenchScenario({super.flut5}) extends BenchScenario {
             : const Color(0xFF457B9D),
       );
       square(cell.anchorX, cell.anchorY, cell.size - 1);
+    }
+  }
+}
+
+/// Many custom shapes after one `fill()` or `stroke()`, the way sketches
+/// usually draw them: petals, open outlines, shapes turned in place, fans of
+/// triangles and leaves with curved sides.
+class ShapeRunsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _petals = 1200;
+  static const int _outlines = 500;
+  static const int _turned = 500;
+  static const int _triangleShapes = 200;
+  static const int _leaves = 200;
+
+  late List<Offset> _spots;
+  late List<double> _sizes;
+
+  @override
+  String get id => 'shape_runs_2600';
+
+  @override
+  int get seed => 26;
+
+  @override
+  int get elementCount =>
+      _petals + _outlines + _turned + _triangleShapes + _leaves;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble() * width, rng.nextDouble() * height),
+    );
+    _sizes = List.generate(elementCount, (_) => 5 + rng.nextDouble() * 13);
+  }
+
+  @override
+  void drawScenario(int step) {
+    final phase = step * 0.04;
+    background(const Color(0xFFF1FAEE));
+
+    var next = 0;
+    noStroke();
+    fill(const Color(0xFFE63946));
+    for (var i = 0; i < _petals; i++, next++) {
+      final at = _spots[next], size = _sizes[next];
+      beginShape();
+      for (var corner = 0; corner < 6; corner++) {
+        final angle = phase + i + corner * math.pi / 3;
+        final reach = corner.isEven ? size : size * 0.55;
+        vertex(
+          at.dx + math.cos(angle) * reach,
+          at.dy + math.sin(angle) * reach,
+        );
+      }
+      endShape(close: true);
+    }
+
+    noFill();
+    stroke(const Color(0xFF1D3557));
+    strokeWeight(1.5);
+    for (var i = 0; i < _outlines; i++, next++) {
+      final at = _spots[next], size = _sizes[next];
+      beginShape();
+      for (var corner = 0; corner < 8; corner++) {
+        vertex(
+          at.dx + corner * size * 0.4,
+          at.dy + math.sin(phase * 2 + i + corner) * size,
+        );
+      }
+      endShape();
+    }
+
+    noStroke();
+    fill(const Color(0xFF457B9D));
+    for (var i = 0; i < _turned; i++, next++) {
+      final at = _spots[next], size = _sizes[next];
+      push();
+      translate(at.dx, at.dy);
+      rotate(phase + i);
+      beginShape();
+      vertex(0, -size);
+      vertex(size * 0.6, 0);
+      vertex(size * 0.3, size);
+      vertex(-size * 0.3, size);
+      vertex(-size * 0.6, 0);
+      endShape(close: true);
+      pop();
+    }
+
+    fill(const Color(0xFF2A9D8F));
+    for (var i = 0; i < _triangleShapes; i++, next++) {
+      final at = _spots[next], size = _sizes[next];
+      beginShape(ShapeMode.triangles);
+      for (var blade = 0; blade < 4; blade++) {
+        final angle = phase + i + blade * math.pi / 2;
+        vertex(at.dx, at.dy);
+        vertex(at.dx + math.cos(angle) * size, at.dy + math.sin(angle) * size);
+        vertex(
+          at.dx + math.cos(angle + 0.6) * size,
+          at.dy + math.sin(angle + 0.6) * size,
+        );
+      }
+      endShape();
+    }
+
+    fill(const Color(0xFFE9C46A));
+    for (var i = 0; i < _leaves; i++, next++) {
+      final at = _spots[next], size = _sizes[next];
+      final bend = math.sin(phase + i) * size * 0.4;
+      beginShape();
+      vertex(at.dx - size, at.dy);
+      quadraticVertex(at.dx + bend, at.dy - size, at.dx + size, at.dy);
+      quadraticVertex(at.dx + bend, at.dy + size, at.dx - size, at.dy);
+      endShape(close: true);
     }
   }
 }

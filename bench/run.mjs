@@ -54,6 +54,7 @@ const FEATURE_SCENARIOS = [
   'physics_particles_2000',
   'physics_bodies_200',
   'text_outlines',
+  'shape_runs_2600',
 ];
 
 // Seeded random sketches, only ever compared pixel by pixel.
