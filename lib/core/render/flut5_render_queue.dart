@@ -4136,10 +4136,6 @@ class Flut5RenderQueue() {
       );
       return;
     }
-    if (item is! TransformRenderItem &&
-        item is! BackgroundRenderItem &&
-        item is! ClipRenderItem) {
-    }
     _materializeTransforms();
     _addItem(item);
   }
