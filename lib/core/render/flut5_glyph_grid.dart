@@ -112,6 +112,11 @@ final class Flut5GlyphGrid._() {
   /// can be made at that density. `1` when they don't keep it uniform.
   double canvasScale = 1;
 
+  /// Whether a pixel takes in several of a raster's: in a pixelate scope,
+  /// and under transforms that squeeze text in one direction, which
+  /// [canvasScale] can't make up for.
+  bool shrinksRasters = false;
+
   /// The raster to use for the x last given to [snapX], in quarters of a
   /// device pixel.
   int phase = 0;
@@ -139,6 +144,9 @@ final class Flut5GlyphGrid._() {
         ? _replayScale
         : (magnitude > 0 ? magnitude : 1.0);
     canvasScale = pixelating || !isSimilarity ? 1 : magnitude / base;
+    shrinksRasters =
+        pixelating ||
+        (!isSimilarity && _narrowestScale(a, b, c, d) < 0.999 * base);
     _scale = a;
     _translateX = m[12];
     _translateY = m[13];
@@ -157,6 +165,13 @@ final class Flut5GlyphGrid._() {
         c == 0 &&
         a > 0 &&
         (baseIsLogical || baseIsDevice);
+  }
+
+  /// How far apart two lines of a square one apart can come, at the least,
+  /// under the transform with the columns ([a], [b]) and ([c], [d]).
+  static double _narrowestScale(double a, double b, double c, double d) {
+    final longerSide = math.sqrt(math.max(a * a + b * b, c * c + d * d));
+    return longerSide > 0 ? (a * d - b * c).abs() / longerSide : 0;
   }
 
   /// Whether text transformed by a fold of [foldA], [foldB] lands upright

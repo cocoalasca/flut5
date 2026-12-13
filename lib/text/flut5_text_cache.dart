@@ -951,6 +951,9 @@ class Flut5TextCache._() {
   int _lastAtlasRebuildFrame = 0;
 
   static const int _tightCropMinPixels = 8192;
+
+  /// [_tightCropMinPixels] as the size in memory.
+  static const int _croppedBytes = _tightCropMinPixels * 4;
   static const int _maxConcurrentCrops = kIsWasm ? 8 : 64;
   final List<Object> _cropQueue = [];
   int _cropQueueHead = 0;

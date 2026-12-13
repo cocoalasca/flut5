@@ -6,7 +6,8 @@
 // * rasters that queued sprites still need outlive their eviction;
 // * on engines whose images replay their pictures, a page never holds the one
 //   before it;
-// * a blurred layer stays in place when its glyphs lose their empty margins.
+// * a blurred layer stays in place, and shrunk text keeps its edges, when
+//   their glyphs lose their empty margins.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -191,7 +192,7 @@ void main() {
     }
   });
 
-  group('Blurred text whose glyphs lose their empty margins', () {
+  group('Text whose glyphs lose their empty margins', () {
     const size = 64.0;
 
     // In the font tests use, all of a "p" is below the baseline.
@@ -222,7 +223,7 @@ void main() {
       return canvas.cover!;
     }
 
-    test('covers as much as before in a layer sized by it', () async {
+    test('covers as much as before in a blurred layer sized by it', () async {
       final blitter = Flut5GlyphAtlasBlitter.instance;
       final whole = coverOf(tilted);
       await waitForCrop();
@@ -232,14 +233,11 @@ void main() {
       blitter.closeLayer();
 
       expect(cropped.height, lessThan(whole.height - 20));
-      expect(inLayer.left, moreOrLessEquals(whole.left, epsilon: 0.001));
-      expect(inLayer.top, moreOrLessEquals(whole.top, epsilon: 0.001));
-      expect(inLayer.right, moreOrLessEquals(whole.right, epsilon: 0.001));
-      expect(inLayer.bottom, moreOrLessEquals(whole.bottom, epsilon: 0.001));
+      expect(inLayer, rectMoreOrLessEquals(whole, epsilon: 0.001));
       expect(coverOf(tilted), cropped);
     });
 
-    test('stays in place', () async {
+    test('stays in place when blurred', () async {
       void blurred(Flut5Engine e) {
         e.blur(2);
         tilted(e);
@@ -264,6 +262,50 @@ void main() {
           lessThanOrEqualTo(ui.ImageFilter.isShaderFilterSupported ? 4 : 2),
         );
       }
+    });
+
+    void pixelated(Flut5Engine e) => e
+      ..environment = const SketchEnvironment().withSize(const Size(320, 120))
+      ..beginPixelate(16)
+      ..textDynamic('ppp', 13, 9)
+      ..endPixelate();
+
+    void squeezed(Flut5Engine e) => e
+      ..scale(0.1, 1)
+      ..textDynamic('ppp', 185, 3);
+
+    void shadowed(Flut5Engine e) => e
+      ..shadow(2, 2, 6, const Color(0xFF882222))
+      ..scale(0.1, 1)
+      ..textDynamic('ppp', 185, 3);
+
+    test('keeps its edges when shrunk', () async {
+      for (final (name, sketch) in [
+        ('pixelated', pixelated),
+        ('squeezed', squeezed),
+        ('squeezed, with a shadow', shadowed),
+      ]) {
+        cache.clear();
+        final whole = await pixelsOf(sketch, size: size);
+        await waitForCrop();
+        final cropped = await pixelsOf(sketch, size: size);
+        expect(whole.any((byte) => byte < 128), isTrue);
+        expect(
+          worstDifference(whole, cropped),
+          lessThanOrEqualTo(ui.ImageFilter.isShaderFilterSupported ? 4 : 2),
+          reason: name,
+        );
+      }
+    });
+
+    test('is drawn whole when shrunk where sprites weaken edges', () async {
+      addTearDown(() => Flut5GlyphAtlasBlitter.debugWeakensEdges = null);
+      final whole = coverOf(squeezed);
+      await waitForCrop();
+      Flut5GlyphAtlasBlitter.debugWeakensEdges = false;
+      expect(coverOf(squeezed).height, lessThan(whole.height - 20));
+      Flut5GlyphAtlasBlitter.debugWeakensEdges = true;
+      expect(coverOf(squeezed), rectMoreOrLessEquals(whole, epsilon: 0.001));
     });
   });
 

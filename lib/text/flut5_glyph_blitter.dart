@@ -240,10 +240,24 @@ final class Flut5GlyphAtlasBlitter._() {
   /// on whole ones.
   bool _isAligned = false;
 
+  /// Whether rasters that get cropped are drawn whole, in calls of their own.
+  ///
+  /// Impeller weakens a pixel by how much of it a sprite leaves uncovered;
+  /// Skia only asks whether its middle is covered. Cropped, a sprite ends
+  /// right at the letter. Where a pixel is many of the raster's wide, that
+  /// fades the letter's edges, and they would fade a few frames after the
+  /// text first showed, when the cropping is done.
+  bool _keepsWhole = false;
+  static final bool _weakensEdges = ui.ImageFilter.isShaderFilterSupported;
+
+  /// Stands in for the engine's answer in tests.
+  static bool? debugWeakensEdges;
+
   /// Reads how [canvas] stands, before text is drawn on it.
   void _begin(Canvas canvas) {
     final cache = _cache;
     _grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
+    _keepsWhole = (debugWeakensEdges ?? _weakensEdges) && _grid.shrinksRasters;
     _atlasPaint.filterQuality = cache.textBlitQuality;
     // The last text may have been the mask of a gradient.
     _isTinted = true;
@@ -554,6 +568,7 @@ final class Flut5GlyphAtlasBlitter._() {
         ._rastersOf(line, paintingStyle, strokeWidth, _rasterScale)
         ._rasters;
     final atlasGeneration = cache._atlasGeneration;
+    final keepsWhole = _keepsWhole;
     final offsets = line._offsets;
     final spacing = _spacing;
     final foldA = _foldA, foldB = _foldB;
@@ -590,7 +605,9 @@ final class Flut5GlyphAtlasBlitter._() {
         cache._countUse(raster);
       }
       var slot = raster._atlasSlot;
-      if (slot == null || slot._generation != atlasGeneration) {
+      if (keepsWhole && raster._imageBytes >= Flut5TextCache._croppedBytes) {
+        slot = null;
+      } else if (slot == null || slot._generation != atlasGeneration) {
         slot = cache.atlasSlotFor(raster);
       }
       final keepsColors = colorEmoji != null && colorEmoji[i];
@@ -658,6 +675,7 @@ final class Flut5GlyphAtlasBlitter._() {
         ._rastersOf(line, paintingStyle, strokeWidth, _rasterScale)
         ._rasters;
     final atlasGeneration = cache._atlasGeneration;
+    final keepsWhole = _keepsWhole;
     final offsets = line._offsets;
     final spacing = _spacing;
     final foldA = _foldA, foldB = _foldB;
@@ -684,7 +702,9 @@ final class Flut5GlyphAtlasBlitter._() {
           ? raster._lastShadowRaster!
           : _bakedShadowOf(raster, shadow);
       var slot = baked._atlasSlot;
-      if (slot == null || slot._generation != atlasGeneration) {
+      if (keepsWhole && baked.bytes >= Flut5TextCache._croppedBytes) {
+        slot = null;
+      } else if (slot == null || slot._generation != atlasGeneration) {
         slot = cache.atlasSlotForShadow(baked);
       }
       final glyphX =
