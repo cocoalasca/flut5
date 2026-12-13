@@ -10,8 +10,11 @@ import 'dart:ui' as ui;
 /// it hides in the time the GPU takes, so whole frames are timed.
 ///
 /// The search starts with a picture per frame and doubles the number while
-/// frames get faster. It moves on from where it ended when the sketch starts
-/// to take a different amount of time.
+/// frames get faster. It ends at a number that is faster than both its double
+/// and its half, each timed after it: a sketch may speed up on its own in the
+/// meantime, as one does while its glyphs are being cached, and then the
+/// number tried last looks better than it is. The search starts again from
+/// where it ended when the sketch starts to take a different amount of time.
 class Flut5TrailPlanner() {
   static const int _mostFramesPerSnapshot = 8;
 
@@ -29,7 +32,7 @@ class Flut5TrailPlanner() {
   /// How much shorter frames have to get for a change to count.
   static const double _worthwhile = 0.97;
 
-  /// How far the time per frame may drift before the search moves on.
+  /// How far the time per frame may drift before the search starts again.
   static const double _heavier = 1.3;
   static const double _lighter = 0.7;
 
@@ -46,6 +49,9 @@ class Flut5TrailPlanner() {
   bool _isSearching = true;
   bool _triesMore = true;
 
+  /// Whether the search has gone the other way since the best was timed.
+  bool _hasTurned = false;
+
   /// Frames that were drawn the current way and aren't timed yet.
   final Set<int> _untimedFrames = {};
   int _framesToLeaveOut = _warmUpFrames;
@@ -57,6 +63,7 @@ class Flut5TrailPlanner() {
     _bestMs = null;
     _isSearching = true;
     _triesMore = true;
+    _hasTurned = false;
     _change(to: 1);
     _framesToLeaveOut = _warmUpFrames;
   }
@@ -104,21 +111,23 @@ class Flut5TrailPlanner() {
   void _judge(double frameMs) {
     final bestMs = _bestMs;
     if (bestMs != null && frameMs > bestMs * _worthwhile) {
-      _settle();
+      _turnOrSettle();
       return;
     }
     _best = _framesPerSnapshot;
     _bestMs = frameMs;
+    _hasTurned = false;
     _tryNext();
   }
 
-  /// Moves on when frames have become a lot heavier or lighter.
+  /// Searches again when frames have become a lot heavier or lighter.
   void _watch(double frameMs) {
     final ratio = frameMs / _bestMs!;
     if (ratio > _lighter && ratio < _heavier) return;
     _bestMs = frameMs;
     // Drawing frames again costs more in a heavier sketch.
     _triesMore = ratio < 1;
+    _hasTurned = false;
     _isSearching = true;
     _tryNext();
   }
@@ -126,13 +135,21 @@ class Flut5TrailPlanner() {
   void _tryNext() {
     final next = _triesMore ? _best * 2 : _best ~/ 2;
     if (next < 1 || next > _mostFramesPerSnapshot) {
-      _settle();
+      _turnOrSettle();
     } else {
       _change(to: next);
     }
   }
 
-  void _settle() {
+  /// Goes the other way from the best so far, or stays with it if neither way
+  /// is faster.
+  void _turnOrSettle() {
+    if (!_hasTurned) {
+      _hasTurned = true;
+      _triesMore = !_triesMore;
+      _tryNext();
+      return;
+    }
     _isSearching = false;
     if (_framesPerSnapshot != _best) _change(to: _best);
   }

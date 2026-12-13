@@ -100,6 +100,30 @@ void main() {
       expect(sketch.planner.framesPerSnapshot, 8);
     });
 
+    test('is not misled by a sketch that speeds up on its own', () {
+      // As one does while the glyphs it draws are being cached.
+      for (final slowFrames in [40, 70, 100, 140, 180]) {
+        for (final frameMs in [0.1, 1.0, 5.0]) {
+          final sketch = _TimedSketch(storeMs: 6, frameMs: 60);
+          for (var frame = 0; frame < slowFrames; frame++) {
+            sketch
+              ..frameMs = 60 + (frameMs - 60) * frame / slowFrames
+              ..run(1);
+          }
+          sketch
+            ..frameMs = frameMs
+            ..run(400);
+          expect(
+            sketch.meanMs(sketch.planner.framesPerSnapshot),
+            lessThan(sketch.meanMs(sketch.fastest) * 1.3),
+            reason:
+                '${sketch.planner.framesPerSnapshot} per snapshot after '
+                '$slowFrames slow frames, then $frameMs ms each',
+          );
+        }
+      }
+    });
+
     test('leaves out frames drawn before a change', () {
       // On the web, times arrive in batches: these frames were all drawn one
       // per snapshot, also the ones after the verdict on that.
