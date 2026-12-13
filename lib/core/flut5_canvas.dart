@@ -1,8 +1,15 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
-    show kDebugMode, kIsWasm, kIsWeb, mapEquals, visibleForTesting;
+    show
+        kDebugMode,
+        kIsWasm,
+        kIsWeb,
+        kReleaseMode,
+        mapEquals,
+        visibleForTesting;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -821,7 +828,10 @@ class Flut5Painter({
   }
 
   static bool _wasmAdviceShown = false;
-  int _lowFpsStreak = 0;
+
+  /// Frames a sketch needs to be slow for, on balance, before it gets advice.
+  static const int _slowFramesToAdvise = 60;
+  int _slowFrames = 0;
 
   /// Test-only seam to exercise [_maybeAdvisePerformance] deterministically
   /// without waiting for wall-clock frame durations.
@@ -829,33 +839,43 @@ class Flut5Painter({
   void debugCheckPerformanceAdvisor(Flut5Engine engine) =>
       _maybeAdvisePerformance(engine);
 
-  /// Monitors sustained low framerate on JavaScript web (`kIsWeb && !kIsWasm`)
-  /// and emits at most one actionable suggestion per session via [Flut5Console]
-  /// recommending WebAssembly (`flutter build web --wasm` /
-  /// `flutter run -d chrome --wasm`).
+  /// Suggests a WebAssembly build, once a session, when a sketch in a
+  /// JavaScript browser build (`kIsWeb && !kIsWasm`) stays well below its
+  /// frame rate. Release builds keep quiet: their console is the audience's.
+  ///
+  /// It counts slow frames instead of reading [Flut5Engine.avgFrameRate],
+  /// which one long pause, like a page coming back from the background, keeps
+  /// low for dozens of frames.
   void _maybeAdvisePerformance(Flut5Engine engine) {
-    final avgFps = engine.avgFrameRate;
-    final cap = engine.frameRateCap;
-    final targetFps = (cap != null && cap > 0) ? cap : 60.0;
-    if (engine.frameCount < 30 ||
-        avgFps == null ||
-        avgFps <= 0 ||
-        avgFps >= targetFps * 0.75) {
-      _lowFpsStreak = 0;
+    if (kReleaseMode || _wasmAdviceShown || !_isCanvasKit) return;
+    if (!engine.isLooping) {
+      _slowFrames = 0;
       return;
     }
-    _lowFpsStreak++;
-    if (_lowFpsStreak < 10) return;
-
-    if (_isCanvasKit && !_wasmAdviceShown) {
-      _wasmAdviceShown = true;
-      Flut5Console.printLater(
-        'Flut5: low framerate detected (${avgFps.toStringAsFixed(1)} fps vs '
-        '${targetFps.toStringAsFixed(0)} fps target) on JavaScript web. '
-        'Consider compiling with WebAssembly (flutter build web --wasm / '
-        'flutter run -d chrome --wasm) for significantly faster rendering.',
-      );
+    final frameTime = engine.deltaTime;
+    if (engine.frameCount < 30 || frameTime <= 0) return;
+    // A browser doesn't tell the screen's refresh rate, so a cap above 60
+    // may be one the screen can't show.
+    final cap = engine.frameRateCap;
+    final target = cap == null || cap <= 0 ? 60.0 : math.min(cap, 60.0);
+    final isSlow = 1000 / frameTime < target * 0.75;
+    if (!isSlow) {
+      if (_slowFrames > 0) _slowFrames--;
+      return;
     }
+    if (++_slowFrames < _slowFramesToAdvise) return;
+    _wasmAdviceShown = true;
+    final reached = (engine.avgFrameRate ?? 1000 / frameTime).round();
+    final pace =
+        'this sketch runs at about $reached fps, below its ${target.round()}.';
+    Flut5Console.printLater(
+      kDebugMode
+          ? '$pace Debug builds are slower in the browser: try '
+                '"flutter run -d chrome --release". A WebAssembly build is '
+                'often faster still: add --wasm.'
+          : '$pace A WebAssembly build is often faster: '
+                '"flutter run -d chrome --wasm" or "flutter build web --wasm".',
+    );
   }
 
   /// Paints a small corner HUD with snapshot timing/size info. Only invoked
