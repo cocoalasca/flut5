@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_screen_fit.dart';
+import 'package:flut5/core/render/flut5_soft_fill.dart';
 import 'package:flut5/core/render/flut5_wide_gamut.dart';
 import 'package:flut5/flut5.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,11 @@ import 'package:flutter_test/flutter_test.dart';
 const double _pixelRatio = 2.0;
 const Size _view = Size(160, 100);
 const int _steps = 9;
+
+/// How far apart pictures may be that were put together in different ways.
+/// Impeller smooths edges with four samples per pixel, and one of them may
+/// fall on the other side of an edge then.
+final int _oneSample = Flut5SoftFill.onImpeller ? 255 ~/ 4 : 0;
 
 /// Leaves a trail, one step per frame or, as the reference, all steps in one.
 class _TrailSketch({
@@ -97,6 +103,49 @@ Future<Uint8List> _screen(WidgetTester tester, GlobalKey key) async {
   return pixels;
 }
 
+/// What the steps of the sketches that [create] makes look like when no
+/// stored picture is shown as the frame.
+///
+/// On Skia they are all drawn in one frame for that. Impeller smooths the
+/// edges of a frame once it is complete, so steps in frames of their own come
+/// out differently there, and each is drawn over the trail of the others.
+Future<Uint8List> _reference(
+  WidgetTester tester,
+  _TrailSketch Function({int stepsPerFrame}) create, {
+  Widget Function(Widget canvas)? place,
+}) => Flut5SoftFill.onImpeller
+    ? _drawnOver(tester, create(), place: place)
+    : _drawnAtOnce(tester, create(stepsPerFrame: _steps), place: place);
+
+Future<Uint8List> _drawnAtOnce(
+  WidgetTester tester,
+  _TrailSketch sketch, {
+  Widget Function(Widget canvas)? place,
+}) async =>
+    _screen(tester, await _run(tester, sketch, frames: 1, place: place));
+
+/// Runs [sketch] while a colour beyond sRGB is in use. Every frame is drawn
+/// over its trail then.
+Future<Uint8List> _drawnOver(
+  WidgetTester tester,
+  _TrailSketch sketch, {
+  Widget Function(Widget canvas)? place,
+}) async {
+  Flut5WideGamut.noteColor(
+    const Color.from(
+      alpha: 1,
+      red: 1,
+      green: 0,
+      blue: 0,
+      colorSpace: ui.ColorSpace.displayP3,
+    ),
+  );
+  final key = await _run(tester, sketch, frames: _steps, place: place);
+  expect(sketch.flut5.isFrameSnapshotShown, isFalse);
+  Flut5WideGamut.debugReset();
+  return _screen(tester, key);
+}
+
 /// The largest difference between two screens, of the pixels [counts] picks.
 int _largestDifference(
   Uint8List a,
@@ -139,10 +188,7 @@ void main() {
       tester,
     ) async {
       setView(tester);
-      final reference = await _screen(
-        tester,
-        await _run(tester, _TrailSketch(stepsPerFrame: _steps), frames: 1),
-      );
+      final reference = await _reference(tester, _TrailSketch.new);
       final sketch = _TrailSketch();
       final key = await _run(tester, sketch, frames: _steps);
 
@@ -157,38 +203,25 @@ void main() {
       tester,
     ) async {
       setView(tester);
-      // Colours beyond sRGB have the frame drawn over its trail.
-      Flut5WideGamut.noteColor(
-        const Color.from(
-          alpha: 1,
-          red: 1,
-          green: 0,
-          blue: 0,
-          colorSpace: ui.ColorSpace.displayP3,
-        ),
-      );
-      final drawnOver = _TrailSketch();
-      final outside = await _screen(
+      final outside = await _drawnOver(
         tester,
-        await _run(tester, drawnOver, frames: _steps, place: _inMiddle),
+        _TrailSketch(),
+        place: _inMiddle,
       );
-      expect(drawnOver.flut5.isFrameSnapshotShown, isFalse);
-      Flut5WideGamut.debugReset();
-      final inside = await _screen(
+      final inside = await _reference(
         tester,
-        await _run(
-          tester,
-          _TrailSketch(stepsPerFrame: _steps),
-          frames: 1,
-          place: _inMiddle,
-        ),
+        _TrailSketch.new,
+        place: _inMiddle,
       );
 
       final sketch = _TrailSketch();
       final key = await _run(tester, sketch, frames: _steps, place: _inMiddle);
       expect(sketch.flut5.isFrameSnapshotShown, isTrue);
       final screen = await _screen(tester, key);
-      expect(_largestDifference(screen, inside, counts: _middle.contains), 0);
+      expect(
+        _largestDifference(screen, inside, counts: _middle.contains),
+        lessThanOrEqualTo(_oneSample),
+      );
       expect(
         _largestDifference(
           screen,
@@ -207,16 +240,12 @@ void main() {
         BlendMode.screen,
         BlendMode.difference,
       ]) {
-        final reference = await _screen(
+        final reference = await _reference(
           tester,
-          await _run(
-            tester,
-            _TrailSketch(
-              stepsPerFrame: _steps,
-              blend: blend,
-              opaqueSetup: true,
-            ),
-            frames: 1,
+          ({stepsPerFrame = 1}) => _TrailSketch(
+            stepsPerFrame: stepsPerFrame,
+            blend: blend,
+            opaqueSetup: true,
           ),
         );
         final sketch = _TrailSketch(blend: blend, opaqueSetup: true);
@@ -247,7 +276,7 @@ void main() {
       }
       expect(
         _largestDifference(await _screen(tester, key), reference),
-        lessThanOrEqualTo(1),
+        lessThanOrEqualTo(1 + _oneSample),
       );
     });
 
