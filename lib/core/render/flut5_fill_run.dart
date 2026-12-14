@@ -219,6 +219,33 @@ class Flut5FillRun() {
   /// for circles drawn as ellipses, which have always shared one.
   void keepCirclesTogether() => _circlesMayMerge = true;
 
+  /// Whether the run is nothing but circles of one radius, none of which
+  /// [mergeIfSmall] or [findStructures] put into a path: circles that draw
+  /// just as well as round points of one paint.
+  bool get holdsOnlyLooseCirclesOfOneRadius =>
+      _circleCount > 0 &&
+      _oneRadius &&
+      _mergingCircles == 0 &&
+      _rectCount == 0 &&
+      _others.isEmpty &&
+      _polygonCount == 0;
+
+  /// The radius of the first circle, which is that of them all when
+  /// [holdsOnlyLooseCirclesOfOneRadius].
+  double get firstRadius => _circles[2];
+
+  /// Hands the centre of every circle to [takeCentre], in the order they
+  /// were drawn, and empties the run: for a run that
+  /// [holdsOnlyLooseCirclesOfOneRadius].
+  void handCentresTo(void Function(double x, double y) takeCentre) {
+    final circles = _circles;
+    final end = _circleCount * _circleSize;
+    for (var at = 0; at < end; at += _circleSize) {
+      takeCentre(circles[at], circles[at + 1]);
+    }
+    clear();
+  }
+
   /// Keeps the rect from ([x1], [y1]) to ([x2], [y2]) after scaling and
   /// turning it by ([a], [b]), the cosine and sine of the turn times the
   /// scale, and then moving it by ([dx], [dy]). Returns `false`, keeping

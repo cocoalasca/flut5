@@ -1926,6 +1926,8 @@ class Flut5RenderQueue() {
     if (_clipRecordingPath == null &&
         _blurLayer == null &&
         _foldIsIdentity &&
+        // Circles waiting in a fill run come before this point.
+        _fillRunFill == null &&
         identical(_pendingPointPaint, paint) &&
         identical(_pendingPointShadow, _activeShadow)) {
       _ensurePointCapacity(_pointCount + 2);
@@ -1958,6 +1960,9 @@ class Flut5RenderQueue() {
         return;
       }
     }
+    // Circles waiting in a fill run come before this point: they take their
+    // place among the point batches first.
+    if (_fillRunFill != null) _flushShapes(keepsPointsOpen: true);
     if (_pendingPointPaint != null && !identical(_pendingPointPaint, paint)) {
       if (_tryJoinOrParkPointBatch(x, y, paint, alone)) return;
     }
@@ -4030,6 +4035,10 @@ class Flut5RenderQueue() {
   /// [items]/[itemCount] when you need an accurate snapshot.
   void flushPending() {
     _flushShapes();
+    // Whoever asks may note where the queue ends now: nothing queued so far
+    // is taken back out after this.
+    _lastLooseCircles = null;
+    _lastLooseCirclesFill = null;
     _flushPoints();
     _flushLines();
     _flushImages();
@@ -4838,6 +4847,9 @@ class Flut5RenderQueue() {
     _pointBoxFiledCount = 0;
     _pendingPointPaint = null;
     _pendingPointShadow = null;
+    _circlesAmongPoints = false;
+    _lastLooseCircles = null;
+    _lastLooseCirclesFill = null;
     _releaseCoordBatches(_openPointBatches);
     _openPointBatchOfPaint.clear();
     _laterPointBoxes.clear();
@@ -5415,9 +5427,10 @@ class Flut5RenderQueue() {
     if (identical(fill, _fillRunFill)) return;
     if (_pendingShapeHasContent &&
         (!identical(fill, _pendingShapeFill) || _pendingShapeStroke != null)) {
-      _flushShapes();
+      _flushShapes(keepsPointsOpen: true);
     }
-    _flushPoints();
+    // The point batches stay open: this run may join them when it is queued
+    // ([_queueFillRun]), and is queued after them if it does not.
     _flushLines();
     _flushImages();
     if (!_pendingShapeHasContent) {
@@ -5446,12 +5459,31 @@ class Flut5RenderQueue() {
 
   /// Queues the open fill run. What has to share a path joins the batch's, or
   /// makes one if there is none.
-  void _queueFillRun() {
+  ///
+  /// A run of nothing but circles joins the point batches instead where it
+  /// can ([_fillRunJoinsPointBatches]), which stay open after that only if
+  /// [keepsPointsOpen]: for a caller that queues nothing itself.
+  void _queueFillRun({required bool keepsPointsOpen}) {
     final fill = _fillRunFill!;
     _fillRunFill = null;
-    if (fill.color.a == 1.0 &&
+    final merges =
+        fill.color.a == 1.0 &&
         (_fillRun.mergeIfSmall(_pathBox, pixelRatio) ||
-            _fillRun.findStructures(_pathBox))) {
+            _fillRun.findStructures(_pathBox));
+    final looseCircles = !merges && _fillRunMayJoinPointBatches;
+    if (looseCircles && _makesWayAmongPointBatches()) {
+      _circlePointPaint = _circlePointPaints.of(fill, _fillRun.firstRadius * 2);
+      _fillRun.handCentresTo(_takeCircleCentre);
+      _circlesAmongPoints = true;
+      if (!keepsPointsOpen) _flushPoints();
+      if (_pendingShapePath == null) _pendingShapeHasContent = false;
+      return;
+    }
+    // Whatever waits in the point batches was drawn before this run.
+    _flushPoints();
+    final itemsBefore = _items.length;
+    final radius = looseCircles ? _fillRun.firstRadius : 0.0;
+    if (merges) {
       if (_pendingShapeTracked && _fillRun.anyMerging(_landsOnUnwoundShape)) {
         final path = _takeBatchPath();
         _fillRun.mergeInto(path);
@@ -5464,6 +5496,144 @@ class Flut5RenderQueue() {
     }
     _fillRun.queueOn(_items, fill, _takeBatchPath);
     if (_pendingShapePath == null) _pendingShapeHasContent = false;
+    if (looseCircles && _items.length == itemsBefore + 1) {
+      _lastLooseCircles = _items.last;
+      _lastLooseCirclesFill = fill;
+      _lastLooseCirclesRadius = radius;
+    }
+  }
+
+  // ── Circles among the point batches (Skia) ────────────────────────────
+  //
+  // A sketch that changes colour or size from one circle to the next ends a
+  // fill run with every circle, and each went out as a call of its own. On
+  // Skia such a circle is a round point, though (see [CircleRunRenderItem]),
+  // and points of many paints share calls already: a point goes back into
+  // the latest batch of its paint when it lands on nothing drawn since
+  // ([_tryJoinOrParkPointBatch]). So a run of loose circles of one radius is
+  // handed to the point batches, as points of a paint made from its fill.
+  //
+  //
+  // Only circles that follow circles go that way. A circle between shapes of
+  // other kinds has nothing to share a call with, so the first run of
+  // circles is queued as ever and only remembered ([_lastLooseCircles]): if
+  // the very next thing queued is another such run, the first is taken back
+  // out of the queue and both go to the point batches, where every further
+  // run joins them for as long as nothing else is drawn.
+  //
+  // What comes out is a [CircleRunRenderItem] per batch, or the
+  // [CircleRenderItem] a lone circle has always been.
+
+  final _CirclePointPaints _circlePointPaints = _CirclePointPaints();
+
+  /// The point paint of the circles [_takeCircleCentre] is being handed.
+  Paint? _circlePointPaint;
+
+  /// Whether circles are among the point batches that are open now.
+  bool _circlesAmongPoints = false;
+
+  /// The item of the last fill run that was nothing but loose circles of one
+  /// radius, with the run's fill and radius, for as long as it is the last
+  /// item in the queue.
+  Flut5RenderItem? _lastLooseCircles;
+  Paint? _lastLooseCirclesFill;
+  double _lastLooseCirclesRadius = 0;
+
+  /// Whether the fill run, about to be queued, is one the point batches
+  /// could take. Not under text that waits on top or in a scroll container,
+  /// which place shapes by their own rules, or where points have to keep
+  /// their order ([_mayReorderShapes]).
+  bool get _fillRunMayJoinPointBatches =>
+      _circlesAsPoints &&
+      _fillRun.holdsOnlyLooseCirclesOfOneRadius &&
+      _pendingShapePath == null &&
+      !_placesFills &&
+      _blurLayer == null &&
+      _mayReorderShapes;
+
+  /// Whether a run of loose circles goes to the point batches: when circles
+  /// are among them already, or once the run queued just before, which is
+  /// moved there with it, was one too. Not while the batches rest after
+  /// joining too rarely.
+  bool _makesWayAmongPointBatches() {
+    if (_restingPointPaintChanges > 0) {
+      _restingPointPaintChanges--;
+      return false;
+    }
+    return _circlesAmongPoints || _takesBackLastLooseCircles();
+  }
+
+  /// Moves the circles of [_lastLooseCircles] from the queue to the point
+  /// batches, if they are still the last thing queued and no point waits
+  /// that was drawn after them.
+  bool _takesBackLastLooseCircles() {
+    final item = _lastLooseCircles;
+    if (item == null ||
+        _items.isEmpty ||
+        !identical(_items.last, item) ||
+        _pendingPointPaint != null ||
+        _openPointBatches.isNotEmpty) {
+      return false;
+    }
+    _items.removeLast();
+    _lastLooseCircles = null;
+    _circlePointPaint = _circlePointPaints.of(
+      _lastLooseCirclesFill!,
+      _lastLooseCirclesRadius * 2,
+    );
+    _lastLooseCirclesFill = null;
+    if (item is CircleRenderItem) {
+      _appendCircleAsPoint(item.center.dx, item.center.dy);
+    } else if (item is CircleRunRenderItem) {
+      final centres = item.centres;
+      for (var i = 0; i + 1 < centres.length; i += 2) {
+        _appendCircleAsPoint(centres[i], centres[i + 1]);
+      }
+    }
+    return true;
+  }
+
+  late final void Function(double x, double y) _takeCircleCentre =
+      _appendCircleAsPoint;
+
+  /// Adds a circle at ([x], [y]), already folded, to the point batches as a
+  /// point of [_circlePointPaint].
+  void _appendCircleAsPoint(double x, double y) {
+    final paint = _circlePointPaint!;
+    if (!identical(_pendingPointPaint, paint)) {
+      if (_pendingPointPaint != null &&
+          _tryJoinOrParkPointBatch(x, y, paint, false)) {
+        return;
+      }
+      _pendingPointPaint = paint;
+      _pendingPointShadow = null;
+    }
+    _ensurePointCapacity(_pointCount + 2);
+    _pointBuffer[_pointCount++] = x;
+    _pointBuffer[_pointCount++] = y;
+  }
+
+  /// The item that draws the first [count] numbers of [coords] as points of
+  /// [paint]: circles when the paint was made for them.
+  Flut5RenderItem _pointItem(
+    Float32List coords,
+    int count,
+    Paint paint,
+    Flut5ShadowSpec? shadow,
+  ) {
+    final fill = _circlePointPaints.fillOf(paint);
+    if (fill == null) {
+      return MultiPointRenderItem(
+        _allocArenaCopy(coords, count),
+        paint,
+        shadow: shadow,
+      );
+    }
+    final radius = paint.strokeWidth / 2;
+    if (count == 2) {
+      return CircleRenderItem(Offset(coords[0], coords[1]), radius, fill, null);
+    }
+    return CircleRunRenderItem(_allocArenaCopy(coords, count), radius, paint);
   }
 
   /// Whether a box reaches into that of a shape in the batch's path which may
@@ -5762,14 +5932,11 @@ class Flut5RenderQueue() {
   }
 
   void _flushPoints() {
+    _circlesAmongPoints = false;
     if (_openPointBatches.isNotEmpty) {
       for (final batch in _openPointBatches) {
         _items.add(
-          MultiPointRenderItem(
-            _allocArenaCopy(batch.coords, batch.count),
-            batch.paint!,
-            shadow: batch.shadow,
-          ),
+          _pointItem(batch.coords, batch.count, batch.paint!, batch.shadow),
         );
       }
       _releaseCoordBatches(_openPointBatches);
@@ -5783,11 +5950,12 @@ class Flut5RenderQueue() {
 
   /// Closes the open point run and returns it as an item. The run must hold
   /// at least one point.
-  MultiPointRenderItem _takePoints() {
-    final item = MultiPointRenderItem(
-      _allocArenaCopy(_pointBuffer, _pointCount),
+  Flut5RenderItem _takePoints() {
+    final item = _pointItem(
+      _pointBuffer,
+      _pointCount,
       _pendingPointPaint!,
-      shadow: _pendingPointShadow,
+      _pendingPointShadow,
     );
     _pointCount = 0;
     _pointBoxFiledCount = 0;
@@ -5826,11 +5994,14 @@ class Flut5RenderQueue() {
     _pendingLineShadow = null;
   }
 
-  void _flushShapes() {
+  /// Queues the newest shape batch. [keepsPointsOpen] when the caller queues
+  /// nothing itself, so circles that joined the point batches may wait there
+  /// for more of their kind — see [_queueFillRun].
+  void _flushShapes({bool keepsPointsOpen = false}) {
     _textCrossedShapes = false;
     _closeOpenBatches();
     if (_chunkWidth > 0) _resetBatchExtent();
-    if (_fillRunFill != null) _queueFillRun();
+    if (_fillRunFill != null) _queueFillRun(keepsPointsOpen: keepsPointsOpen);
     _pendingShapeBoxes.clear();
     _pathBox = null;
     _pendingShapeTracked = false;
@@ -5947,6 +6118,75 @@ class _CoordJoinTally() {
     _tries = 0;
     _joins = 0;
     return fruitless;
+  }
+}
+
+/// The round point paints that draw plain circles: one per fill and width,
+/// kept for as long as the fill is, so circles of one colour and size share
+/// a paint from frame to frame and a point batch with it.
+class _CirclePointPaints() {
+  /// Most widths kept per fill. A sketch whose sizes never repeat would
+  /// otherwise fill the list for nothing; past this it starts over.
+  static const int _mostWidthsPerFill = 32;
+
+  final Expando<_CirclePointWidths> _widthsOfFill = Expando();
+  final Expando<Paint> _fillOfPoint = Expando();
+
+  Paint? _lastFill;
+  double _lastWidth = -1;
+  Paint? _lastPaint;
+
+  /// [fill] as a round point [width] wide.
+  Paint of(Paint fill, double width) {
+    if (identical(fill, _lastFill) && width == _lastWidth) return _lastPaint!;
+    final widths = _widthsOfFill[fill] ??= _CirclePointWidths();
+    var paint = widths.find(width);
+    if (paint == null) {
+      paint = Paint()
+        ..color = fill.color
+        ..blendMode = fill.blendMode
+        ..isAntiAlias = fill.isAntiAlias
+        ..invertColors = fill.invertColors
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round;
+      if (widths.count >= _mostWidthsPerFill) widths.clear();
+      widths.add(width, paint);
+      _fillOfPoint[paint] = fill;
+    }
+    _lastFill = fill;
+    _lastWidth = width;
+    return _lastPaint = paint;
+  }
+
+  /// The fill that [pointPaint] was made from by [of], or `null` for the
+  /// paint of real points.
+  Paint? fillOf(Paint pointPaint) => _fillOfPoint[pointPaint];
+}
+
+/// The point paints of one fill, by width.
+class _CirclePointWidths() {
+  final List<double> _widths = [];
+  final List<Paint> _paints = [];
+
+  int get count => _widths.length;
+
+  Paint? find(double width) {
+    final widths = _widths;
+    for (var i = 0; i < widths.length; i++) {
+      if (widths[i] == width) return _paints[i];
+    }
+    return null;
+  }
+
+  void add(double width, Paint paint) {
+    _widths.add(width);
+    _paints.add(paint);
+  }
+
+  void clear() {
+    _widths.clear();
+    _paints.clear();
   }
 }
 
