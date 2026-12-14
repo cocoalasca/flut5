@@ -35,6 +35,16 @@ final List<BenchScenarioSpec> workloadScenarioCatalog = [
     create: () => PointCloudBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'hue_wheel_12000',
+    title: 'Hue wheel: 12,000 points, each the next of 360 hues',
+    category: 'workload',
+    seed: 39,
+    elementCount: 12000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => HueWheelBenchScenario(),
+  ),
+  BenchScenarioSpec(
     id: 'tree_branches_4000',
     title: 'Recursive tree: 4,095 branches by push, rotate, line and pop',
     category: 'workload',
@@ -204,6 +214,58 @@ class PointCloudBenchScenario({super.flut5}) extends BenchScenario {
       point(
         centreX + math.cos(angle) * _radii[i] * 1.6,
         centreY + math.sin(angle) * _radii[i],
+      );
+    }
+  }
+}
+
+/// Points drifting on waves, coloured by their index: one hue of the wheel
+/// after the other, so a colour comes back only every 360 points.
+class HueWheelBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _pointCount = 12000;
+  static const int _hueCount = 360;
+
+  late Float64List _startXs;
+  late Float64List _startYs;
+  late Float64List _phases;
+  late List<Color> _wheel;
+
+  @override
+  String get id => 'hue_wheel_12000';
+
+  @override
+  int get seed => 39;
+
+  @override
+  int get elementCount => _pointCount;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _startXs = Float64List(_pointCount);
+    _startYs = Float64List(_pointCount);
+    _phases = Float64List(_pointCount);
+    for (var i = 0; i < _pointCount; i++) {
+      _startXs[i] = rng.nextDouble();
+      _startYs[i] = rng.nextDouble();
+      _phases[i] = rng.nextDouble() * math.pi * 2;
+    }
+    _wheel = [
+      for (var hue = 0; hue < _hueCount; hue++)
+        HSVColor.fromAHSV(1, hue.toDouble(), 0.75, 1).toColor(),
+    ];
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF101014));
+    strokeWeight(3);
+    final time = step * 0.02;
+    for (var i = 0; i < _pointCount; i++) {
+      stroke(_wheel[i % _hueCount]);
+      point(
+        _startXs[i] * width + math.sin(time + _phases[i]) * 14,
+        _startYs[i] * height + math.cos(time * 0.8 + _phases[i]) * 14,
       );
     }
   }

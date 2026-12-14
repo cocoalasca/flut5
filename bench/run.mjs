@@ -64,6 +64,7 @@ const FEATURE_SCENARIOS = [
 const WORKLOAD_SCENARIOS = [
   'flow_lines_6000',
   'point_cloud_20000',
+  'hue_wheel_12000',
   'tree_branches_4000',
   'polylines_8000',
   'gradient_shapes_600',
