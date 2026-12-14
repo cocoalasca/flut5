@@ -69,6 +69,9 @@ class Flut5FillRun() {
   /// Whether every rect is a square that isn't turned.
   bool _squares = true;
 
+  /// Whether no rect is turned.
+  bool _uprightRects = true;
+
   /// Sizes that differ by less than this are the same size: far too little
   /// to show, and more than `(left + width) - left` ever loses.
   static const double _sizeTolerance = 1 / 65536;
@@ -189,6 +192,7 @@ class Flut5FillRun() {
     _oneWidth = true;
     _oneHeight = true;
     _squares = true;
+    _uprightRects = true;
     if (_others.isNotEmpty) _others.clear();
     _polygonCount = 0;
     _sideSum = 0;
@@ -244,6 +248,33 @@ class Flut5FillRun() {
       takeCentre(circles[at], circles[at + 1]);
     }
     clear();
+  }
+
+  /// Whether the run is nothing but rects that aren't turned, none of which
+  /// [mergeIfSmall] or [findStructures] put into a path: rects that draw
+  /// just as well as thick lines with flat ends, each on its own.
+  bool get holdsOnlyLooseUprightRects =>
+      _rectCount > 0 &&
+      _uprightRects &&
+      _mergingRects == 0 &&
+      _circleCount == 0 &&
+      _others.isEmpty &&
+      _polygonCount == 0;
+
+  /// How many rects the run holds.
+  int get rectCount => _rectCount;
+
+  /// Hands the edges of every rect to [takeRect], in the order they were
+  /// drawn: for a run that [holdsOnlyLooseUprightRects].
+  void handRectsTo(
+    void Function(double left, double top, double right, double bottom)
+    takeRect,
+  ) {
+    final rects = _rects;
+    final end = _rectCount * _rectSize;
+    for (var at = 0; at < end; at += _rectSize) {
+      takeRect(rects[at], rects[at + 1], rects[at + 2], rects[at + 3]);
+    }
   }
 
   /// Keeps the rect from ([x1], [y1]) to ([x2], [y2]) after scaling and
@@ -322,6 +353,7 @@ class Flut5FillRun() {
     rects[at + 3] = bottom;
     rects[at + 4] = cosine;
     rects[at + 5] = sine;
+    if (sine != 0) _uprightRects = false;
     if (_squares) {
       final off = width - height;
       if (sine != 0 || off > _sizeTolerance || off < -_sizeTolerance) {

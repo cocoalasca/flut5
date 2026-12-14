@@ -108,9 +108,9 @@ void main() {
     expect(items.single, isA<CircleRunRenderItem>());
   });
 
-  test('a change of colour closes the batch instead of keeping it open', () {
+  group('rects that change colour from one to the next', () {
     const red = Color(0xFFFF0000), blue = Color(0xFF0000FF);
-    final items = _items((e) {
+    List<Flut5RenderItem> alternating() => _items((e) {
       e.noStroke();
       final spots = _spots(12);
       for (var i = 0; i < spots.length; i++) {
@@ -118,8 +118,19 @@ void main() {
         e.rect(spots[i].dx, spots[i].dy, 6, 6);
       }
     });
-    // Twelve alternating colours: twelve batches, none reopened.
-    expect(items, hasLength(12));
+
+    test('share a call per colour, as lines do', () {
+      final items = alternating();
+      expect(items, hasLength(2));
+      expect(items, everyElement(isA<RectRunRenderItem>()));
+    });
+
+    test('close a fill run each: none is kept open', () {
+      Flut5RenderQueue.debugRectsJoinLines = false;
+      addTearDown(() => Flut5RenderQueue.debugRectsJoinLines = null);
+      // Twelve alternating colours: twelve runs, none reopened.
+      expect(alternating(), hasLength(12));
+    });
   });
 
   test('off the web the rules are off', () {

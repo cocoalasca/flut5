@@ -29,6 +29,7 @@ import 'items/flut5_multi_point_render_item.dart';
 import 'items/flut5_path_render_item.dart';
 import 'items/flut5_pixelate_render_item.dart';
 import 'items/flut5_rect_render_item.dart';
+import 'items/flut5_rect_run_render_item.dart';
 import 'items/flut5_circle_render_item.dart';
 import 'items/flut5_circle_run_render_item.dart';
 import 'items/flut5_rect_outline_render_item.dart';
@@ -119,6 +120,16 @@ class Flut5RenderQueue() {
   /// The engine passes it on ([Flut5Engine.devicePixelRatio]).
   double pixelRatio = 1;
 
+  /// Whether the canvas lies on whole pixels of the screen, neither scaled
+  /// nor turned, so that [pixelRatio] tells which pixels a rect touches. The
+  /// painter says so before each `draw()`; without one there is no telling.
+  bool liesOnScreenPixels = false;
+
+  /// Whether a frame that joins the trail is stored with the very pixels it
+  /// has on the screen, so that what holds for those holds for the trail as
+  /// well. The painter says so along with [liesOnScreenPixels].
+  bool trailKeepsScreenPixels = false;
+
   // ── Pending points (auto-batched via drawRawPoints/PointMode.points) ──
   Float32List _pointBuffer = Float32List(0);
   int _pointCount = 0;
@@ -136,6 +147,9 @@ class Flut5RenderQueue() {
   int _lineCount = 0;
   Paint? _pendingLinePaint;
   Flut5ShadowSpec? _pendingLineShadow;
+
+  /// Whether the pending lines are rects ([_appendRectAsLine]).
+  bool _pendingLineIsRects = false;
   final List<_OpenCoordBatch> _openLineBatches = [];
   final Map<Paint, int> _openLineBatchOfPaint = Map.identity();
   final Flut5OverlapIndex _laterLineBoxes = Flut5OverlapIndex();
@@ -2080,6 +2094,8 @@ class Flut5RenderQueue() {
         _blurLayer == null &&
         !_hasDash &&
         _foldIsIdentity &&
+        // Rects waiting in a fill run come before this line.
+        _fillRunFill == null &&
         identical(_pendingLinePaint, paint) &&
         identical(_pendingLineShadow, _activeShadow)) {
       _ensureLineCapacity(_lineCount + 4);
@@ -2161,6 +2177,9 @@ class Flut5RenderQueue() {
       }
       return;
     }
+    // Rects waiting in a fill run come before this line: they take their
+    // place among the line batches first.
+    if (_fillRunFill != null) _flushShapes(keepsLinesOpen: true);
     if (_pendingLinePaint != null && !identical(_pendingLinePaint, paint)) {
       if (_tryJoinOrParkLineBatch(x1, y1, x2, y2, paint, alone)) return;
     }
@@ -2170,6 +2189,7 @@ class Flut5RenderQueue() {
     _flushText();
     _pendingLinePaint = paint;
     _pendingLineShadow = _activeShadow;
+    _pendingLineIsRects = false;
     _ensureLineCapacity(_lineCount + 4);
     _lineBuffer[_lineCount++] = x1;
     _lineBuffer[_lineCount++] = y1;
@@ -2182,14 +2202,29 @@ class Flut5RenderQueue() {
   void _filePendingLineBoxes(int batch) {
     final pendingPaint = _pendingLinePaint;
     if (pendingPaint == null || _lineBoxFiledCount >= _lineCount) return;
-    final pad = _linePad(pendingPaint);
     final buf = _lineBuffer;
-    for (int i = _lineBoxFiledCount; i < _lineCount; i += 4) {
-      final lx1 = buf[i], ly1 = buf[i + 1], lx2 = buf[i + 2], ly2 = buf[i + 3];
-      _laterLineBoxes.addSegment(lx1, ly1, lx2, ly2, pad, batch: batch);
+    if (_pendingLineIsRects) {
+      final half = pendingPaint.strokeWidth / 2;
+      for (int i = _lineBoxFiledCount; i < _lineCount; i += 4) {
+        _placeRectOfLine(buf[i], buf[i + 1], buf[i + 2], buf[i + 3], half);
+        _keepRectBox(batch);
+      }
+    } else {
+      final pad = _reachOfLine(pendingPaint);
+      for (int i = _lineBoxFiledCount; i < _lineCount; i += 4) {
+        final lx1 = buf[i], ly1 = buf[i + 1];
+        final lx2 = buf[i + 2], ly2 = buf[i + 3];
+        _laterLineBoxes.addSegment(lx1, ly1, lx2, ly2, pad, batch: batch);
+      }
     }
     _lineBoxFiledCount = _lineCount;
   }
+
+  /// How far a line of [paint] is kept from what is drawn between it and its
+  /// batch. Next to rects, which bring no clearance of their own
+  /// ([_placeRectBox]), a line brings theirs as well.
+  double _reachOfLine(Paint paint) =>
+      _rectsAmongLines ? _linePad(paint) + _apartClearance : _linePad(paint);
 
   /// Attempts to place `(x1, y1)-(x2, y2)` into an older open line batch for
   /// [paint] when clear of intervening batches, or parks the current pending
@@ -2200,8 +2235,9 @@ class Flut5RenderQueue() {
     double x2,
     double y2,
     Paint paint,
-    bool alone,
-  ) {
+    bool alone, {
+    bool isRect = false,
+  }) {
     if (_restingLinePaintChanges > 0) {
       _restingLinePaintChanges--;
       _flushLines();
@@ -2217,22 +2253,12 @@ class Flut5RenderQueue() {
     final newest = _openLineBatches.length;
     if (newest > 0) _filePendingLineBoxes(newest);
 
-    final pad = _linePad(paint);
-
     final older = _openLineBatchOfPaint[paint];
     if (older != null &&
-        !_laterLineBoxes.segmentOverlaps(
-          x1,
-          y1,
-          x2,
-          y2,
-          pad,
-          laterThan: older,
-        )) {
+        (isRect
+            ? _rectKeepsClear(x1, y1, x2, y2, paint, older)
+            : _lineKeepsClear(x1, y1, x2, y2, paint, older))) {
       _openLineBatches[older].addLine(x1, y1, x2, y2);
-      if (older > 0) {
-        _laterLineBoxes.addSegment(x1, y1, x2, y2, pad, batch: older);
-      }
       if (_lineJoinTally.endsFruitlessStretch(joined: true)) {
         _restingLinePaintChanges = _restingCoordPaintChangeCount;
       }
@@ -2257,7 +2283,58 @@ class Flut5RenderQueue() {
     _lineBoxFiledCount = 0;
     _pendingLinePaint = null;
     _pendingLineShadow = null;
+    _pendingLineIsRects = false;
     return false;
+  }
+
+  /// Whether the line lands on nothing drawn since the batch [older] of its
+  /// [paint] was parked, and keeps its place among them if so.
+  bool _lineKeepsClear(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    Paint paint,
+    int older,
+  ) {
+    final pad = _reachOfLine(paint);
+    if (_laterLineBoxes.segmentOverlaps(
+      x1,
+      y1,
+      x2,
+      y2,
+      pad,
+      laterThan: older,
+    )) {
+      return false;
+    }
+    if (older > 0) {
+      _laterLineBoxes.addSegment(x1, y1, x2, y2, pad, batch: older);
+    }
+    return true;
+  }
+
+  /// [_lineKeepsClear] for a rect drawn as the line down its middle.
+  bool _rectKeepsClear(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    Paint paint,
+    int older,
+  ) {
+    _placeRectOfLine(x1, y1, x2, y2, paint.strokeWidth / 2);
+    if (_laterLineBoxes.overlaps(
+      _rectBoxLeft,
+      _rectBoxTop,
+      _rectBoxRight,
+      _rectBoxBottom,
+      laterThan: older,
+    )) {
+      return false;
+    }
+    if (older > 0) _keepRectBox(older);
+    return true;
   }
 
   /// Append a rectangle (or rounded rectangle) to the pending shape path.
@@ -4044,6 +4121,8 @@ class Flut5RenderQueue() {
     // is taken back out after this.
     _lastLooseCircles = null;
     _lastLooseCirclesFill = null;
+    _lastLooseRects = null;
+    _lastLooseRectsFill = null;
     _flushPoints();
     _flushLines();
     _flushImages();
@@ -4862,6 +4941,10 @@ class Flut5RenderQueue() {
     _lineBoxFiledCount = 0;
     _pendingLinePaint = null;
     _pendingLineShadow = null;
+    _pendingLineIsRects = false;
+    _rectsAmongLines = false;
+    _lastLooseRects = null;
+    _lastLooseRectsFill = null;
     _releaseCoordBatches(_openLineBatches);
     _openLineBatchOfPaint.clear();
     _laterLineBoxes.clear();
@@ -5432,11 +5515,10 @@ class Flut5RenderQueue() {
     if (identical(fill, _fillRunFill)) return;
     if (_pendingShapeHasContent &&
         (!identical(fill, _pendingShapeFill) || _pendingShapeStroke != null)) {
-      _flushShapes(keepsPointsOpen: true);
+      _flushShapes(keepsPointsOpen: true, keepsLinesOpen: true);
     }
-    // The point batches stay open: this run may join them when it is queued
-    // ([_queueFillRun]), and is queued after them if it does not.
-    _flushLines();
+    // The point and line batches stay open: this run may join them when it
+    // is queued ([_queueFillRun]), and is queued after them if it does not.
     _flushImages();
     if (!_pendingShapeHasContent) {
       _pendingShapeFill = fill;
@@ -5466,9 +5548,14 @@ class Flut5RenderQueue() {
   /// makes one if there is none.
   ///
   /// A run of nothing but circles joins the point batches instead where it
-  /// can ([_fillRunJoinsPointBatches]), which stay open after that only if
-  /// [keepsPointsOpen]: for a caller that queues nothing itself.
-  void _queueFillRun({required bool keepsPointsOpen}) {
+  /// can ([_fillRunMayJoinPointBatches]), and one of nothing but upright
+  /// rects the line batches ([_fillRunMayJoinLineBatches]). Those stay open
+  /// after that only if [keepsPointsOpen] or [keepsLinesOpen]: for a caller
+  /// that queues nothing itself.
+  void _queueFillRun({
+    required bool keepsPointsOpen,
+    required bool keepsLinesOpen,
+  }) {
     final fill = _fillRunFill!;
     _fillRunFill = null;
     final merges =
@@ -5477,6 +5564,7 @@ class Flut5RenderQueue() {
             _fillRun.findStructures(_pathBox));
     final looseCircles = !merges && _fillRunMayJoinPointBatches;
     if (looseCircles && _makesWayAmongPointBatches()) {
+      assert(_lineCount == 0 && _openLineBatches.isEmpty);
       _circlePointPaint = _circlePointPaints.of(fill, _fillRun.firstRadius * 2);
       _fillRun.handCentresTo(_takeCircleCentre);
       _circlesAmongPoints = true;
@@ -5484,10 +5572,28 @@ class Flut5RenderQueue() {
       if (_pendingShapePath == null) _pendingShapeHasContent = false;
       return;
     }
-    // Whatever waits in the point batches was drawn before this run.
+    final looseRects = !merges && !looseCircles && _fillRunMayJoinLineBatches;
+    if (looseRects && _makesWayAmongLineBatches()) {
+      assert(_pointCount == 0 && _openPointBatches.isEmpty);
+      _rectLineFill = fill;
+      _fillRun.handRectsTo(_takeRectEdges);
+      _fillRun.clear();
+      _rectsAmongLines = true;
+      if (!keepsLinesOpen) _flushLines();
+      if (_pendingShapePath == null) _pendingShapeHasContent = false;
+      return;
+    }
+    // Whatever waits in the point or line batches was drawn before this run.
     _flushPoints();
+    _flushLines();
     final itemsBefore = _items.length;
     final radius = looseCircles ? _fillRun.firstRadius : 0.0;
+    final remembersRects =
+        looseRects && _fillRun.rectCount <= _mostRememberedRects;
+    if (remembersRects) {
+      _lastLooseRectCount = 0;
+      _fillRun.handRectsTo(_rememberRectEdges);
+    }
     if (merges) {
       if (_pendingShapeTracked && _fillRun.anyMerging(_landsOnUnwoundShape)) {
         final path = _takeBatchPath();
@@ -5506,6 +5612,10 @@ class Flut5RenderQueue() {
       _lastLooseCirclesFill = fill;
       _lastLooseCirclesRadius = radius;
     }
+    if (remembersRects && _items.length == itemsBefore + 1) {
+      _lastLooseRects = _items.last;
+      _lastLooseRectsFill = fill;
+    }
   }
 
   // ── Circles among the point batches (Skia) ────────────────────────────
@@ -5518,7 +5628,6 @@ class Flut5RenderQueue() {
   // ([_tryJoinOrParkPointBatch]). So a run of loose circles of one radius is
   // handed to the point batches, as points of a paint made from its fill.
   //
-  //
   // Only circles that follow circles go that way. A circle between shapes of
   // other kinds has nothing to share a call with, so the first run of
   // circles is queued as ever and only remembered ([_lastLooseCircles]): if
@@ -5529,7 +5638,9 @@ class Flut5RenderQueue() {
   // What comes out is a [CircleRunRenderItem] per batch, or the
   // [CircleRenderItem] a lone circle has always been.
 
-  final _CirclePointPaints _circlePointPaints = _CirclePointPaints();
+  final _FillStrokePaints _circlePointPaints = _FillStrokePaints(
+    StrokeCap.round,
+  );
 
   /// The point paint of the circles [_takeCircleCentre] is being handed.
   Paint? _circlePointPaint;
@@ -5569,15 +5680,14 @@ class Flut5RenderQueue() {
   }
 
   /// Moves the circles of [_lastLooseCircles] from the queue to the point
-  /// batches, if they are still the last thing queued and no point waits
-  /// that was drawn after them.
+  /// batches, if they are still the last thing queued and no point or line
+  /// waits that was drawn after them.
   bool _takesBackLastLooseCircles() {
     final item = _lastLooseCircles;
     if (item == null ||
         _items.isEmpty ||
         !identical(_items.last, item) ||
-        _pendingPointPaint != null ||
-        _openPointBatches.isNotEmpty) {
+        _holdsPointsOrLines) {
       return false;
     }
     _items.removeLast();
@@ -5639,6 +5749,286 @@ class Flut5RenderQueue() {
       return CircleRenderItem(Offset(coords[0], coords[1]), radius, fill, null);
     }
     return CircleRunRenderItem(_allocArenaCopy(coords, count), radius, paint);
+  }
+
+  /// Whether a point or a line waits to be queued.
+  bool get _holdsPointsOrLines =>
+      _pendingPointPaint != null ||
+      _openPointBatches.isNotEmpty ||
+      _pendingLinePaint != null ||
+      _openLineBatches.isNotEmpty;
+
+  // ── Rects among the line batches (web) ────────────────────────────────
+  //
+  // A grid whose cells change colour from one to the next (a noise map,
+  // pixel art, a game of life) ends a fill run with nearly every cell, and
+  // each went out as a call of its own. A rect that isn't turned is a thick
+  // line with flat ends, though (see [RectRunRenderItem]), and lines of many
+  // paints share calls already: a line goes back into the latest batch of
+  // its paint when it lands on nothing drawn since
+  // ([_tryJoinOrParkLineBatch]). So a run of loose upright rects is handed
+  // to the line batches, as lines of a paint made from its fill, by the
+  // rules circles join the point batches by: only rects that follow rects.
+  //
+  // What a rect may not land on is measured in pixels of the screen where
+  // the frame is shown on those and nowhere else
+  // ([_showsOnScreenPixelsOnly]). The cells of a grid touch, or nearly, and
+  // two rects that touch no pixel in common come out the same in either
+  // order however close they are. Elsewhere they keep the clearance of
+  // every other shape.
+  //
+  // What comes out is a [RectRunRenderItem] per batch, or the
+  // [RectRenderItem] a lone rect has always been. That one is not a matter
+  // of taste: lines that share a call draw the pixels of their rects at any
+  // size, but Chrome draws a line that is alone in its call another way,
+  // which differs from the rect at its corners and edges by up to 60 of 255
+  // (measured on CanvasKit and skwasm).
+
+  final _FillStrokePaints _rectLinePaints = _FillStrokePaints(
+    StrokeCap.butt,
+    sizeTolerance: _rectSizeTolerance,
+  );
+
+  /// Rects whose shorter sides differ by less than this share a paint: far
+  /// too little to show, and more than `(left + width) - left` ever loses
+  /// (the tolerance a fill run has for the sizes of its rects).
+  static const double _rectSizeTolerance = 1 / 65536;
+
+  /// How close to the line between two pixels an edge counts as on it. An
+  /// edge that close gives the pixel beyond it less than a 256th of its
+  /// colour, which no screen shows.
+  static const double _onPixelEdgeTolerance = 1 / 256;
+
+  /// A run of more rects than this is not remembered for joining the line
+  /// batches later ([_lastLooseRects]): it draws in one call as it is.
+  static const int _mostRememberedRects = 64;
+
+  /// Keeps loose rects out of the line batches, or lets them in again with
+  /// `null`. Test seam: the picture has to be the same either way.
+  @visibleForTesting
+  static bool? debugRectsJoinLines;
+
+  /// The fill of the rects [_takeRectEdges] is being handed.
+  Paint? _rectLineFill;
+
+  /// Whether rects are among the line batches that are open now.
+  bool _rectsAmongLines = false;
+
+  /// The item of the last fill run that was nothing but loose upright rects,
+  /// with the run's fill and the edges of its rects, for as long as it is
+  /// the last item in the queue.
+  Flut5RenderItem? _lastLooseRects;
+  Paint? _lastLooseRectsFill;
+  Float64List _lastLooseRectEdges = Float64List(4 * 16);
+  int _lastLooseRectCount = 0;
+
+  /// Whether the fill run, about to be queued, is one the line batches could
+  /// take: as [_fillRunMayJoinPointBatches] for circles.
+  bool get _fillRunMayJoinLineBatches =>
+      debugRectsJoinLines != false &&
+      _fillRun.holdsOnlyLooseUprightRects &&
+      _pendingShapePath == null &&
+      !_placesFills &&
+      _blurLayer == null &&
+      _mayReorderShapes;
+
+  /// Whether a run of loose rects goes to the line batches: when rects are
+  /// among them already, or once the run queued just before, which is moved
+  /// there with it, was one too. Not while the batches rest after joining
+  /// too rarely.
+  bool _makesWayAmongLineBatches() {
+    if (_restingLinePaintChanges > 0) {
+      _restingLinePaintChanges--;
+      return false;
+    }
+    return _rectsAmongLines || _takesBackLastLooseRects();
+  }
+
+  /// Moves the rects of [_lastLooseRects] from the queue to the line
+  /// batches, if they are still the last thing queued and no point or line
+  /// waits that was drawn after them.
+  bool _takesBackLastLooseRects() {
+    final item = _lastLooseRects;
+    if (item == null ||
+        _items.isEmpty ||
+        !identical(_items.last, item) ||
+        _holdsPointsOrLines) {
+      return false;
+    }
+    _items.removeLast();
+    _lastLooseRects = null;
+    _rectLineFill = _lastLooseRectsFill;
+    _lastLooseRectsFill = null;
+    final edges = _lastLooseRectEdges;
+    for (var at = 0, end = _lastLooseRectCount * 4; at < end; at += 4) {
+      _appendRectAsLine(edges[at], edges[at + 1], edges[at + 2], edges[at + 3]);
+    }
+    return true;
+  }
+
+  late final void Function(double, double, double, double) _rememberRectEdges =
+      _keepRectEdges;
+
+  /// Notes the edges of a rect of the run that [_lastLooseRects] will stand
+  /// for.
+  void _keepRectEdges(double left, double top, double right, double bottom) {
+    final at = _lastLooseRectCount * 4;
+    if (at == _lastLooseRectEdges.length) {
+      _lastLooseRectEdges = Float64List(at * 2)
+        ..setRange(0, at, _lastLooseRectEdges);
+    }
+    final edges = _lastLooseRectEdges;
+    edges[at] = left;
+    edges[at + 1] = top;
+    edges[at + 2] = right;
+    edges[at + 3] = bottom;
+    _lastLooseRectCount++;
+  }
+
+  late final void Function(double, double, double, double) _takeRectEdges =
+      _appendRectAsLine;
+
+  /// Adds the rect with these edges, already folded, to the line batches as
+  /// the line down its middle, along its longer side, in a paint of
+  /// [_rectLineFill] as wide as its shorter one.
+  void _appendRectAsLine(double left, double top, double right, double bottom) {
+    final width = right - left, height = bottom - top;
+    final lengthwise = width >= height;
+    final paint = _rectLinePaints.of(
+      _rectLineFill!,
+      lengthwise ? height : width,
+    );
+    double x1 = left, y1 = top, x2 = right, y2 = bottom;
+    if (lengthwise) {
+      y1 = y2 = (top + bottom) / 2;
+    } else {
+      x1 = x2 = (left + right) / 2;
+    }
+    if (!identical(_pendingLinePaint, paint)) {
+      if (_pendingLinePaint != null &&
+          _tryJoinOrParkLineBatch(x1, y1, x2, y2, paint, false, isRect: true)) {
+        return;
+      }
+      _pendingLinePaint = paint;
+      _pendingLineShadow = null;
+      _pendingLineIsRects = true;
+    }
+    _ensureLineCapacity(_lineCount + 4);
+    _lineBuffer[_lineCount++] = x1;
+    _lineBuffer[_lineCount++] = y1;
+    _lineBuffer[_lineCount++] = x2;
+    _lineBuffer[_lineCount++] = y2;
+  }
+
+  // The box that stands for a rect among the line batches, as
+  // [_placeRectBox] left it.
+  double _rectBoxLeft = 0;
+  double _rectBoxTop = 0;
+  double _rectBoxRight = 0;
+  double _rectBoxBottom = 0;
+
+  /// Works out the box of the rect that a line from ([x1], [y1]) to
+  /// ([x2], [y2]) draws, [half] its width to either side: one that
+  /// [_appendRectAsLine] made, so it runs along x or along y.
+  void _placeRectOfLine(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double half,
+  ) {
+    if (y1 == y2) {
+      _placeRectBox(x1, y1 - half, x2, y1 + half);
+    } else {
+      _placeRectBox(x1 - half, y1, x1 + half, y2);
+    }
+  }
+
+  /// Whether this frame is only ever shown on the pixels [pixelRatio] tells
+  /// of: the canvas lies on those of the screen, and the trail, if the frame
+  /// joins one, is stored with the same. A frame whose latest background
+  /// covers the canvas joins none.
+  ///
+  /// A trail stored coarser gives two rects that touch on the screen a pixel
+  /// in common, where the one drawn later shows.
+  bool get _showsOnScreenPixelsOnly =>
+      liesOnScreenPixels &&
+      (trailKeepsScreenPixels || lastBackgroundIsOpaqueFullCanvas);
+
+  /// Works out the box a rect with these edges may share with nothing drawn
+  /// between it and its batch.
+  ///
+  /// On the pixels of the screen that is the pixels it touches: a rect's
+  /// edge is smoothed within the pixel it crosses and no further, so rects
+  /// with no pixel in common can't show which was drawn first. Edges count
+  /// as on the line between two pixels within [_onPixelEdgeTolerance].
+  /// Elsewhere it is the rect with the clearance of every shape around it.
+  void _placeRectBox(double left, double top, double right, double bottom) {
+    if (!_showsOnScreenPixelsOnly) {
+      _rectBoxLeft = left - _apartClearance;
+      _rectBoxTop = top - _apartClearance;
+      _rectBoxRight = right + _apartClearance;
+      _rectBoxBottom = bottom + _apartClearance;
+      return;
+    }
+    final ratio = pixelRatio;
+    const tolerance = _onPixelEdgeTolerance;
+    _rectBoxLeft = (left * ratio + tolerance).floorToDouble() / ratio;
+    _rectBoxTop = (top * ratio + tolerance).floorToDouble() / ratio;
+    _rectBoxRight = (right * ratio - tolerance).ceilToDouble() / ratio;
+    _rectBoxBottom = (bottom * ratio - tolerance).ceilToDouble() / ratio;
+  }
+
+  /// Files the box that [_placeRectBox] worked out under [batch].
+  void _keepRectBox(int batch) => _laterLineBoxes.add(
+    _rectBoxLeft,
+    _rectBoxTop,
+    _rectBoxRight,
+    _rectBoxBottom,
+    batch: batch,
+  );
+
+  /// The item that draws the first [count] numbers of [coords] as lines of
+  /// [paint]: rects when the paint was made for them, and then a rect that is
+  /// alone goes out as the rect it is, never as a line.
+  Flut5RenderItem _lineItem(
+    Float32List coords,
+    int count,
+    Paint paint,
+    Flut5ShadowSpec? shadow,
+  ) {
+    final fill = _rectLinePaints.fillOf(paint);
+    if (fill == null) {
+      return MultiLineRenderItem(
+        _allocArenaCopy(coords, count),
+        paint,
+        shadow: shadow,
+      );
+    }
+    final half = paint.strokeWidth / 2;
+    double left = double.infinity, top = double.infinity;
+    double right = double.negativeInfinity, bottom = double.negativeInfinity;
+    for (var i = 0; i < count; i += 4) {
+      final x1 = coords[i], y1 = coords[i + 1];
+      final x2 = coords[i + 2], y2 = coords[i + 3];
+      final alongX = y1 == y2;
+      final rectLeft = alongX ? x1 : x1 - half;
+      final rectTop = alongX ? y1 - half : y1;
+      final rectRight = alongX ? x2 : x1 + half;
+      final rectBottom = alongX ? y1 + half : y2;
+      if (rectLeft < left) left = rectLeft;
+      if (rectTop < top) top = rectTop;
+      if (rectRight > right) right = rectRight;
+      if (rectBottom > bottom) bottom = rectBottom;
+    }
+    final bounds = Rect.fromLTRB(left, top, right, bottom);
+    if (count == 4) return RectRenderItem(bounds, null, fill, null);
+    return RectRunRenderItem(
+      _allocArenaCopy(coords, count),
+      ui.PointMode.lines,
+      paint,
+      bounds,
+    );
   }
 
   /// Whether a box reaches into that of a shape in the batch's path which may
@@ -5970,14 +6360,11 @@ class Flut5RenderQueue() {
   }
 
   void _flushLines() {
+    _rectsAmongLines = false;
     if (_openLineBatches.isNotEmpty) {
       for (final batch in _openLineBatches) {
         _items.add(
-          MultiLineRenderItem(
-            _allocArenaCopy(batch.coords, batch.count),
-            batch.paint!,
-            shadow: batch.shadow,
-          ),
+          _lineItem(batch.coords, batch.count, batch.paint!, batch.shadow),
         );
       }
       _releaseCoordBatches(_openLineBatches);
@@ -5986,27 +6373,37 @@ class Flut5RenderQueue() {
     }
     _lineBoxFiledCount = 0;
     if (_lineCount == 0) return;
-    final snapshot = _allocArenaCopy(_lineBuffer, _lineCount);
     _items.add(
-      MultiLineRenderItem(
-        snapshot,
+      _lineItem(
+        _lineBuffer,
+        _lineCount,
         _pendingLinePaint!,
-        shadow: _pendingLineShadow,
+        _pendingLineShadow,
       ),
     );
     _lineCount = 0;
     _pendingLinePaint = null;
     _pendingLineShadow = null;
+    _pendingLineIsRects = false;
   }
 
-  /// Queues the newest shape batch. [keepsPointsOpen] when the caller queues
-  /// nothing itself, so circles that joined the point batches may wait there
-  /// for more of their kind — see [_queueFillRun].
-  void _flushShapes({bool keepsPointsOpen = false}) {
+  /// Queues the newest shape batch. [keepsPointsOpen] or [keepsLinesOpen]
+  /// when the caller queues nothing itself, so circles that joined the point
+  /// batches, or rects that joined the line batches, may wait there for more
+  /// of their kind — see [_queueFillRun].
+  void _flushShapes({
+    bool keepsPointsOpen = false,
+    bool keepsLinesOpen = false,
+  }) {
     _textCrossedShapes = false;
     _closeOpenBatches();
     if (_chunkWidth > 0) _resetBatchExtent();
-    if (_fillRunFill != null) _queueFillRun(keepsPointsOpen: keepsPointsOpen);
+    if (_fillRunFill != null) {
+      _queueFillRun(
+        keepsPointsOpen: keepsPointsOpen,
+        keepsLinesOpen: keepsLinesOpen,
+      );
+    }
     _pendingShapeBoxes.clear();
     _pathBox = null;
     _pendingShapeTracked = false;
@@ -6126,26 +6523,32 @@ class _CoordJoinTally() {
   }
 }
 
-/// The round point paints that draw plain circles: one per fill and width,
-/// kept for as long as the fill is, so circles of one colour and size share
-/// a paint from frame to frame and a point batch with it.
-class _CirclePointPaints() {
+/// The stroke paints that draw plain shapes as points or lines with [_cap]
+/// ends: round points for circles, lines with flat ends for rects. One per
+/// fill and width, kept for as long as the fill is, so shapes of one colour
+/// and size share a paint from frame to frame, and a batch with it.
+///
+/// Widths that differ by [sizeTolerance] or less share a paint.
+class _FillStrokePaints(
+  final StrokeCap _cap, {
+  final double sizeTolerance = 0,
+}) {
   /// Most widths kept per fill. A sketch whose sizes never repeat would
   /// otherwise fill the list for nothing; past this it starts over.
   static const int _mostWidthsPerFill = 32;
 
-  final Expando<_CirclePointWidths> _widthsOfFill = Expando();
-  final Expando<Paint> _fillOfPoint = Expando();
+  final Expando<_FillStrokeWidths> _widthsOfFill = Expando();
+  final Expando<Paint> _fillOfStroke = Expando();
 
   Paint? _lastFill;
   double _lastWidth = -1;
   Paint? _lastPaint;
 
-  /// [fill] as a round point [width] wide.
+  /// [fill] as a stroke [width] wide.
   Paint of(Paint fill, double width) {
     if (identical(fill, _lastFill) && width == _lastWidth) return _lastPaint!;
-    final widths = _widthsOfFill[fill] ??= _CirclePointWidths();
-    var paint = widths.find(width);
+    final widths = _widthsOfFill[fill] ??= _FillStrokeWidths();
+    var paint = widths.find(width, sizeTolerance);
     if (paint == null) {
       paint = Paint()
         ..color = fill.color
@@ -6154,32 +6557,34 @@ class _CirclePointPaints() {
         ..invertColors = fill.invertColors
         ..style = PaintingStyle.stroke
         ..strokeWidth = width
-        ..strokeCap = StrokeCap.round;
+        ..strokeCap = _cap;
       if (widths.count >= _mostWidthsPerFill) widths.clear();
       widths.add(width, paint);
-      _fillOfPoint[paint] = fill;
+      _fillOfStroke[paint] = fill;
     }
     _lastFill = fill;
     _lastWidth = width;
     return _lastPaint = paint;
   }
 
-  /// The fill that [pointPaint] was made from by [of], or `null` for the
-  /// paint of real points.
-  Paint? fillOf(Paint pointPaint) => _fillOfPoint[pointPaint];
+  /// The fill that [stroke] was made from by [of], or `null` for the paint
+  /// of real points or lines.
+  Paint? fillOf(Paint stroke) => _fillOfStroke[stroke];
 }
 
-/// The point paints of one fill, by width.
-class _CirclePointWidths() {
+/// The stroke paints of one fill, by width.
+class _FillStrokeWidths() {
   final List<double> _widths = [];
   final List<Paint> _paints = [];
 
   int get count => _widths.length;
 
-  Paint? find(double width) {
+  /// The paint of a width no more than [tolerance] from [width].
+  Paint? find(double width, double tolerance) {
     final widths = _widths;
     for (var i = 0; i < widths.length; i++) {
-      if (widths[i] == width) return _paints[i];
+      final off = widths[i] - width;
+      if (off <= tolerance && off >= -tolerance) return _paints[i];
     }
     return null;
   }

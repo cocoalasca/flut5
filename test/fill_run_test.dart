@@ -171,6 +171,9 @@ void main() {
     });
 
     test('squares after a run of bars are points again', () {
+      // By themselves: together the two runs would join the line batches.
+      Flut5RenderQueue.debugRectsJoinLines = false;
+      addTearDown(() => Flut5RenderQueue.debugRectsJoinLines = null);
       final items = _items((e) {
         for (final s in _scattered(5)) {
           e.rect(s.dx, s.dy, 5, 20);

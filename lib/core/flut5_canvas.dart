@@ -768,6 +768,19 @@ class Flut5Painter({
     // the smoothed rate the HUD reports.
     engine.noteFramePainted();
 
+    // How the canvas lies on the screen's pixels. The queue has to know
+    // while it is filled: where rects fall on whole pixels, the cells of a
+    // grid may share calls however close they are.
+    final fit = Flut5ScreenFit.of(
+      size,
+      toScreen: toScreen,
+      view: view?.call(),
+      pixelRatio: engine.devicePixelRatio,
+    );
+    engine.renderQueue
+      ..liesOnScreenPixels = fit.isExact
+      ..trailKeepsScreenPixels = fit.isExact && _trail.storesScreenPixels(size);
+
     final physics = engine.physicsEngine;
     if (physics.updateTiming == .beforeDraw) physics.update();
     sketch.draw();
@@ -800,17 +813,7 @@ class Flut5Painter({
       // Translucent full-canvas fill: the trail path is live, so in a debug
       // build say once that this is not where to judge its cost.
       if (queue.trailFadeColor != null) _maybeAdviseTrailBuildMode();
-      _trail.drawFrame(
-        canvas,
-        size,
-        queue,
-        fit: Flut5ScreenFit.of(
-          size,
-          toScreen: toScreen,
-          view: view?.call(),
-          pixelRatio: engine.devicePixelRatio,
-        ),
-      );
+      _trail.drawFrame(canvas, size, queue, fit: fit);
     }
 
     _maybeAdvisePerformance(engine);

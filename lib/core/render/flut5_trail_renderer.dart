@@ -182,6 +182,15 @@ class Flut5TrailRenderer(
     _storeSnapshot(size, keepsOldOne: showsTrail);
   }
 
+  /// Whether a frame that joins the trail now is stored with the very pixels
+  /// it has on a screen its canvas lies on. Stored coarser, what only
+  /// touches on the screen shares pixels in the trail.
+  bool storesScreenPixels(Size size) {
+    final pixelRatio = _engine.devicePixelRatio;
+    return Flut5SnapshotSize.current(_engine, size).matches(size, pixelRatio) &&
+        Flut5SnapshotSize.best(_engine, size).matches(size, pixelRatio);
+  }
+
   /// Whether the next snapshot can take the place of the frame on the screen:
   /// it has the very pixels the frame would have had there.
   bool _canShowSnapshot(Size size, Flut5ScreenFit fit) {

@@ -241,7 +241,10 @@ class Flut5OverlapIndex() {
     );
     if (_count == i) return;
     if (_segments.length < _next.length * 5) {
-      _segments = Float64List(_next.length * 5)..setRange(0, i * 5, _segments);
+      // Plain boxes before this one may have outgrown the list: they have
+      // no segment to carry over.
+      final kept = math.min(i * 5, _segments.length);
+      _segments = Float64List(_next.length * 5)..setRange(0, kept, _segments);
     }
     final o = i * 5;
     _segments[o] = x1;
