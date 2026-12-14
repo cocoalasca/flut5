@@ -6,8 +6,15 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// The browser batches fills by its own rules (see `fill_run_test.dart`):
+/// circles become a run there whatever follows them.
+const Object _nativeRuleOnly = kIsWeb
+    ? "the browser's fill runs decide this"
+    : false;
 
 const int _width = 240;
 const int _height = 180;
@@ -199,6 +206,7 @@ void main() {
           e.circle(5, 170, 6);
         });
       },
+      skip: _nativeRuleOnly,
     );
 
     test('circles of different radii', () async {
@@ -241,5 +249,5 @@ void main() {
       items: items,
     );
     expect(items.single, isA<PathRenderItem>());
-  });
+  }, skip: _nativeRuleOnly);
 }

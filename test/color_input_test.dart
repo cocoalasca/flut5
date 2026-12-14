@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
 import 'package:flut5/widgets/flut5_style_builder.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -393,7 +394,9 @@ void main() {
         () => e.beginPixelate(4, ['#ff0000', 'not-a-color']),
         throwsArgumentError,
       );
-    });
+      // A test in the browser is served no assets, so the palette's shader
+      // can't load there and the colours stay as drawn.
+    }, skip: kIsWeb ? 'needs the palette shader, an asset' : false);
   });
 
   group('Flut5 forwarders', () {

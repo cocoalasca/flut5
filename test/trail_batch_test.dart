@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_picture_images.dart';
 import 'package:flut5/flut5.dart';
+import 'package:flutter/foundation.dart' show kIsWasm;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +80,11 @@ Future<void> _pumpAndWaitCapture(
     }
   });
 }
+
+/// A widget test under wasm never gets the font manifest that a canvas loads
+/// before `setup()`, an asset no test is served: the load neither ends nor
+/// fails there, so the sketch never starts and has no frames to compare.
+const bool _sketchNeverStarts = kIsWasm;
 
 void main() {
   group('Trail Picture ring buffer (frameSnapshotBatchFrames)', () {
@@ -157,6 +163,7 @@ void main() {
           }
           expect(maxDiff, lessThanOrEqualTo(1));
         },
+        skip: _sketchNeverStarts,
       );
     }
 
@@ -469,6 +476,7 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
       },
+      skip: _sketchNeverStarts,
     );
   });
 }
