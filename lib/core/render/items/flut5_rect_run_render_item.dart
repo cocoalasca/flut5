@@ -3,21 +3,28 @@ import 'dart:ui';
 
 import '../flut5_render_item.dart';
 
-/// A batch of filled rects that share one width, drawn as thick line segments
-/// in a single [Canvas.drawRawPoints] call.
+/// A batch of filled rects that share one width, drawn in a single
+/// [Canvas.drawRawPoints] call: as thick lines, or squares as square points.
 ///
-/// A segment with flat ends, stroked as wide as the rect, covers exactly the
-/// rect, at any angle. The queue only builds this on the web, where Skia
-/// turns each segment into the same rectangle op as a rect and blends it on
-/// its own. Measured on CanvasKit, upright rects are byte-identical to one
+/// A line with flat ends, as thick as the rect is wide, covers exactly the
+/// rect, at any angle. A point with square ends covers a square that isn't
+/// turned. The queue only builds this on the web, where Skia turns each line
+/// and each point into the same rectangle op as a rect and blends it on its
+/// own. Measured on CanvasKit, upright rects are byte-identical to one
 /// `drawRect` each, and 5,000 of them take 2.5–3.0 ms a frame instead of
-/// 9.3 ms, or 12–22 ms as one merged path.
+/// 9.3 ms, or 12–22 ms as one merged path. Squares take 9 to 20 % less as
+/// points than as lines, for each of which Skia works out a rect first.
 class RectRunRenderItem(
-  /// The rects' middle lines: the `(x, y)` pairs of both ends for each.
-  final Float32List segments,
+  /// The `(x, y)` pairs of both ends of each rect's middle line, or of the
+  /// centre of each square.
+  final Float32List points,
 
-  /// The fill, as a line paint: stroke width of the rects' width, flat caps.
-  final Paint segmentPaint,
+  /// [PointMode.lines], or [PointMode.points] for squares.
+  final PointMode mode,
+
+  /// The fill as a stroke, as wide as the rects, with flat caps for lines and
+  /// square ones for points.
+  final Paint strokePaint,
 
   /// The box of every rect in the run.
   @override final Rect bounds,
@@ -27,14 +34,14 @@ class RectRunRenderItem(
 
   @override
   void execute(Canvas canvas) {
-    if (segments.length == 4) {
+    if (points.length == 4 && mode == PointMode.lines) {
       canvas.drawLine(
-        Offset(segments[0], segments[1]),
-        Offset(segments[2], segments[3]),
-        segmentPaint,
+        Offset(points[0], points[1]),
+        Offset(points[2], points[3]),
+        strokePaint,
       );
       return;
     }
-    canvas.drawRawPoints(PointMode.lines, segments, segmentPaint);
+    canvas.drawRawPoints(mode, points, strokePaint);
   }
 }

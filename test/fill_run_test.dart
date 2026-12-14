@@ -159,11 +159,55 @@ void main() {
           }
         }
 
-        final items = _items(draw, fill: fill);
-        expect(items.single, isA<RectRunRenderItem>());
+        final run = _items(draw, fill: fill).single as RectRunRenderItem;
+        expect(run.mode, ui.PointMode.points);
+        expect(run.points, hasLength(2 * spots.length));
         await check(fill: fill, draw, (canvas, paint) {
           for (final s in spots) {
             canvas.drawRect(Rect.fromLTWH(s.dx, s.dy, 13, 13), paint);
+          }
+        });
+      }
+    });
+
+    test('squares after a run of bars are points again', () {
+      final items = _items((e) {
+        for (final s in _scattered(5)) {
+          e.rect(s.dx, s.dy, 5, 20);
+        }
+        e.fill(_glass);
+        for (final s in _scattered(5)) {
+          e.square(s.dx, s.dy, 13);
+        }
+      });
+      expect(
+        [for (final item in items) (item as RectRunRenderItem).mode],
+        [ui.PointMode.lines, ui.PointMode.points],
+      );
+    });
+
+    test('a turned square among upright ones turns as it should', () async {
+      final spots = _scattered(30);
+      for (final turned in [0, 11, 29]) {
+        void draw(Flut5Engine e) {
+          for (final (i, s) in spots.indexed) {
+            if (i == turned) {
+              _turned(e, s.dx, s.dy, 0.6, () => e.square(0, 0, 13));
+            } else {
+              e.square(s.dx, s.dy, 13);
+            }
+          }
+        }
+
+        final run = _items(draw).single as RectRunRenderItem;
+        expect(run.mode, ui.PointMode.lines);
+        await check(tolerance: roughly, draw, (canvas, paint) {
+          for (final (i, s) in spots.indexed) {
+            canvas.save();
+            canvas.translate(s.dx, s.dy);
+            if (i == turned) canvas.rotate(0.6);
+            canvas.drawRect(const Rect.fromLTWH(0, 0, 13, 13), paint);
+            canvas.restore();
           }
         });
       }
@@ -263,7 +307,10 @@ void main() {
       }
 
       expect(_items(squares), hasLength(3));
-      expect(_items(squares), everyElement(isA<RectRunRenderItem>()));
+      for (final run in _items(squares).cast<RectRunRenderItem>()) {
+        expect(run.mode, ui.PointMode.points);
+        expect(run.points, hasLength(2 * spots.length ~/ 3));
+      }
       expect(_items(circles), hasLength(3));
       expect(_items(circles), everyElement(isA<CircleRunRenderItem>()));
       await check(squares, (canvas, paint) {
@@ -803,7 +850,7 @@ void main() {
       );
       expect(text, 1);
       expect(items, hasLength(3));
-      expect((items.first as RectRunRenderItem).segments, hasLength(8));
+      expect((items.first as RectRunRenderItem).points, hasLength(8));
     });
 
     test('lines and points between two runs keep their place', () {

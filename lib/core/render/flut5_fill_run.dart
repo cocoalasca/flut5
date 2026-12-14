@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' show PointMode;
 
 import 'package:flutter/widgets.dart';
 
@@ -64,6 +65,9 @@ class Flut5FillRun() {
   int _rectCount = 0;
   bool _oneWidth = true;
   bool _oneHeight = true;
+
+  /// Whether every rect is a square that isn't turned.
+  bool _squares = true;
 
   /// Sizes that differ by less than this are the same size: far too little
   /// to show, and more than `(left + width) - left` ever loses.
@@ -184,6 +188,7 @@ class Flut5FillRun() {
     _rectCount = 0;
     _oneWidth = true;
     _oneHeight = true;
+    _squares = true;
     if (_others.isNotEmpty) _others.clear();
     _polygonCount = 0;
     _sideSum = 0;
@@ -290,6 +295,12 @@ class Flut5FillRun() {
     rects[at + 3] = bottom;
     rects[at + 4] = cosine;
     rects[at + 5] = sine;
+    if (_squares) {
+      final off = width - height;
+      if (sine != 0 || off > _sizeTolerance || off < -_sizeTolerance) {
+        _squares = false;
+      }
+    }
     if (_oneWidth) {
       final off = width - (rects[2] - rects[0]);
       if (off > _sizeTolerance || off < -_sizeTolerance) _oneWidth = false;
@@ -839,7 +850,8 @@ class Flut5FillRun() {
 
   final _SizeGroups _groups = _SizeGroups();
   final _StrokeMemo _pointPaints = _StrokeMemo(StrokeCap.round);
-  final _StrokeMemo _segmentPaints = _StrokeMemo(StrokeCap.butt);
+  final _StrokeMemo _linePaints = _StrokeMemo(StrokeCap.butt);
+  final _StrokeMemo _squarePaints = _StrokeMemo(StrokeCap.square);
 
   /// Queues every shape that isn't merged on [items], taking the paths it
   /// needs from [newPath], and empties the run.
@@ -929,21 +941,21 @@ class Flut5FillRun() {
       return;
     }
     final merges = _mergingRects > 0 ? _merges : null;
+    final step = _squares ? 2 : 4;
     if ((_oneWidth || _oneHeight) && count - _mergingRects > 1) {
       // Every rect is drawn along its other side.
       final lengthwise = !_oneWidth;
-      final segments = Float32List((count - _mergingRects) * 4);
+      final points = Float32List((count - _mergingRects) * step);
       final boxes = _boxes..start(1);
       var to = 0;
       for (var i = 0; i < count; i++) {
         if (merges != null && merges[i] != 0) continue;
-        _writeSegment(i, lengthwise, segments, to);
+        _writeRect(i, lengthwise, points, to);
         _growBox(boxes, 0, i);
-        to += 4;
+        to += step;
       }
       final width = _oneWidth ? rects[2] - rects[0] : rects[3] - rects[1];
-      final paint = _segmentPaints.of(fill, width);
-      items.add(RectRunRenderItem(segments, paint, boxes.rect(0)));
+      items.add(_rectRun(points, width, boxes.rect(0), fill));
       return;
     }
     // Rects of one shorter side go out together, whichever way they lie.
@@ -955,7 +967,7 @@ class Flut5FillRun() {
       final height = rects[at + 3] - rects[at + 1];
       groups.add(i, width < height ? width : height);
     }
-    final runs = groups.makeRuns(4);
+    final runs = groups.makeRuns(step);
     final boxes = _boxes..start(runs.length);
     for (var i = 0; i < count; i++) {
       if (merges != null && merges[i] != 0) continue;
@@ -967,17 +979,38 @@ class Flut5FillRun() {
       final at = i * _rectSize;
       final width = rects[at + 2] - rects[at];
       final height = rects[at + 3] - rects[at + 1];
-      final to = groups.advance(group, 4);
-      _writeSegment(i, width >= height, runs[group]!, to);
+      final to = groups.advance(group, step);
+      _writeRect(i, width >= height, runs[group]!, to);
       _growBox(boxes, group, i);
     }
     for (var group = 0; group < runs.length; group++) {
-      final segments = runs[group];
-      if (segments == null) continue;
-      final paint = _segmentPaints.of(fill, groups.sizeOf(group));
-      items.add(RectRunRenderItem(segments, paint, boxes.rect(group)));
+      final points = runs[group];
+      if (points == null) continue;
+      items.add(
+        _rectRun(points, groups.sizeOf(group), boxes.rect(group), fill),
+      );
     }
   }
+
+  /// What draws the rects that [_writeRect] wrote into [points].
+  RectRunRenderItem _rectRun(
+    Float32List points,
+    double width,
+    Rect bounds,
+    Paint fill,
+  ) => _squares
+      ? RectRunRenderItem(
+          points,
+          PointMode.points,
+          _squarePaints.of(fill, width),
+          bounds,
+        )
+      : RectRunRenderItem(
+          points,
+          PointMode.lines,
+          _linePaints.of(fill, width),
+          bounds,
+        );
 
   Flut5RenderItem _loneRect(int i, Paint fill) {
     final at = i * _rectSize;
@@ -990,23 +1023,30 @@ class Flut5FillRun() {
         null,
       );
     }
-    final segment = Float32List(4);
-    _writeSegment(i, false, segment, 0);
+    final line = Float32List(4);
+    _writeRect(i, false, line, 0);
     _placeRect(i);
-    return RectRunRenderItem(
-      segment,
-      _segmentPaints.of(fill, rects[at + 2] - rects[at]),
+    return _rectRun(
+      line,
+      rects[at + 2] - rects[at],
       Rect.fromLTRB(_left, _top, _right, _bottom),
+      fill,
     );
   }
 
-  /// Writes the middle line of rect [i] into [segments] at [to]: from its
-  /// left side to its right one when [lengthwise], else from top to bottom.
-  void _writeSegment(int i, bool lengthwise, Float32List segments, int to) {
+  /// Writes the centre of rect [i] into [points] at [to] when all are
+  /// [_squares], and otherwise its middle line: from its left side to its
+  /// right one when [lengthwise], else from top to bottom.
+  void _writeRect(int i, bool lengthwise, Float32List points, int to) {
     final rects = _rects;
     final at = i * _rectSize;
     double x1 = rects[at], y1 = rects[at + 1];
     double x2 = rects[at + 2], y2 = rects[at + 3];
+    if (_squares) {
+      points[to] = (x1 + x2) / 2;
+      points[to + 1] = (y1 + y2) / 2;
+      return;
+    }
     if (lengthwise) {
       y1 = y2 = (y1 + y2) / 2;
     } else {
@@ -1021,10 +1061,10 @@ class Flut5FillRun() {
       x1 = turnedX1;
       x2 = turnedX2;
     }
-    segments[to] = x1;
-    segments[to + 1] = y1;
-    segments[to + 2] = x2;
-    segments[to + 3] = y2;
+    points[to] = x1;
+    points[to + 1] = y1;
+    points[to + 2] = x2;
+    points[to + 3] = y2;
   }
 
   final _Boxes _boxes = _Boxes();
