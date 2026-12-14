@@ -313,11 +313,9 @@ class Flut5TrailRenderer(
 
   /// How many frames to collect before they are stored together.
   int _framesPerSnapshotFor(Flut5RenderQueue queue) {
-    final fade = queue.trailFadeColor;
-    if (fade == null ||
-        fade.a == 0 ||
-        _engine.useSyncSnapshotCapture ||
-        _engine.effectiveFrameSnapshotInterval > 1) {
+    if (_engine.useSyncSnapshotCapture ||
+        _engine.effectiveFrameSnapshotInterval > 1 ||
+        !_canWaitToBeStored(queue)) {
       return 1;
     }
     final configured = _engine.frameSnapshotBatchFrames;
@@ -335,6 +333,16 @@ class Flut5TrailRenderer(
     _planner.frameIntervalMs = frameRate == null ? null : 1000 / frameRate;
     _timeThisFrame();
     return _planner.framesPerSnapshot;
+  }
+
+  /// Whether a frame looks the same before it is stored as it does after.
+  ///
+  /// Until then it is drawn on the page itself, where some blend modes mix with
+  /// what is behind the canvas. A background that fades the trail soon covers
+  /// that.
+  bool _canWaitToBeStored(Flut5RenderQueue queue) {
+    final fade = queue.trailFadeColor;
+    return (fade != null && fade.a > 0) || !_mixesWithPage;
   }
 
   void _timeThisFrame() {

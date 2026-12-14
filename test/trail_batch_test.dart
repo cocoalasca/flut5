@@ -8,7 +8,18 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _TrailBatchSketch({required final int? batchFrames}) extends Flut5Sketch {
+class _TrailBatchSketch({
+  required final int? batchFrames,
+
+  /// What covers the earlier frames, or `null` for no background at all.
+  final Color? backgroundColor = _fade,
+  final BlendMode? mode,
+
+  /// Whether `setup()` covers the page behind the canvas.
+  final bool coversPage = false,
+}) extends Flut5Sketch {
+  static const Color _fade = Color.fromARGB(30, 20, 30, 60);
+
   int step = 0;
   bool drawOpaqueOnce = false;
   bool skipDraw = false;
@@ -20,6 +31,7 @@ class _TrailBatchSketch({required final int? batchFrames}) extends Flut5Sketch {
     frameSnapshotResolutionFactorMax = 1.0;
     frameSnapshotBatchFrames = batchFrames;
     useSyncSnapshotCapture = false;
+    if (coversPage) background(const Color(0xFFFFFFFF));
   }
 
   @override
@@ -30,7 +42,8 @@ class _TrailBatchSketch({required final int? batchFrames}) extends Flut5Sketch {
       background(const Color(0xFF000000));
       return;
     }
-    background(const Color.fromARGB(30, 20, 30, 60));
+    if (backgroundColor case final color?) background(color);
+    if (mode case final mode?) blendMode(mode);
     noStroke();
     fill(const Color.fromARGB(255, 255, 180, 60));
     circle(40.0 + step * 14.0, 60.0 + (step % 3) * 18.0, 22.0);
@@ -90,72 +103,82 @@ void main() {
       expect(() => sketch.setFrameSnapshotBatchFrames(-2), throwsArgumentError);
     });
 
-    testWidgets(
-      'batched trail ring buffer matches per-frame capture at full resolution',
-      (tester) async {
-        tester.view.physicalSize = const Size(240, 160);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
+    for (final (name, backgroundColor) in [
+      ('that fades it', _TrailBatchSketch._fade),
+      ('that is fully transparent', const Color(0x00000000)),
+      ('left out', null),
+    ]) {
+      testWidgets(
+        'a batched trail matches per-frame capture, with the background $name',
+        (tester) async {
+          tester.view.physicalSize = const Size(240, 160);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
 
-        Future<Uint8List> runSketch(int batchFrames) async {
-          final key = GlobalKey();
-          final sketch = _TrailBatchSketch(batchFrames: batchFrames);
-          await tester.pumpWidget(
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Center(
-                child: SizedBox(
-                  width: 240,
-                  height: 160,
-                  child: RepaintBoundary(
-                    key: key,
-                    child: Flut5Canvas(sketch: sketch),
+          Future<Uint8List> runSketch(int batchFrames) async {
+            final key = GlobalKey();
+            final sketch = _TrailBatchSketch(
+              batchFrames: batchFrames,
+              backgroundColor: backgroundColor,
+            );
+            await tester.pumpWidget(
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Center(
+                  child: SizedBox(
+                    width: 240,
+                    height: 160,
+                    child: RepaintBoundary(
+                      key: key,
+                      child: Flut5Canvas(sketch: sketch),
+                    ),
                   ),
                 ),
               ),
-            ),
-          );
-          await tester.pump();
-          for (var i = 0; i < 11; i++) {
-            await _pumpAndWaitCapture(tester, sketch);
+            );
+            await tester.pump();
+            for (var i = 0; i < 11; i++) {
+              await _pumpAndWaitCapture(tester, sketch);
+            }
+            expect(sketch.effectiveFrameSnapshotBatchFrames, batchFrames);
+            final rgba = await _captureBoundaryRgba(tester, key);
+            await tester.pumpWidget(const SizedBox.shrink());
+            return rgba;
           }
-          final rgba = await _captureBoundaryRgba(tester, key);
-          await tester.pumpWidget(const SizedBox.shrink());
-          return rgba;
-        }
 
-        final singleFrameRgba = await runSketch(1);
-        final batchedRgba = await runSketch(4);
+          final singleFrameRgba = await runSketch(1);
+          final batchedRgba = await runSketch(4);
 
-        expect(batchedRgba.length, singleFrameRgba.length);
-        var maxDiff = 0;
-        for (var i = 0; i < singleFrameRgba.length; i++) {
-          final d = (batchedRgba[i] - singleFrameRgba[i]).abs();
-          if (d > maxDiff) maxDiff = d;
-        }
-        expect(maxDiff, lessThanOrEqualTo(1));
-      },
-    );
+          expect(batchedRgba.length, singleFrameRgba.length);
+          var maxDiff = 0;
+          for (var i = 0; i < singleFrameRgba.length; i++) {
+            final d = (batchedRgba[i] - singleFrameRgba[i]).abs();
+            if (d > maxDiff) maxDiff = d;
+          }
+          expect(maxDiff, lessThanOrEqualTo(1));
+        },
+      );
+    }
 
-    /// What the sketch looks like after [frames] frames on a canvas that covers
-    /// the middle of a white page. Circles cross its right edge.
+    /// What [sketch] looks like after [frames] frames on a canvas that covers
+    /// the middle of a page in [pageColor]. Circles cross its right edge.
     Future<Uint8List> renderOnPage(
-      WidgetTester tester, {
-      required int batchFrames,
+      WidgetTester tester,
+      _TrailBatchSketch sketch, {
       required int frames,
+      Color pageColor = const Color(0xFFFFFFFF),
     }) async {
       tester.view.physicalSize = const Size(240, 160);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       final key = GlobalKey();
-      final sketch = _TrailBatchSketch(batchFrames: batchFrames);
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
           child: RepaintBoundary(
             key: key,
             child: ColoredBox(
-              color: const Color(0xFFFFFFFF),
+              color: pageColor,
               child: Center(
                 child: SizedBox(
                   width: 100,
@@ -189,18 +212,34 @@ void main() {
       for (final frames in [3, 4, 6]) {
         final single = await renderOnPage(
           tester,
-          batchFrames: 1,
+          _TrailBatchSketch(batchFrames: 1),
           frames: frames,
         );
         final batched = await renderOnPage(
           tester,
-          batchFrames: 4,
+          _TrailBatchSketch(batchFrames: 4),
           frames: frames,
         );
         // Each way rounds the see-through trail over the page differently, and
         // the circles that cross the edge have other edges to be cut at.
         expect(worstDifference(single, batched), lessThanOrEqualTo(8));
       }
+    });
+
+    testWidgets('colours that mix with the page are stored at once', (
+      tester,
+    ) async {
+      Future<Uint8List> render(int batchFrames) => renderOnPage(
+        tester,
+        _TrailBatchSketch(
+          batchFrames: batchFrames,
+          backgroundColor: null,
+          mode: BlendMode.multiply,
+        ),
+        frames: 3,
+        pageColor: const Color(0xFF203040),
+      );
+      expect(worstDifference(await render(1), await render(4)), 0);
     });
 
     test(
@@ -243,17 +282,22 @@ void main() {
     );
 
     group('in a browser that is slow to store pictures', () {
+      const size = Size(60, 40);
       late _TrailBatchSketch sketch;
       late Flut5Painter painter;
+
+      void start(_TrailBatchSketch newSketch) {
+        sketch = newSketch
+          ..setup()
+          ..isReady = true;
+        painter = Flut5Painter(sketch: sketch)..storeSetupDrawing(size);
+      }
 
       setUp(() {
         TestWidgetsFlutterBinding.ensureInitialized();
         Flut5Canvas.debugIsJsWebOverride = true;
         debugPictureImagesReplay = false;
-        sketch = _TrailBatchSketch(batchFrames: null)
-          ..setup()
-          ..isReady = true;
-        painter = Flut5Painter(sketch: sketch);
+        start(_TrailBatchSketch(batchFrames: null));
       });
       tearDown(() {
         painter.dispose();
@@ -274,7 +318,7 @@ void main() {
         for (var i = 0; i < count; i++) {
           final lastSnapshot = sketch.flut5.frameSnapshot;
           final recorder = ui.PictureRecorder();
-          painter.paint(Canvas(recorder), const Size(60, 40));
+          painter.paint(Canvas(recorder), size);
           recorder.endRecording().dispose();
           while (sketch.flut5.isFrameSnapshotInFlight) {
             await Future<void>.delayed(Duration.zero);
@@ -314,6 +358,38 @@ void main() {
         sketch.frameRateCap = null;
         await paintFrames(190, workMs: 4, storeMs: 11);
         expect(sketch.effectiveFrameSnapshotBatchFrames, 8);
+      });
+
+      group('without a background', () {
+        Future<int> framesPerPicture({
+          BlendMode? mode,
+          bool coversPage = false,
+        }) async {
+          painter.dispose();
+          sketch.dispose();
+          start(
+            _TrailBatchSketch(
+              batchFrames: null,
+              backgroundColor: null,
+              mode: mode,
+              coversPage: coversPage,
+            ),
+          );
+          await paintFrames(190, workMs: 8, storeMs: 11);
+          return sketch.effectiveFrameSnapshotBatchFrames;
+        }
+
+        test('frames share a picture as well', () async {
+          expect(await framesPerPicture(), 8);
+        });
+
+        test('but not where colours mix with the page', () async {
+          expect(await framesPerPicture(mode: BlendMode.multiply), 1);
+          expect(
+            await framesPerPicture(mode: BlendMode.multiply, coversPage: true),
+            8,
+          );
+        });
       });
 
       test('the resolution is chosen before that', () async {

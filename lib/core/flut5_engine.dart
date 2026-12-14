@@ -1576,8 +1576,8 @@ final class Flut5Engine()
   int? _frameSnapshotBatchFrames;
   int _framesPerSnapshot = 1;
 
-  /// Number of consecutive semi-transparent trail frames kept as full-DPR
-  /// `ui.Picture`s before baking into the carried-over trail snapshot.
+  /// Number of consecutive frames of a trail kept as full-DPR `ui.Picture`s
+  /// before baking them into the carried-over trail snapshot.
   ///
   /// `null` (the default) bakes every frame, except on CanvasKit JS web.
   /// Baking is slow there, so a sketch that runs as fast as it can, or too
@@ -1587,7 +1587,8 @@ final class Flut5Engine()
   /// evenly.
   ///
   /// Set to `1` to bake every frame, or `> 1` to explicitly batch frames on
-  /// any backend.
+  /// any backend. A frame with a blend mode that mixes with the page behind
+  /// the canvas is always baked at once, unless its background fades the trail.
   int? get frameSnapshotBatchFrames => _frameSnapshotBatchFrames;
   set frameSnapshotBatchFrames(int? value) {
     if (value != null && value < 1) {
