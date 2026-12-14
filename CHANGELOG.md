@@ -35,8 +35,7 @@
 * Fix thick outlines of text over several lines: the outline of one line went
   under the letters of the line above it when other text was drawn with it.
 * Fix points turning black when `strokeWeight()`, `strokeCap()` or
-  `strokeJoin()` follows a gradient stroke, and text turning white after
-  gradient text.
+  `strokeJoin()` follows a gradient stroke.
 * Fix pinned physics particles drifting away when others rub on them, and
   `onCollision` now and then missing a collision.
 * The console advice about a low frame rate in the browser only comes for
