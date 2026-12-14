@@ -82,6 +82,16 @@ final List<BenchScenarioSpec> featureScenarioCatalog = [
     captureSteps: _movingCaptureSteps,
     create: () => PlainFillsBenchScenario(),
   ),
+  BenchScenarioSpec(
+    id: 'small_figures_800',
+    title: 'Fish and flowers of a few shapes, each in colours of its own',
+    category: 'feature',
+    seed: 28,
+    elementCount: 800,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => SmallFiguresBenchScenario(),
+  ),
 ];
 
 /// Blur by each of its routes: a mask filter for shapes with only a plain
@@ -806,5 +816,90 @@ class PlainFillsBenchScenario({super.flut5}) extends BenchScenario {
         3 + along * 22,
       );
     }
+  }
+}
+
+/// Small figures made of a few plain shapes, the way sketches draw creatures,
+/// plants or icons: what is in one colour lies close together, and the colour
+/// changes after a few shapes.
+class SmallFiguresBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _fish = 500;
+  static const int _flowers = 300;
+  static const int _petals = 6;
+
+  late List<Offset> _spots;
+  late List<double> _turns;
+  late List<Color> _colours;
+
+  @override
+  String get id => 'small_figures_800';
+
+  @override
+  int get seed => 28;
+
+  @override
+  int get elementCount => _fish + _flowers;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble() * width, rng.nextDouble() * height),
+    );
+    _turns = List.generate(elementCount, (_) => rng.nextDouble() * 2 * math.pi);
+    _colours = List.generate(
+      elementCount,
+      (_) => Color.fromARGB(
+        255,
+        120 + rng.nextInt(136),
+        60 + rng.nextInt(196),
+        80 + rng.nextInt(176),
+      ),
+    );
+  }
+
+  @override
+  void drawScenario(int step) {
+    final phase = step * 0.04;
+    background(const Color(0xFF12313F));
+    noStroke();
+    for (var i = 0; i < _fish; i++) {
+      _drawFish(i, phase);
+    }
+    for (var i = _fish; i < elementCount; i++) {
+      _drawFlower(i, phase);
+    }
+  }
+
+  void _drawFish(int i, double phase) {
+    push();
+    translate(_spots[i].dx + math.sin(phase + i) * 12, _spots[i].dy);
+    rotate(_turns[i] + math.sin(phase * 2 + i) * 0.1);
+    fill(_colours[i]);
+    ellipse(0, 0, 26, 13);
+    triangle(-10, 0, -21, -8, -21, 8);
+    triangle(-2, -5, 7, -5, -3, -12);
+    fill(const Color(0xFFFFFFFF));
+    circle(8, -2, 5);
+    fill(const Color(0xFF101820));
+    circle(9, -2, 2.5);
+    pop();
+  }
+
+  void _drawFlower(int i, double phase) {
+    push();
+    translate(_spots[i].dx, _spots[i].dy);
+    rotate(_turns[i] + phase * 0.3);
+    fill(_colours[i]);
+    for (var petal = 0; petal < _petals; petal++) {
+      push();
+      rotate(petal * 2 * math.pi / _petals);
+      ellipse(9, 0, 14, 8);
+      pop();
+    }
+    fill(const Color(0xFFFFD166));
+    circle(0, 0, 9);
+    pop();
   }
 }

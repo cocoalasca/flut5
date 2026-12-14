@@ -56,6 +56,7 @@ const FEATURE_SCENARIOS = [
   'text_outlines',
   'shape_runs_2600',
   'plain_fills_7000',
+  'small_figures_800',
 ];
 
 // Seeded random sketches, only ever compared pixel by pixel.
