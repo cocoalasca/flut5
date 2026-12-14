@@ -2174,13 +2174,7 @@ class Flut5RenderQueue() {
     final buf = _lineBuffer;
     for (int i = _lineBoxFiledCount; i < _lineCount; i += 4) {
       final lx1 = buf[i], ly1 = buf[i + 1], lx2 = buf[i + 2], ly2 = buf[i + 3];
-      _laterLineBoxes.add(
-        math.min(lx1, lx2) - pad,
-        math.min(ly1, ly2) - pad,
-        math.max(lx1, lx2) + pad,
-        math.max(ly1, ly2) + pad,
-        batch: batch,
-      );
+      _laterLineBoxes.addSegment(lx1, ly1, lx2, ly2, pad, batch: batch);
     }
     _lineBoxFiledCount = _lineCount;
   }
@@ -2212,17 +2206,20 @@ class Flut5RenderQueue() {
     if (newest > 0) _filePendingLineBoxes(newest);
 
     final pad = _linePad(paint);
-    final left = math.min(x1, x2) - pad;
-    final top = math.min(y1, y2) - pad;
-    final right = math.max(x1, x2) + pad;
-    final bottom = math.max(y1, y2) + pad;
 
     final older = _openLineBatchOfPaint[paint];
     if (older != null &&
-        !_laterLineBoxes.overlaps(left, top, right, bottom, laterThan: older)) {
+        !_laterLineBoxes.segmentOverlaps(
+          x1,
+          y1,
+          x2,
+          y2,
+          pad,
+          laterThan: older,
+        )) {
       _openLineBatches[older].addLine(x1, y1, x2, y2);
       if (older > 0) {
-        _laterLineBoxes.add(left, top, right, bottom, batch: older);
+        _laterLineBoxes.addSegment(x1, y1, x2, y2, pad, batch: older);
       }
       _fruitlessLineOpenings = 0;
       return true;

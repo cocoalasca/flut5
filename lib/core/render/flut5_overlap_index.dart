@@ -31,6 +31,11 @@ class Flut5OverlapIndex() {
   // Per box: the `batch` it was added under, for queries that only avoid
   // the boxes of later batches.
   Int32List _batches = Int32List(_scanLimit);
+  // Per box added with [addSegment]: the segment's two ends and how far its
+  // stroke reaches from it. Stays empty while only boxes are added.
+  Float64List _segments = Float64List(0);
+  // Per box: 1 when it was added as a segment.
+  Uint8List _isSegment = Uint8List(_scanLimit);
   // Slot → newest box filed there, -1 when empty. Only the first `_mask + 1`
   // slots are live; the list keeps its largest size across batches so a
   // small batch never pays to reset a big batch's table.
@@ -122,6 +127,131 @@ class Flut5OverlapIndex() {
     return false;
   }
 
+  /// Whether a stroked segment lands on something added under a `batch`
+  /// after [laterThan]. [reach] is how far its stroke goes from the segment,
+  /// clearance included.
+  ///
+  /// Against another segment this measures the gap between the two, so two
+  /// slanted lines whose boxes overlap but whose strokes stay apart do not
+  /// count. Against a plain box it is the box test of [overlaps].
+  bool segmentOverlaps(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double reach, {
+    int laterThan = -1,
+  }) {
+    if (_undecidable) return true;
+    if (_count == 0) return false;
+    final l = math.min(x1, x2) - reach, r = math.max(x1, x2) + reach;
+    final t = math.min(y1, y2) - reach, b = math.max(y1, y2) + reach;
+    if (!_hashable(l, t, r, b)) return true;
+    final boxes = _boxes, batches = _batches;
+    if (_cellW == 0) {
+      for (int i = 0; i < _count; i++) {
+        if (batches[i] <= laterThan) continue;
+        final o = i * 4;
+        if (l < boxes[o + 2] &&
+            boxes[o] < r &&
+            t < boxes[o + 3] &&
+            boxes[o + 1] < b &&
+            _strokesMeet(i, x1, y1, x2, y2, reach)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    final cx0 = ((l - _maxHalfW) / _cellW).floor();
+    final cx1 = ((r + _maxHalfW) / _cellW).floor();
+    final cy0 = ((t - _maxHalfH) / _cellH).floor();
+    final cy1 = ((b + _maxHalfH) / _cellH).floor();
+    final spanX = cx1 - cx0 + 1;
+    final spanY = cy1 - cy0 + 1;
+    if (spanX > _maxCells || spanY > _maxCells || spanX * spanY > _maxCells) {
+      return true;
+    }
+    final heads = _heads, next = _next;
+    int tests = 0;
+    for (int cx = cx0; cx <= cx1; cx++) {
+      for (int cy = cy0; cy <= cy1; cy++) {
+        for (int i = heads[_slot(cx, cy)]; i >= 0; i = next[i]) {
+          if (++tests > _maxTests) return true;
+          if (batches[i] <= laterThan) continue;
+          final o = i * 4;
+          if (l < boxes[o + 2] &&
+              boxes[o] < r &&
+              t < boxes[o + 3] &&
+              boxes[o + 1] < b &&
+              _strokesMeet(i, x1, y1, x2, y2, reach)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Whether the stroke of the given segment comes within reach of box [i],
+  /// whose own box it already overlaps. A box that is not a segment's counts
+  /// as met.
+  bool _strokesMeet(
+    int i,
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double reach,
+  ) {
+    if (_isSegment[i] == 0) return true;
+    final segments = _segments;
+    final o = i * 5;
+    final reachSum = reach + segments[o + 4];
+    return flut5SegmentGapSquared(
+          x1,
+          y1,
+          x2,
+          y2,
+          segments[o],
+          segments[o + 1],
+          segments[o + 2],
+          segments[o + 3],
+        ) <
+        reachSum * reachSum;
+  }
+
+  /// Adds a stroked segment under [batch]: [segmentOverlaps] measures later
+  /// segments against the segment itself, and [overlaps] against its box.
+  /// [reach] is how far its stroke goes from the segment, clearance included.
+  void addSegment(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double reach, {
+    int batch = 0,
+  }) {
+    final i = _count;
+    add(
+      math.min(x1, x2) - reach,
+      math.min(y1, y2) - reach,
+      math.max(x1, x2) + reach,
+      math.max(y1, y2) + reach,
+      batch: batch,
+    );
+    if (_count == i) return;
+    if (_segments.length < _next.length * 5) {
+      _segments = Float64List(_next.length * 5)..setRange(0, i * 5, _segments);
+    }
+    final o = i * 5;
+    _segments[o] = x1;
+    _segments[o + 1] = y1;
+    _segments[o + 2] = x2;
+    _segments[o + 3] = y2;
+    _segments[o + 4] = reach;
+    _isSegment[i] = 1;
+  }
+
   void add(
     double x1,
     double y1,
@@ -141,7 +271,9 @@ class Flut5OverlapIndex() {
       _next = Int32List(_count * 2)..setRange(0, _count, _next);
       _marks = Uint8List(_count * 2)..setRange(0, _count, _marks);
       _batches = Int32List(_count * 2)..setRange(0, _count, _batches);
+      _isSegment = Uint8List(_count * 2)..setRange(0, _count, _isSegment);
     }
+    _isSegment[_count] = 0;
     _marks[_count] = marked ? 1 : 0;
     _batches[_count] = batch;
     final o = _count * 4;
@@ -200,4 +332,66 @@ class Flut5OverlapIndex() {
     _next[i] = _heads[slot];
     _heads[slot] = i;
   }
+}
+
+/// The square of the shortest distance between two segments, zero where they
+/// cross or touch. A segment may be a single point.
+double flut5SegmentGapSquared(
+  double ax1,
+  double ay1,
+  double ax2,
+  double ay2,
+  double bx1,
+  double by1,
+  double bx2,
+  double by2,
+) {
+  final aDx = ax2 - ax1, aDy = ay2 - ay1;
+  final bDx = bx2 - bx1, bDy = by2 - by1;
+  // Which side of the one segment each end of the other lies on: the two
+  // cross when both pairs of ends lie on opposite sides.
+  final b1Side = aDx * (by1 - ay1) - aDy * (bx1 - ax1);
+  final b2Side = aDx * (by2 - ay1) - aDy * (bx2 - ax1);
+  final a1Side = bDx * (ay1 - by1) - bDy * (ax1 - bx1);
+  final a2Side = bDx * (ay2 - by1) - bDy * (ax2 - bx1);
+  if (((b1Side > 0 && b2Side < 0) || (b1Side < 0 && b2Side > 0)) &&
+      ((a1Side > 0 && a2Side < 0) || (a1Side < 0 && a2Side > 0))) {
+    return 0;
+  }
+  // Apart, or one ends on the other: the nearest pair of points then has an
+  // end of one of them in it.
+  return math.min(
+    math.min(
+      _pointToSegmentSquared(ax1, ay1, bx1, by1, bDx, bDy),
+      _pointToSegmentSquared(ax2, ay2, bx1, by1, bDx, bDy),
+    ),
+    math.min(
+      _pointToSegmentSquared(bx1, by1, ax1, ay1, aDx, aDy),
+      _pointToSegmentSquared(bx2, by2, ax1, ay1, aDx, aDy),
+    ),
+  );
+}
+
+/// The square of the distance from a point to the segment that starts at
+/// `(startX, startY)` and runs `(runX, runY)` from there.
+double _pointToSegmentSquared(
+  double x,
+  double y,
+  double startX,
+  double startY,
+  double runX,
+  double runY,
+) {
+  final toX = x - startX, toY = y - startY;
+  final lengthSquared = runX * runX + runY * runY;
+  var along = lengthSquared > 0
+      ? (toX * runX + toY * runY) / lengthSquared
+      : 0.0;
+  if (along < 0) {
+    along = 0;
+  } else if (along > 1) {
+    along = 1;
+  }
+  final offX = toX - along * runX, offY = toY - along * runY;
+  return offX * offX + offY * offY;
 }
