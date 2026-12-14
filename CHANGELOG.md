@@ -1,10 +1,11 @@
 ## 0.0.1
 
-* Faster with the same picture: text, trails, custom shapes, small blurred or
-  glowing shapes, lines and points, separate `beginBlur()` and
-  `beginPixelate()` groups, physics bodies that touch, text grids and text
-  outlines, and shapes in `MULTIPLY`. In the browser also plain shapes that
-  follow each other in one colour, in native apps also shapes in `SCREEN`.
+* Faster with the same picture: text, trails, custom shapes, turned ellipses,
+  arcs and rounded rects, small blurred or glowing shapes, lines and points,
+  separate `beginBlur()` and `beginPixelate()` groups, physics bodies that
+  touch, text grids and text outlines, and shapes in `MULTIPLY`. In the
+  browser also plain shapes that follow each other in one colour, scattered or
+  as the parts of a small figure, in native apps also shapes in `SCREEN`.
 * Many new letters at once, like words that change their size, no longer
   freeze the browser for a moment. All glyphs that are new in a frame are
   rasterized together.
