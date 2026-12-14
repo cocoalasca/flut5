@@ -21,4 +21,16 @@ abstract final class Flut5BlendModes() {
     BlendMode.xor,
     BlendMode.modulate,
   ]);
+
+  /// Those in which even what is fully transparent changes the canvas. Only the
+  /// outline of a shape tells them where to stop.
+  static final int boundless = setOf(const [
+    BlendMode.clear,
+    BlendMode.src,
+    BlendMode.srcIn,
+    BlendMode.dstIn,
+    BlendMode.srcOut,
+    BlendMode.dstATop,
+    BlendMode.modulate,
+  ]);
 }

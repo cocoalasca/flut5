@@ -177,6 +177,36 @@ void main() {
     });
   }
 
+  test('a shape in REPLACE leaves what is around it alone', () async {
+    const back = Color(0xFFD8B890);
+    for (final (name, draw) in <(String, void Function(Flut5Engine e))>[
+      ('circle', (e) => e.circle(60, 60, 50)),
+      (
+        'ring',
+        (e) {
+          outlined(e, oneColor, 10);
+          e.circle(60, 60, 40);
+        },
+      ),
+      ('ellipse', (e) => e.ellipse(60, 60, 50, 36)),
+    ]) {
+      final drawn = await _pixels(back, (e) {
+        e.blendMode(BlendMode.src);
+        filled(e, const Color(0xFF3060A0));
+        draw(e);
+      });
+      // The corners of its box.
+      for (final (x, y) in [(38, 38), (82, 38), (38, 82), (82, 82)]) {
+        final at = (y * _side + x) * 4;
+        final off = [
+          for (final (c, whole) in [(0, 0xD8), (1, 0xB8), (2, 0x90), (3, 255)])
+            (drawn[at + c] - whole).abs(),
+        ];
+        expect(off.reduce(math.max), lessThan(4), reason: '$name at $x, $y');
+      }
+    }
+  });
+
   for (final impeller in [false, true]) {
     group('Calls on ${impeller ? 'Impeller' : 'Skia'}:', () {
       setUp(() => Flut5SoftFill.debugImpeller = impeller);
@@ -199,7 +229,7 @@ void main() {
           BlendMode.multiply,
           BlendMode.darken,
           BlendMode.difference,
-          if (impeller) BlendMode.screen,
+          if (impeller) ...[BlendMode.screen, BlendMode.src],
         ]) {
           expect(
             Flut5BlendCanvas.over(canvas, Flut5BlendModes.bitOf(mode)),

@@ -23,6 +23,10 @@ import 'flut5_soft_fill.dart';
 /// * What overlaps within one call isn't blended with each other, only with
 ///   what was there before. So dots, lines and sprites that overlap get calls
 ///   of their own, see [_drawApart].
+/// * Impeller has a way to draw circles that fades their edge into nothing. In
+///   the modes where nothing is a colour too, as in [BlendMode.src], that
+///   empties the corners around a circle. It isn't used for a paint with a
+///   colour filter, even if that changes no colour.
 class Flut5BlendCanvas._(
   final Canvas _canvas, {
 
@@ -64,9 +68,9 @@ class Flut5BlendCanvas._(
   static final int _helpedOnSkia = Flut5BlendModes.setOf(
     BlendMode.values.skip(_lastOnSkia.index + 1),
   );
-  static final int _helpedOnImpeller = Flut5BlendModes.setOf(
-    BlendMode.values.skip(_lastOnImpeller.index + 1),
-  );
+  static final int _helpedOnImpeller =
+      Flut5BlendModes.boundless |
+      Flut5BlendModes.setOf(BlendMode.values.skip(_lastOnImpeller.index + 1));
 
   final bool _isImpeller = Flut5SoftFill.onImpeller;
 
@@ -128,6 +132,7 @@ class Flut5BlendCanvas._(
   final Paint _added = Paint()
     ..blendMode = BlendMode.plus
     ..colorFilter = _unchanged;
+  final Paint _bounded = Paint()..colorFilter = _unchanged;
 
   /// Has [draw] draw with [paint], or with what stands in for it.
   void _draw(
@@ -141,7 +146,14 @@ class Flut5BlendCanvas._(
       BlendMode.screen when !isImage => _screen(paint, draw),
       _ => false,
     };
-    if (!isDrawn) draw(paint);
+    if (isDrawn) return;
+    if (_isImpeller &&
+        !isImage &&
+        Flut5BlendModes.boundless & Flut5BlendModes.bitOf(mode) != 0 &&
+        _isPlain(paint)) {
+      paint = _like(paint, _bounded)..blendMode = mode;
+    }
+    draw(paint);
   }
 
   /// Where a paint covers half of a pixel, half of the canvas stays. That is
