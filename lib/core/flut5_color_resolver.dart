@@ -294,9 +294,123 @@ int? flut5TryParseColorString(String raw) {
   }
   if (first == 0x72 || first == 0x52) {
     // 'r' or 'R'
-    return _parseRgbFunction(raw, start, end);
+    final plain = _tryParsePlainRgbFunction(raw, start, end);
+    return plain != _notPlainRgb ? plain : _parseRgbFunction(raw, start, end);
   }
   return null;
+}
+
+/// What [_tryParsePlainRgbFunction] answers for a string it leaves to
+/// [_parseRgbFunction]. No colour is negative.
+const int _notPlainRgb = -1;
+
+/// Most digits of a whole-number channel that [_tryParsePlainRgbFunction]
+/// reads itself.
+const int _mostPlainChannelDigits = 9;
+
+/// Most digits of an alpha that [_plainAlphaByte] reads itself. A whole
+/// number of this many digits and the power of ten under it are both exact
+/// as doubles, so dividing them rounds the way parsing the text does.
+const int _mostPlainAlphaDigits = 15;
+
+const List<double> _powersOfTen = [
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, //
+  1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+];
+
+/// Reads `rgb(12, 34, 56)` and `rgba(12, 34, 56, 0.5)` written the plain way,
+/// with whole numbers for the channels and a plain decimal for the alpha,
+/// without making a single string. Sketches build such strings per element,
+/// thousands a frame.
+///
+/// Anything else (percentages, signs, exponents, other blanks) is answered
+/// with [_notPlainRgb] and goes through [_parseRgbFunction], which gives the
+/// same colour for every string this function reads.
+int _tryParsePlainRgbFunction(String raw, int start, int end) {
+  // 'rgb' in either case; `| 0x20` lowers an ASCII letter.
+  if ((raw.codeUnitAt(start + 1) | 0x20) != 0x67) return _notPlainRgb;
+  if ((raw.codeUnitAt(start + 2) | 0x20) != 0x62) return _notPlainRgb;
+  var index = start + 3;
+  if ((raw.codeUnitAt(index) | 0x20) == 0x61) index++; // 'a'
+  if (index >= end || raw.codeUnitAt(index) != 0x28) return _notPlainRgb; // '('
+  index++;
+  final bodyEnd = end - 1;
+  if (bodyEnd < index || raw.codeUnitAt(bodyEnd) != 0x29) {
+    return _notPlainRgb; // ')'
+  }
+
+  var rgb = 0;
+  for (var channel = 0; channel < 3; channel++) {
+    index = _skipBlanks(raw, index, bodyEnd);
+    var value = 0;
+    var digitCount = 0;
+    for (; index < bodyEnd; index++) {
+      final digit = raw.codeUnitAt(index) - 0x30;
+      if (digit < 0 || digit > 9) break;
+      value = value * 10 + digit;
+      digitCount++;
+    }
+    if (digitCount == 0 || digitCount > _mostPlainChannelDigits) {
+      return _notPlainRgb;
+    }
+    rgb = (rgb << 8) | flut5ClampByte(value);
+    index = _skipBlanks(raw, index, bodyEnd);
+    if (channel == 2) break;
+    if (index >= bodyEnd || raw.codeUnitAt(index) != 0x2C) {
+      return _notPlainRgb; // ','
+    }
+    index++;
+  }
+
+  if (index == bodyEnd) return (0xFF000000 | rgb) >>> 0;
+  if (raw.codeUnitAt(index) != 0x2C) return _notPlainRgb; // ','
+  final alpha = _plainAlphaByte(raw, index + 1, bodyEnd);
+  if (alpha == _notPlainRgb) return _notPlainRgb;
+  return ((alpha << 24) | rgb) >>> 0;
+}
+
+/// The alpha byte of a plain decimal (`1`, `0.5`, `.25`) that fills [raw]
+/// from [from] up to [end], blanks around it allowed; [_notPlainRgb] for
+/// anything else.
+int _plainAlphaByte(String raw, int from, int end) {
+  var index = _skipBlanks(raw, from, end);
+  var digits = 0;
+  var digitCount = 0;
+  var fractionDigitCount = 0;
+  var afterPoint = false;
+  for (; index < end; index++) {
+    final unit = raw.codeUnitAt(index);
+    if (unit == 0x2E) {
+      // '.'
+      if (afterPoint) return _notPlainRgb;
+      afterPoint = true;
+      continue;
+    }
+    final digit = unit - 0x30;
+    if (digit < 0 || digit > 9) break;
+    digits = digits * 10 + digit;
+    digitCount++;
+    if (afterPoint) fractionDigitCount++;
+  }
+  if (digitCount == 0 || digitCount > _mostPlainAlphaDigits) {
+    return _notPlainRgb;
+  }
+  // "1." is left to the full parser.
+  if (afterPoint && fractionDigitCount == 0) return _notPlainRgb;
+  if (_skipBlanks(raw, index, end) != end) return _notPlainRgb;
+  final value = digits / _powersOfTen[fractionDigitCount];
+  return flut5ClampByte(value * 255.0);
+}
+
+/// The first index from [from] on that holds neither a space nor a tab.
+int _skipBlanks(String raw, int from, int end) {
+  var index = from;
+  while (index < end) {
+    final unit = raw.codeUnitAt(index);
+    if (unit != 0x20 && unit != 0x09) break;
+    index++;
+  }
+  return index;
 }
 
 int? _parseHex(String s, int offset, int digits) {
