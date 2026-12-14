@@ -118,7 +118,7 @@ Map<String, Object> _stats(List<double> values) {
 /// Entrypoint widget that runs either `bench` (uncapped live throughput +
 /// FrameTiming + CountingCanvas draw calls) or `reference` (deterministic
 /// full-DPR RepaintBoundary PNG capture).
-class BenchRunnerApp({super.key, required final BenchConfig config})
+class const BenchRunnerApp({super.key, required final BenchConfig config})
     extends StatefulWidget {
   @override
   State<BenchRunnerApp> createState() => _BenchRunnerAppState();
