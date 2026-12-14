@@ -59,6 +59,19 @@ const FEATURE_SCENARIOS = [
   'small_figures_800',
 ];
 
+// Sketches as they are commonly written: lines, points, recursion, polylines,
+// gradients, changing numbers, noise and tints.
+const WORKLOAD_SCENARIOS = [
+  'flow_lines_6000',
+  'point_cloud_20000',
+  'tree_branches_4000',
+  'polylines_8000',
+  'gradient_shapes_600',
+  'counter_texts_500',
+  'noise_grid_9000',
+  'tinted_sprites_1500',
+];
+
 // Seeded random sketches, only ever compared pixel by pixel.
 const FIDELITY_SCENARIOS = ['shapes', 'text', 'images', 'everything', 'containers']
   .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`));
@@ -83,6 +96,7 @@ function parseArgs(argv) {
     diffDir: null,
     againstExact: false,
     displayHz: null,
+    pixelRatio: 2,
     params: {},
   };
   for (const arg of argv) {
@@ -99,6 +113,8 @@ function parseArgs(argv) {
     else if (arg === '--no-coi') opts.noCoi = true;
     else if (arg === '--headless') opts.headless = true;
     else if (arg.startsWith('--display-hz=')) opts.displayHz = Number(arg.slice('--display-hz='.length));
+    // The browser's device pixel ratio. 2 is what every stored result uses.
+    else if (arg.startsWith('--pixel-ratio=')) opts.pixelRatio = Number(arg.slice('--pixel-ratio='.length));
     else if (arg.startsWith('--repeat=')) opts.repeat = Math.max(1, Number(arg.slice('--repeat='.length)));
     else if (arg.startsWith('--profile-dir=')) opts.profileDir = path.resolve(arg.slice('--profile-dir='.length));
     else if (arg.startsWith('--diff-dir=')) opts.diffDir = path.resolve(arg.slice('--diff-dir='.length));
@@ -316,13 +332,13 @@ class CdpClient {
   }
 }
 
-async function launchChrome(cdpPort, { headless = false } = {}) {
+async function launchChrome(cdpPort, { headless = false, pixelRatio = 2 } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flut5-bench-chrome-'));
   const args = [
     `--user-data-dir=${userDataDir}`,
     `--remote-debugging-port=${cdpPort}`,
     '--window-size=1280,800',
-    '--force-device-scale-factor=2',
+    `--force-device-scale-factor=${pixelRatio}`,
     '--disable-frame-rate-limit',
     '--disable-gpu-vsync',
     '--no-first-run',
@@ -857,7 +873,7 @@ function medianRun(runs) {
 
 function scenariosFor(opts) {
   if (opts.scenarios) return opts.scenarios;
-  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS];
+  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS];
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
   return comparesPixels ? [...scenes, ...FIDELITY_SCENARIOS] : scenes;
 }
@@ -898,7 +914,7 @@ async function runWebMode(mode, opts) {
     };
     const openBrowser = async () => {
       await closeBrowser();
-      chrome = await launchChrome(await getFreePort(), { headless: opts.headless });
+      chrome = await launchChrome(await getFreePort(), { headless: opts.headless, pixelRatio: opts.pixelRatio });
       cdp = new CdpClient(chrome.wsUrl);
       await cdp.connect();
       await cdp.send('Page.enable');
