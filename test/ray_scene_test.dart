@@ -1,0 +1,281 @@
+// Closest-hit searches of a ray scene: they have to give the answer of the
+// plain search over every wall, and they have to get there without testing
+// most of the scene.
+
+import 'dart:math' as math;
+
+import 'package:flut5/flut5.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const double _fieldWidth = 1200;
+const double _fieldHeight = 700;
+
+List<Flut5LineSegment> _randomWalls(
+  math.Random random,
+  int count,
+  double length, {
+  double top = 0,
+  double height = _fieldHeight,
+}) => [
+  for (var i = 0; i < count; i++)
+    () {
+      final x = random.nextDouble() * _fieldWidth;
+      final y = top + random.nextDouble() * height;
+      final angle = random.nextDouble() * math.pi;
+      return Flut5LineSegment(
+        x,
+        y,
+        x + math.cos(angle) * length,
+        y + math.sin(angle) * length,
+      );
+    }(),
+];
+
+/// Walls tested per ray, on average, by [castRays].
+double _testedWallsPerRay(int rayCount, void Function() castRays) {
+  final before = Flut5RayScene.debugTestedWallCount;
+  castRays();
+  return (Flut5RayScene.debugTestedWallCount - before) / rayCount;
+}
+
+void main() {
+  group('How much of the scene a closest hit looks at', () {
+    test('a ray that hits nothing tests only walls beside its path', () {
+      // Every wall lies in the lower half but one, far above: the rays cross
+      // the scene's bounds in between and meet nothing.
+      final walls = [
+        ..._randomWalls(math.Random(5), 2000, 25, top: 400, height: 300),
+        Flut5LineSegment(_fieldWidth, -100, _fieldWidth, -60),
+      ];
+      final scene = Flut5RayScene(walls);
+      const rayCount = 200;
+
+      final tested = _testedWallsPerRay(rayCount, () {
+        for (var i = 0; i < rayCount; i++) {
+          final hit = scene.castRayClosest(-50, 20.0 + i, 1, 0);
+          expect(hit, isNull);
+        }
+      });
+
+      // Such a ray once tested all 2,001 walls.
+      expect(tested, lessThan(8));
+    });
+
+    test('a ray across open ground to a far wall tests few walls', () {
+      final walls = [
+        ..._randomWalls(math.Random(6), 2000, 25, top: 400, height: 300),
+        Flut5LineSegment(_fieldWidth, 0, _fieldWidth, 300),
+      ];
+      final scene = Flut5RayScene(walls);
+      const rayCount = 200;
+
+      final tested = _testedWallsPerRay(rayCount, () {
+        for (var i = 0; i < rayCount; i++) {
+          final hit = scene.castRayClosest(-50, 20.0 + i, 1, 0);
+          expect(hit!.distance, closeTo(_fieldWidth + 50, 1e-9));
+        }
+      });
+
+      expect(tested, lessThan(8));
+    });
+
+    test('a ray inside a dense field tests a handful of walls', () {
+      final walls = _randomWalls(math.Random(1), 2000, 25);
+      final scene = Flut5RayScene(walls);
+      const rayCount = 720;
+
+      final tested = _testedWallsPerRay(rayCount, () {
+        for (var i = 0; i < rayCount; i++) {
+          final angle = i * math.pi * 2 / rayCount;
+          scene.castRayClosest(
+            600.0 + (i % 7) * 30,
+            350.0 + (i % 5) * 20,
+            math.cos(angle),
+            math.sin(angle),
+          );
+        }
+      });
+
+      // Each ray once tested 159 of the 2,000 walls; it is 7 now.
+      expect(tested, lessThan(20));
+    });
+
+    test('a fan and a visibility polygon stay near their rays as well', () {
+      final walls = _randomWalls(math.Random(2), 2000, 25);
+      final scene = Flut5RayScene(walls);
+
+      final fanTested = _testedWallsPerRay(360, () {
+        scene.castRayFan(600, 350, 360);
+      });
+      // Three rays towards each end of each wall.
+      final polygonTested = _testedWallsPerRay(walls.length * 6, () {
+        scene.visibilityPolygon(600, 350);
+      });
+
+      expect(fanTested, lessThan(20));
+      expect(polygonTested, lessThan(20));
+    });
+  });
+
+  group('The answer of a closest hit', () {
+    final engine = Flut5Engine();
+
+    /// Compares the scene with the plain search over every wall.
+    void expectSameAsPlainSearch(
+      List<Flut5LineSegment> walls,
+      Flut5RayScene scene,
+      double originX,
+      double originY,
+      double directionX,
+      double directionY,
+      String reason,
+    ) {
+      final plain = engine.castRayClosest(
+        originX,
+        originY,
+        Flut5Vector(directionX, directionY),
+        walls,
+      );
+      final hit = scene.castRayClosest(
+        originX,
+        originY,
+        directionX,
+        directionY,
+      );
+      if (plain == null) {
+        expect(hit, isNull, reason: reason);
+        return;
+      }
+      expect(hit, isNotNull, reason: reason);
+      expect(hit!.point.x, closeTo(plain.x, 1e-6), reason: reason);
+      expect(hit.point.y, closeTo(plain.y, 1e-6), reason: reason);
+    }
+
+    test('is the one of the plain search, in fields of every density', () {
+      final random = math.Random(21);
+      for (final (count, length) in [
+        (1, 60.0),
+        (5, 30.0),
+        (200, 25.0),
+        (2000, 25.0),
+        (2000, 8.0),
+        (500, 120.0),
+        (300, 1500.0),
+      ]) {
+        final walls = _randomWalls(random, count, length);
+        final scene = Flut5RayScene(walls);
+        for (var i = 0; i < 400; i++) {
+          final angle = random.nextDouble() * math.pi * 2;
+          expectSameAsPlainSearch(
+            walls,
+            scene,
+            random.nextDouble() * 1400 - 100,
+            random.nextDouble() * 900 - 100,
+            math.cos(angle),
+            math.sin(angle),
+            '$count walls of $length, ray $i',
+          );
+        }
+      }
+    });
+
+    test('keeps the hit of a ray that just passes the end of a long wall', () {
+      // A hit may lie a billionth of the wall's length past its end. For a
+      // wall this long that is further out than the fixed margin of its box,
+      // and a ray passing the end sideways then misses the box altogether.
+      const wallLength = 3000.0;
+      const sharesOfTheTolerance = [0.2, 0.5, 0.8];
+      var raysPastTheEnd = 0;
+
+      for (var turn = 0; turn < 24; turn++) {
+        final wallAngle = 0.3 + turn * math.pi / 12;
+        final alongX = math.cos(wallAngle);
+        final alongY = math.sin(wallAngle);
+        final wall = Flut5LineSegment(
+          100,
+          100,
+          100 + alongX * wallLength,
+          100 + alongY * wallLength,
+        );
+        final walls = [wall];
+        final scene = Flut5RayScene(walls);
+
+        for (final share in sharesOfTheTolerance) {
+          final pastTheEnd = share * 1e-9 * wallLength;
+          final targetX = wall.end.x + alongX * pastTheEnd;
+          final targetY = wall.end.y + alongY * pastTheEnd;
+          // Stand to either side of the end, so the ray passes it sideways.
+          for (final side in const [1.0, -1.0]) {
+            for (final distance in const [80.0, 500.0, 1700.0]) {
+              final originX = targetX - alongY * side * distance;
+              final originY = targetY + alongX * side * distance;
+              final plain = engine.castRayClosest(
+                originX,
+                originY,
+                Flut5Vector(targetX - originX, targetY - originY),
+                walls,
+              );
+              if (plain == null) continue;
+              raysPastTheEnd++;
+              final hit = scene.castRayClosest(
+                originX,
+                originY,
+                targetX - originX,
+                targetY - originY,
+              );
+              final reason = 'turn $turn, share $share, side $side';
+              expect(hit, isNotNull, reason: reason);
+              expect(hit!.distance, closeTo(distance, 1e-4), reason: reason);
+            }
+          }
+        }
+      }
+
+      // Rounding decides a few of them; most have to count as hits.
+      expect(raysPastTheEnd, greaterThan(200));
+    });
+
+    test('is the same for rays along walls and from on top of them', () {
+      final walls = <Flut5LineSegment>[
+        for (var column = 0; column <= 20; column++)
+          for (var row = 0; row < 20; row++) ...[
+            if ((column * 7 + row * 3) % 4 != 0)
+              Flut5LineSegment(
+                column * 40.0,
+                row * 40.0,
+                column * 40.0,
+                row * 40.0 + 40,
+              ),
+            if ((column * 5 + row * 11) % 4 != 0)
+              Flut5LineSegment(
+                row * 40.0,
+                column * 40.0,
+                row * 40.0 + 40,
+                column * 40.0,
+              ),
+          ],
+      ];
+      final scene = Flut5RayScene(walls);
+      final random = math.Random(4);
+      const steps = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+
+      for (var i = 0; i < 3000; i++) {
+        // Off the grid lines by a part of a cell, so no ray runs exactly
+        // along a wall (the plain search and the scene may then pick
+        // different walls of the same line).
+        final originX = (i % 21) * 40.0 + 0.25 + random.nextDouble() * 39.5;
+        final originY = (i % 19) * 40.0 + 0.25 + random.nextDouble() * 39.5;
+        final (directionX, directionY) = steps[i % 4];
+        expectSameAsPlainSearch(
+          walls,
+          scene,
+          originX,
+          originY,
+          directionX,
+          directionY,
+          'ray $i',
+        );
+      }
+    });
+  });
+}

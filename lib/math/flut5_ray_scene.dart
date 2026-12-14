@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../physics/flut5_physics_polygon.dart';
 import 'flut5_line_segment.dart';
 import 'flut5_vector.dart';
@@ -12,6 +14,11 @@ const double _raySceneParamTolerance = 1e-9;
 /// Small AABB inflation so BVH slab tests never reject a seam hit accepted by
 /// [_raySceneParamTolerance].
 const double _bvhBoundsPad = 1e-7;
+
+/// How far past a wall's end its box reaches, as a share of the wall's length:
+/// twice [_raySceneParamTolerance], so rounding cannot undo it. Walls longer
+/// than 50 px need more than [_bvhBoundsPad] for this.
+const double _bvhEndReach = _raySceneParamTolerance * 2.0;
 
 /// Maximum segments per BVH leaf before subdividing.
 const int _bvhLeafSize = 4;
@@ -119,6 +126,17 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
   // Reusable traversal stack to avoid allocations during raycasts.
   Int32List _stack = Int32List(64);
 
+  /// How many walls the closest-hit searches of all scenes have tested so
+  /// far. Counted in debug builds only, so tests can tell a search that walks
+  /// the whole scene from one that stays near the ray.
+  @visibleForTesting
+  static int debugTestedWallCount = 0;
+
+  static bool _debugCountTestedWalls(int wallCount) {
+    debugTestedWallCount += wallCount;
+    return true;
+  }
+
   /// Rebuilds the internal BVH from the current positions of [walls].
   ///
   /// Call this if you mutate `wall.start` or `wall.end` in place after
@@ -157,10 +175,14 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
       final hiX = x1 < x2 ? x2 : x1;
       final loY = y1 < y2 ? y1 : y2;
       final hiY = y1 < y2 ? y2 : y1;
-      minX[i] = loX - _bvhBoundsPad;
-      minY[i] = loY - _bvhBoundsPad;
-      maxX[i] = hiX + _bvhBoundsPad;
-      maxY[i] = hiY + _bvhBoundsPad;
+      // A hit may lie up to `_raySceneParamTolerance` of the wall's length
+      // beyond either end, so the box of a long wall has to grow with it.
+      final padX = math.max(_bvhBoundsPad, _bvhEndReach * (hiX - loX));
+      final padY = math.max(_bvhBoundsPad, _bvhEndReach * (hiY - loY));
+      minX[i] = loX - padX;
+      minY[i] = loY - padY;
+      maxX[i] = hiX + padX;
+      maxY[i] = hiY + padY;
       centX[i] = (x1 + x2) * 0.5;
       centY[i] = (y1 + y2) * 0.5;
       order[i] = i;
@@ -595,6 +617,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
       final node = _stack[--stackTop];
       final rc = rightOrCount[node];
       if (rc > 0) {
+        assert(_debugCountTestedWalls(rc));
         final start = leftOrStart[node];
         final end = start + rc;
         for (var i = start; i < end; i++) {
@@ -662,8 +685,11 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
           bestT,
         );
 
-        final hitLeft = tLeft <= bestT;
-        final hitRight = tRight <= bestT;
+        // A box the ray misses comes back as infinity. Comparing with
+        // `bestT` would let such a box through for as long as the ray has
+        // found nothing (`bestT` is then infinite as well).
+        final hitLeft = tLeft != double.infinity;
+        final hitRight = tRight != double.infinity;
         if (hitLeft && hitRight) {
           if (stackTop + 2 > _stack.length) {
             _stack = Int32List(_stack.length * 2)
