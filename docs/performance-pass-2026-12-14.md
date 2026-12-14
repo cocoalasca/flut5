@@ -325,5 +325,9 @@ node bench/run.mjs --mode=web_profile_canvaskit --repeat=3 --out=bench/after.jso
 
 Modes: `web_debug`, `web_profile_canvaskit`, `web_profile_skwasm`,
 `macos_profile`. `--action=reference` and `--action=diff` store and compare
-frames. `bench/baseline.json` is `e2f2c5c`, `bench/after.json` this version, and
-`bench/history/2026-12-13_before-both-passes.json` the one before both runs.
+frames. The results of this pass are in `bench/history/`:
+`2026-12-14_second-pass_before.json` is `e2f2c5c`,
+`2026-12-14_second-pass_after.json` this version, and
+`2026-12-13_before-both-passes.json` the one before both runs. (They were
+`bench/baseline.json` and `bench/after.json` until the third pass, which those
+two names now belong to.)
