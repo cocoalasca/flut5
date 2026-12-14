@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flut5/core/render/flut5_picture_images.dart';
 import 'package:flut5/flut5.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -241,24 +242,96 @@ void main() {
       },
     );
 
-    testWidgets('only a sketch without a frame rate cap shares snapshots', (
-      tester,
-    ) async {
-      Flut5Canvas.debugIsJsWebOverride = true;
-      addTearDown(() => Flut5Canvas.debugIsJsWebOverride = null);
-      final sketch = _TrailBatchSketch(batchFrames: null);
-      await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: Flut5Canvas(sketch: sketch),
-        ),
-      );
-      await tester.pump();
-      await _pumpAndWaitCapture(tester, sketch);
-      expect(sketch.frameRateCap, 60);
-      expect(sketch.effectiveFrameSnapshotBatchFrames, 1);
-      expect(sketch.flut5.frameSnapshot, isNotNull);
-      await tester.pumpWidget(const SizedBox.shrink());
+    group('in a browser that is slow to store pictures', () {
+      late _TrailBatchSketch sketch;
+      late Flut5Painter painter;
+
+      setUp(() {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        Flut5Canvas.debugIsJsWebOverride = true;
+        debugPictureImagesReplay = false;
+        sketch = _TrailBatchSketch(batchFrames: null)
+          ..setup()
+          ..isReady = true;
+        painter = Flut5Painter(sketch: sketch);
+      });
+      tearDown(() {
+        painter.dispose();
+        sketch.dispose();
+        Flut5Canvas.debugIsJsWebOverride = null;
+        debugPictureImagesReplay = null;
+      });
+
+      /// Paints [count] frames and reports that each took [workMs], and
+      /// [storeMs] more if it stored a picture.
+      Future<void> paintFrames(
+        int count, {
+        required double workMs,
+        required double storeMs,
+      }) async {
+        final dispatcher =
+            TestWidgetsFlutterBinding.instance.platformDispatcher;
+        for (var i = 0; i < count; i++) {
+          final lastSnapshot = sketch.flut5.frameSnapshot;
+          final recorder = ui.PictureRecorder();
+          painter.paint(Canvas(recorder), const Size(60, 40));
+          recorder.endRecording().dispose();
+          while (sketch.flut5.isFrameSnapshotInFlight) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          final isStored = !identical(lastSnapshot, sketch.flut5.frameSnapshot);
+          final micros = ((workMs + (isStored ? storeMs : 0)) * 1000).round();
+          dispatcher.onReportTimings?.call([
+            ui.FrameTiming(
+              vsyncStart: 0,
+              buildStart: 0,
+              buildFinish: micros,
+              rasterStart: micros,
+              rasterFinish: micros,
+              rasterFinishWallTime: 0,
+              frameNumber: dispatcher.frameData.frameNumber,
+            ),
+          ]);
+        }
+      }
+
+      test('a sketch that keeps its frame rate stores every frame', () async {
+        expect(sketch.frameRateCap, 60);
+        for (var frame = 0; frame < 100; frame++) {
+          await paintFrames(1, workMs: 4, storeMs: 11);
+          expect(sketch.effectiveFrameSnapshotBatchFrames, 1);
+        }
+        expect(sketch.step, 100);
+      });
+
+      test('one that is late shares a picture between frames', () async {
+        expect(sketch.frameRateCap, 60);
+        await paintFrames(190, workMs: 8, storeMs: 11);
+        expect(sketch.effectiveFrameSnapshotBatchFrames, 8);
+      });
+
+      test('and so does one without a frame rate', () async {
+        sketch.frameRateCap = null;
+        await paintFrames(190, workMs: 4, storeMs: 11);
+        expect(sketch.effectiveFrameSnapshotBatchFrames, 8);
+      });
+
+      test('the resolution is chosen before that', () async {
+        // No picture is cheap enough, which takes the longest to find out.
+        sketch
+          ..frameRateCap = null
+          ..frameSnapshotBudgetMs = 1e-6
+          ..frameSnapshotResolutionFactor = 0.5;
+        var framesToChoose = 0;
+        while (sketch.flut5.frameSnapshotCalibrating && framesToChoose < 60) {
+          await paintFrames(1, workMs: 4, storeMs: 11);
+          expect(sketch.effectiveFrameSnapshotBatchFrames, 1);
+          framesToChoose++;
+        }
+        expect(framesToChoose, inInclusiveRange(30, 48));
+        await paintFrames(190, workMs: 4, storeMs: 11);
+        expect(sketch.effectiveFrameSnapshotBatchFrames, 8);
+      });
     });
 
     testWidgets(

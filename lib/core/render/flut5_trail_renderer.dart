@@ -66,7 +66,6 @@ class Flut5TrailRenderer(
   /// How many frames share a snapshot on CanvasKit, and whether it is being
   /// told how long they take.
   final Flut5TrailPlanner _planner = Flut5TrailPlanner();
-  bool _usesPlanner = false;
   bool _timesFrames = false;
   int _calibrationRun = 0;
 
@@ -135,7 +134,6 @@ class Flut5TrailRenderer(
     Flut5ScreenFit fit = Flut5ScreenFit.loose,
   }) {
     _followEpoch();
-    _usesPlanner = false;
     _engine.noteFrameSnapshotShown(false);
     if (_clearsPixels || _engine.frameSnapshotLogicalSize != size) {
       _isOpaque = false;
@@ -314,10 +312,6 @@ class Flut5TrailRenderer(
   }
 
   /// How many frames to collect before they are stored together.
-  ///
-  /// The frame that stores them takes longer than the others. That pays off in
-  /// a sketch that runs as fast as it can, but one that keeps to a frame rate
-  /// would stutter, so it stores every frame.
   int _framesPerSnapshotFor(Flut5RenderQueue queue) {
     final fade = queue.trailFadeColor;
     if (fade == null ||
@@ -328,12 +322,17 @@ class Flut5TrailRenderer(
     }
     final configured = _engine.frameSnapshotBatchFrames;
     if (configured != null) return configured;
-    if (!_isCanvasKit || _engine.frameRateCap != null) return 1;
+    if (!_isCanvasKit) return 1;
+    // The resolution first. It is then the one the sketch has at a frame rate,
+    // and a finer snapshot, which takes longer to store, doesn't look like a
+    // bad number of frames.
+    if (_engine.frameSnapshotCalibrating) return 1;
     if (_calibrationRun != _engine.frameSnapshotCalibrationRun) {
       _calibrationRun = _engine.frameSnapshotCalibrationRun;
       _planner.reset();
     }
-    _usesPlanner = true;
+    final frameRate = _engine.frameRateCap;
+    _planner.frameIntervalMs = frameRate == null ? null : 1000 / frameRate;
     _timeThisFrame();
     return _planner.framesPerSnapshot;
   }
@@ -430,19 +429,11 @@ class Flut5TrailRenderer(
   /// Stores [picture] while the sketch runs on.
   void _storeLater(ui.Picture picture, Flut5SnapshotSize target, Size size) {
     final epoch = _engine.frameSnapshotEpoch;
-    // One thing at a time: a finer snapshot takes longer to store, which would
-    // look like a bad number of frames.
-    final calibrates = !(_usesPlanner && _planner.isSearching);
     void complete(ui.Image? image) {
       picture.dispose();
       _shownPictures.addAll(_framesBeingStored);
       _framesBeingStored.clear();
-      _engine.completeFrameSnapshotCapture(
-        image,
-        size,
-        epoch,
-        calibrates: calibrates,
-      );
+      _engine.completeFrameSnapshotCapture(image, size, epoch);
     }
 
     picture

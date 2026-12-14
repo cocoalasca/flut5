@@ -9,15 +9,24 @@ class _TimedSketch({
   /// Milliseconds it takes to store a picture, and to draw a frame once.
   required var double storeMs,
   required var double frameMs,
+
+  /// Milliseconds of the sketch's own work per frame.
+  var double ownMs = 1,
+
+  /// The frame rate it keeps to, if it does.
+  double? framesPerSecond,
 }) {
-  final Flut5TrailPlanner planner = Flut5TrailPlanner();
+  final Flut5TrailPlanner planner = Flut5TrailPlanner()
+    ..frameIntervalMs = framesPerSecond == null ? null : 1000 / framesPerSecond;
   int _frameNumber = 0;
   int _framesWaiting = 0;
 
   /// Mean time of a frame when [frames] of them share a snapshot: the sketch's
-  /// own millisecond, the frames that aren't stored yet, and the picture.
+  /// own work, the frames that aren't stored yet, and the picture.
   double meanMs(int frames) =>
-      1 + frameMs * (frames + 1) / 2 + (storeMs + frames * frameMs) / frames;
+      ownMs +
+      frameMs * (frames + 1) / 2 +
+      (storeMs + frames * frameMs) / frames;
 
   /// The number of frames per snapshot that is fastest among those tried.
   int get fastest =>
@@ -29,7 +38,7 @@ class _TimedSketch({
       _frameNumber++;
       planner.frameDrawn(_frameNumber);
       _framesWaiting++;
-      var buildMs = 1.0;
+      var buildMs = ownMs;
       final rasterMs = _framesWaiting * frameMs;
       if (_framesWaiting >= planner.framesPerSnapshot) {
         buildMs += storeMs + _framesWaiting * frameMs;
@@ -153,6 +162,88 @@ void main() {
       expect(sketch.planner.framesPerSnapshot, 1);
       sketch.run(200);
       expect(sketch.planner.framesPerSnapshot, 8);
+    });
+
+    group('at a frame rate', () {
+      test('stores every frame as long as that keeps the pace', () {
+        final sketch = _TimedSketch(
+          storeMs: 11,
+          frameMs: 0.2,
+          framesPerSecond: 60,
+        );
+        for (var frame = 0; frame < 400; frame++) {
+          sketch.run(1);
+          expect(sketch.planner.framesPerSnapshot, 1);
+        }
+      });
+
+      test('finds the fastest number when the sketch is late otherwise', () {
+        final slow = _TimedSketch(
+          storeMs: 11,
+          frameMs: 0.2,
+          ownMs: 8,
+          framesPerSecond: 60,
+        )..run(200);
+        expect(slow.planner.framesPerSnapshot, 8);
+
+        final fast = _TimedSketch(
+          storeMs: 11,
+          frameMs: 0.2,
+          framesPerSecond: 120,
+        )..run(200);
+        expect(fast.planner.framesPerSnapshot, 8);
+      });
+
+      test('follows a sketch that is late for a while', () {
+        final sketch = _TimedSketch(
+          storeMs: 11,
+          frameMs: 0.2,
+          ownMs: 4,
+          framesPerSecond: 60,
+        )..run(200);
+        expect(sketch.planner.framesPerSnapshot, 1);
+
+        // Less than a third more than before, but too much.
+        sketch
+          ..ownMs = 6
+          ..run(200);
+        expect(sketch.planner.framesPerSnapshot, 8);
+
+        sketch
+          ..ownMs = 2
+          ..run(200);
+        expect(sketch.planner.framesPerSnapshot, 1);
+      });
+
+      test('does not search again and again for a pace out of reach', () {
+        // Drawing the frames again takes longer than storing them.
+        final sketch = _TimedSketch(
+          storeMs: 8,
+          frameMs: 12,
+          framesPerSecond: 60,
+        )..run(200);
+        for (var frame = 0; frame < 400; frame++) {
+          sketch.run(1);
+          expect(sketch.planner.framesPerSnapshot, 1);
+        }
+      });
+
+      test('a new frame rate starts over', () {
+        final sketch = _TimedSketch(
+          storeMs: 11,
+          frameMs: 0.2,
+          ownMs: 8,
+          framesPerSecond: 60,
+        )..run(200);
+        expect(sketch.planner.framesPerSnapshot, 8);
+        sketch.planner.frameIntervalMs = 1000 / 30;
+        expect(sketch.planner.framesPerSnapshot, 1);
+        sketch.run(200);
+        expect(sketch.planner.framesPerSnapshot, 1);
+        sketch.planner.frameIntervalMs = null;
+        sketch.run(200);
+        expect(sketch.planner.framesPerSnapshot, 8);
+      });
     });
 
     test('settles whatever the times are', () {

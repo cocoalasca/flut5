@@ -344,6 +344,59 @@ void main() {
       expect(e.frameSnapshotCalibratedFactor, 0.75);
     });
 
+    test(
+      'a sketch that is slow at first gets the resolution it can afford',
+      () {
+        // 1,000 characters on CanvasKit: they are drawn one by one until their
+        // sheets are made in the eighth frame.
+        final e = ranged(0.5, 1.0);
+        for (final ms in [
+          33.0,
+          18.0,
+          14.0,
+          13.0,
+          14.0,
+          14.0,
+          13.0,
+          57.0,
+          12.0,
+        ]) {
+          e.debugFeedCalibrationSample(ms);
+        }
+        expect(e.frameSnapshotCalibrating, isTrue);
+        feed(e, 20.0, 39);
+        expect(e.frameSnapshotCalibratedFactor, 0.75);
+        expect(e.frameSnapshotCalibrationOutcome, 'no headroom');
+      },
+    );
+
+    test('something that slows down a few captures does not decide', () {
+      // At 0.75 a capture takes 11.25 ms of the 12 that it may.
+      for (var disturbedAt = 13; disturbedAt < 37; disturbedAt++) {
+        final e = ranged(0.5, 1.0);
+        feed(e, 20.0, disturbedAt);
+        for (var i = 0; i < 4; i++) {
+          e.debugFeedCalibrationSample(15.0);
+        }
+        feed(e, 20.0, 44 - disturbedAt);
+        expect(
+          e.frameSnapshotCalibratedFactor,
+          0.75,
+          reason: 'disturbed after $disturbedAt captures',
+        );
+      }
+    });
+
+    test('a device without headroom is looked at for half a second', () {
+      final e = ranged(0.5, 1.0);
+      feed(e, 100.0, 35);
+      expect(e.frameSnapshotCalibrating, isTrue);
+      feed(e, 100.0, 5);
+      expect(e.frameSnapshotCalibrating, isFalse);
+      expect(e.frameSnapshotCalibratedFactor, 0.5);
+      expect(e.frameSnapshotCalibrationOutcome, 'over budget');
+    });
+
     test('one stalled capture within a rung does not decide it', () {
       final e = ranged(0.5, 1.0);
       for (final ms in [40.0, 40.0, 40.0]) {

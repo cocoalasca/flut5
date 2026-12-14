@@ -15,6 +15,10 @@ import 'dart:ui' as ui;
 /// meantime, as one does while its glyphs are being cached, and then the
 /// number tried last looks better than it is. The search starts again from
 /// where it ended when the sketch starts to take a different amount of time.
+///
+/// The frame that stores a picture takes longer than the others. So a sketch
+/// that keeps to a frame rate runs most evenly with a picture per frame, and
+/// there is only a search if its frames take too long for that.
 class Flut5TrailPlanner() {
   static const int _mostFramesPerSnapshot = 8;
 
@@ -36,16 +40,30 @@ class Flut5TrailPlanner() {
   static const double _heavier = 1.3;
   static const double _lighter = 0.7;
 
+  /// How much of its time a frame may take to be on time: the browser needs
+  /// some as well.
+  static const double _onTime = 0.95;
+
+  /// The time between two frames of a sketch that keeps to a frame rate, or
+  /// `null` for one that runs as fast as it can.
+  double? get frameIntervalMs => _frameIntervalMs;
+  double? _frameIntervalMs;
+  set frameIntervalMs(double? value) {
+    if (value == _frameIntervalMs) return;
+    _frameIntervalMs = value;
+    reset();
+  }
+
   /// How many frames share a snapshot.
   int get framesPerSnapshot => _framesPerSnapshot;
   int _framesPerSnapshot = 1;
 
-  /// The fastest number so far, and what a frame takes with it.
+  /// The fastest number so far, and what a frame takes with it, or `null` if
+  /// no other had to be tried.
   int _best = 1;
   double? _bestMs;
 
   /// Whether the search is still going on.
-  bool get isSearching => _isSearching;
   bool _isSearching = true;
   bool _triesMore = true;
 
@@ -107,8 +125,22 @@ class Flut5TrailPlanner() {
     return rounds[1];
   }
 
+  /// Whether frames come in time, each with a picture of its own.
+  bool _runsEvenly(double frameMs) {
+    final intervalMs = _frameIntervalMs;
+    return intervalMs != null &&
+        _framesPerSnapshot == 1 &&
+        frameMs <= intervalMs * _onTime;
+  }
+
   /// Keeps the number being tried if it is faster, and tries the next one.
   void _judge(double frameMs) {
+    if (_runsEvenly(frameMs)) {
+      _best = 1;
+      _bestMs = null;
+      _isSearching = false;
+      return;
+    }
     final bestMs = _bestMs;
     if (bestMs != null && frameMs > bestMs * _worthwhile) {
       _turnOrSettle();
@@ -120,10 +152,23 @@ class Flut5TrailPlanner() {
     _tryNext();
   }
 
-  /// Searches again when frames have become a lot heavier or lighter.
+  /// Searches again when frames have become a lot heavier or lighter, or no
+  /// longer come in time.
   void _watch(double frameMs) {
-    final ratio = frameMs / _bestMs!;
+    if (_runsEvenly(frameMs)) return;
+    final bestMs = _bestMs;
+    if (bestMs == null) {
+      _isSearching = true;
+      _judge(frameMs);
+      return;
+    }
+    final ratio = frameMs / bestMs;
     if (ratio > _lighter && ratio < _heavier) return;
+    if (ratio < 1 && _frameIntervalMs != null) {
+      // A picture per frame may do again.
+      reset();
+      return;
+    }
     _bestMs = frameMs;
     // Drawing frames again costs more in a heavier sketch.
     _triesMore = ratio < 1;

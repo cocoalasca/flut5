@@ -14,7 +14,8 @@
 * Sketches with a trail no longer crash or fill up the memory with `--wasm`,
   and they keep an even pace at a frame rate. Native apps store most trails at
   the full resolution of the screen, and what `setup()` draws is as sharp as
-  what `draw()` draws.
+  what `draw()` draws. In the browser, slow first frames no longer make a trail
+  coarser than it has to be.
 * Fix blurs and glows in native apps. Single polygons, ellipses, arcs, upright
   rects and cards with uneven corners came out too bright, the glow of a
   moving circle flickered, and blurred text, outlines, images and

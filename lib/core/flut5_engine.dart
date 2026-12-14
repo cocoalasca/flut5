@@ -1063,6 +1063,16 @@ final class Flut5Engine()
   /// to spare (on macOS at a steady 1.2 ms against a 12 ms budget).
   static const int _calibrationWarmupCaptures = 3;
 
+  /// Captures before the search may stop because of their cost. A rung that
+  /// looks too expensive earlier is measured again.
+  ///
+  /// A sketch gets faster in its first moments: its glyphs are drawn one by
+  /// one until their sheets are made, and the browser is still optimizing the
+  /// code. Measured on CanvasKit with 1,000 characters: 13 ms for the first
+  /// seven captures, 5.7 ms from the tenth on. Stopping before that would keep
+  /// the trail coarser than it has to be for as long as the sketch runs.
+  static const int _calibrationCapturesBeforeStop = 36;
+
   /// Captures thrown away at each rung after the first: the first capture
   /// at a new size also pays for resizing the capture surface.
   static const int _calibrationRungSettleCaptures = 1;
@@ -1077,6 +1087,10 @@ final class Flut5Engine()
   int _calibrationTotalCaptures = 0;
   int _calibrationSkip = _calibrationWarmupCaptures;
   final List<double> _calibrationSampleMs = [];
+
+  /// The fastest round of samples at the current rung. Whatever disturbs a
+  /// capture makes it slower, never faster.
+  double _calibrationRungMs = double.infinity;
   bool _calibrationDone = false;
 
   List<double>? _cachedCalibrationLadder;
@@ -1146,6 +1160,7 @@ final class Flut5Engine()
     _calibrationTotalCaptures = 0;
     _calibrationSkip = _calibrationWarmupCaptures;
     _calibrationSampleMs.clear();
+    _calibrationRungMs = double.infinity;
     _calibrationDone = false;
     _calibrationOutcome = null;
   }
@@ -1197,11 +1212,10 @@ final class Flut5Engine()
   /// Feeds one measured capture into the startup search. Called from
   /// [completeFrameSnapshotCapture] alongside the overload throttle.
   ///
-  /// Climbs a rung when the cost *projected* at the next one still leaves
-  /// headroom — projected by the area ratio, since capture cost tracks pixel
-  /// count — and locks the moment it doesn't, or the moment the current rung
-  /// is already over budget (stepping back one first, because that rung was
-  /// measured affordable).
+  /// Climbs a rung for as long as the current one leaves headroom. The first
+  /// that doesn't ends the search, but not before
+  /// [_calibrationCapturesBeforeStop]: it is the rung to stay at, or one above
+  /// it if it costs more than the budget.
   void _updateCalibration(double ms) {
     if (_calibrationDone) return;
     final ladder = _calibrationLadder;
@@ -1226,9 +1240,10 @@ final class Flut5Engine()
     // decide the rung either way.
     final sorted = [..._calibrationSampleMs]..sort();
     final mid = sorted.length ~/ 2;
-    final measured = sorted.length.isOdd
+    final median = sorted.length.isOdd
         ? sorted[mid]
         : (sorted[mid - 1] + sorted[mid]) / 2;
+    final measured = math.min(_calibrationRungMs, median);
 
     final budget = frameSnapshotBudgetMs > 0 ? frameSnapshotBudgetMs : 8.0;
     // Judge the amortized per-frame share on platforms with a separate raster
@@ -1266,6 +1281,12 @@ final class Flut5Engine()
     // Climbing on measurement instead is model-free. The cost is overshooting
     // by exactly one rung before stepping back, which is a few frames of slow
     // capture during startup — when the trail is empty and nobody is looking.
+    if (cost > budget * _calibrationHeadroom &&
+        _calibrationTotalCaptures < _calibrationCapturesBeforeStop) {
+      _calibrationRungMs = measured;
+      _calibrationSampleMs.clear();
+      return;
+    }
     if (cost > budget) {
       // Unaffordable. Fall back to the last rung measured affordable; at
       // index 0 there is none, which means the floor itself doesn't fit and
@@ -1290,6 +1311,7 @@ final class Flut5Engine()
 
     _calibrationIndex++;
     _calibrationSampleMs.clear();
+    _calibrationRungMs = double.infinity;
     _calibrationSkip = _calibrationRungSettleCaptures;
   }
 
@@ -1557,11 +1579,12 @@ final class Flut5Engine()
   /// Number of consecutive semi-transparent trail frames kept as full-DPR
   /// `ui.Picture`s before baking into the carried-over trail snapshot.
   ///
-  /// `null` (the default) bakes every frame, except on CanvasKit JS web while
-  /// [frameRateCap] is `null`. Baking is slow there, so a sketch that runs as
-  /// fast as it can shares a snapshot between up to 8 frames, whichever number
-  /// measures fastest. The frame that bakes takes longer than the others, so a
-  /// sketch held at a frame rate bakes every one to run evenly.
+  /// `null` (the default) bakes every frame, except on CanvasKit JS web.
+  /// Baking is slow there, so a sketch that runs as fast as it can, or too
+  /// slowly for its [frameRateCap], shares a snapshot between up to 8 frames,
+  /// whichever number measures fastest. The frame that bakes takes longer than
+  /// the others, so a sketch that keeps its frame rate bakes every one to run
+  /// evenly.
   ///
   /// Set to `1` to bake every frame, or `> 1` to explicitly batch frames on
   /// any backend.
@@ -2001,15 +2024,11 @@ final class Flut5Engine()
   /// deferred rasterization — a near-zero reading that would tell the
   /// adaptive throttle captures are free and let it recover resolution it
   /// cannot afford.
-  ///
-  /// [calibrates] is `false` while the painter is still trying out how often
-  /// to capture: the startup calibration waits for that.
   void completeFrameSnapshotCapture(
     dart_ui.Image? image,
     Size logicalSize,
     int epoch, {
     bool recordCost = true,
-    bool calibrates = true,
   }) {
     _frameSnapshotInFlight = false;
     final start = _frameSnapshotCaptureStartMicros;
@@ -2017,7 +2036,7 @@ final class Flut5Engine()
       if (recordCost) {
         final ms = (_frameSnapshotClock.elapsedMicroseconds - start) / 1000.0;
         _frameSnapshotLastCaptureMs = ms;
-        if (calibrates) _updateCalibration(ms);
+        _updateCalibration(ms);
         _updateAdaptiveThrottle(ms);
       }
       _frameSnapshotCaptureStartMicros = null;
