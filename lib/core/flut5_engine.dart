@@ -2118,6 +2118,9 @@ final class Flut5Engine()
   /// across frames. Auto-managed by the painter: populated whenever the user
   /// does NOT call an opaque full-canvas [background] in a frame, cleared
   /// when they do. Read-only — call [clearFrameSnapshot] to reset manually.
+  ///
+  /// Doesn't hold the latest frames yet while they wait to be baked together,
+  /// see [frameSnapshotBatchFrames].
   dart_ui.Image? get frameSnapshot => _frameSnapshot;
 
   /// Logical-pixel size of the canvas at the time [frameSnapshot] was
