@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui';
 
+import '../flut5_slot_hash.dart';
+
 /// The geometry of one batch made only of plain rects — a `beginBatch()`
 /// batch or a long run of rects in an automatic one — kept by the render
 /// queue from one frame to the next.
@@ -131,6 +133,8 @@ final class Flut5RectOutline() {
       final right = _single(x0 < x1 ? x1 : x0);
       final top = _single(y0 < y1 ? y0 : y1);
       final bottom = _single(y0 < y1 ? y1 : y0);
+      // Beyond what a 32-bit float holds, an edge is at infinity.
+      if (!(left + right + top + bottom).isFinite) return null;
       _horizontal.add(top, left, right);
       _horizontal.add(bottom, left, right);
       _vertical.add(left, top, bottom);
@@ -158,6 +162,7 @@ final class _LineTable() {
   Float64List _start = Float64List(256);
   Float64List _end = Float64List(256);
   int _generation = 1;
+  int _slotBits = 8;
   int _mask = 255;
 
   /// Lines with an open segment.
@@ -173,8 +178,21 @@ final class _LineTable() {
     closed = 0;
   }
 
+  /// A step far finer than two lines of a sketch are apart, so lines get a
+  /// whole number each to hash by.
+  static const double _stepsPerPixel = 4096;
+
+  /// The slot [line], which is finite, is in, or the free one it would take.
+  ///
+  /// It starts looking at a hash of the coordinate in steps of a 4096th of
+  /// a pixel. The hash a double gives of itself ends in zeros for one that
+  /// is not a whole number, and in most of them on a half or a quarter:
+  /// every line of a grid half a pixel off started at slot 0 and walked past
+  /// all the others (measured: the 120,000 edges of a 200 x 150 grid merged
+  /// in 14 ms there and 0.85 ms on whole pixels, now 0.9 ms anywhere; in
+  /// wasm 11.7 and 1.5 ms, now 1.1).
   int _slot(double line) {
-    var h = (line.hashCode * 0x9E3779B1) & _mask;
+    var h = flut5HomeSlot((line * _stepsPerPixel).toInt(), _slotBits);
     while (_stamp[h] == _generation && _keys[h] != line) {
       h = (h + 1) & _mask;
     }
@@ -224,6 +242,7 @@ final class _LineTable() {
     _stamp = Int32List(size);
     _start = Float64List(size);
     _end = Float64List(size);
+    _slotBits++;
     _mask = size - 1;
     _generation = 1;
     for (var i = 0; i < keys.length; i++) {
