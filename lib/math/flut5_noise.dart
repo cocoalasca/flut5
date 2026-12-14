@@ -696,6 +696,9 @@ base mixin Flut5Noise {
     final ii = i & 255;
     final jj = j & 255;
     final kk = k & 255;
+    // Read once: compiled to JavaScript, every read of a lazily built static
+    // goes through its getter.
+    final grad3 = _grad3;
 
     double n0, n1, n2, n3;
 
@@ -705,7 +708,10 @@ base mixin Flut5Noise {
     } else {
       t0 *= t0;
       final gi0 = permMod12[ii + perm[jj + perm[kk]]];
-      n0 = t0 * t0 * _dot3(gi0, x0, y0, z0);
+      n0 =
+          t0 *
+          t0 *
+          (grad3[gi0] * x0 + grad3[gi0 + 1] * y0 + grad3[gi0 + 2] * z0);
     }
 
     double t1 = 0.6 - x1 * x1 - y1 * y1 - z1 * z1;
@@ -714,7 +720,10 @@ base mixin Flut5Noise {
     } else {
       t1 *= t1;
       final gi1 = permMod12[ii + i1 + perm[jj + j1 + perm[kk + k1]]];
-      n1 = t1 * t1 * _dot3(gi1, x1, y1, z1);
+      n1 =
+          t1 *
+          t1 *
+          (grad3[gi1] * x1 + grad3[gi1 + 1] * y1 + grad3[gi1 + 2] * z1);
     }
 
     double t2 = 0.6 - x2 * x2 - y2 * y2 - z2 * z2;
@@ -723,7 +732,10 @@ base mixin Flut5Noise {
     } else {
       t2 *= t2;
       final gi2 = permMod12[ii + i2 + perm[jj + j2 + perm[kk + k2]]];
-      n2 = t2 * t2 * _dot3(gi2, x2, y2, z2);
+      n2 =
+          t2 *
+          t2 *
+          (grad3[gi2] * x2 + grad3[gi2 + 1] * y2 + grad3[gi2 + 2] * z2);
     }
 
     double t3 = 0.6 - x3 * x3 - y3 * y3 - z3 * z3;
@@ -732,13 +744,12 @@ base mixin Flut5Noise {
     } else {
       t3 *= t3;
       final gi3 = permMod12[ii + 1 + perm[jj + 1 + perm[kk + 1]]];
-      n3 = t3 * t3 * _dot3(gi3, x3, y3, z3);
+      n3 =
+          t3 *
+          t3 *
+          (grad3[gi3] * x3 + grad3[gi3 + 1] * y3 + grad3[gi3 + 2] * z3);
     }
 
     return 32.0 * (n0 + n1 + n2 + n3);
   }
-
-  @pragma('vm:prefer-inline')
-  static double _dot3(int gi, double x, double y, double z) =>
-      _grad3[gi] * x + _grad3[gi + 1] * y + _grad3[gi + 2] * z;
 }
