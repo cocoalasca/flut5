@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_blend_canvas.dart';
 import '../flut5_render_item.dart';
 
 /// Clears the canvas for the next frame.
@@ -33,6 +34,11 @@ class BackgroundRenderItem._({
 
   @override
   void execute(Canvas canvas) {
+    _paint(canvas);
+    if (isOpaqueFullCanvas && canvas is Flut5BlendCanvas) canvas.noteCovered();
+  }
+
+  void _paint(Canvas canvas) {
     if (color != null) {
       // A transparent-0 srcOver fill is a visual no-op, while keeping
       // isOpaqueFullCanvas == false so the trail snapshot path stays active

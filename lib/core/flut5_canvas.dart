@@ -684,7 +684,6 @@ class Flut5Painter({
     if (queue.isEmpty) return;
     _trail.storeSetupDrawing(size, queue);
     queue.clear();
-    sketch.flut5.forgetUsedBlendModes();
   }
 
   /// Releases the pictures this painter holds. Called when [Flut5Canvas]
@@ -817,7 +816,6 @@ class Flut5Painter({
     _maybeAdvisePerformance(engine);
 
     queue.clear();
-    engine.forgetUsedBlendModes();
 
     if (engine.showFrameSnapshotDebug) {
       _paintSnapshotHud(canvas, engine);

@@ -771,8 +771,8 @@ final class Flut5GlyphAtlasBlitter._() {
   final Paint _maskPaint = Paint();
   final Paint _emojiBlitPaint = Paint();
   int _emojiAlpha = 255;
-  final _GlyphTint _fillTint = _GlyphTint();
-  final _GlyphTint _strokeTint = _GlyphTint();
+  final Flut5GlyphTint _fillTint = Flut5GlyphTint();
+  final Flut5GlyphTint _strokeTint = Flut5GlyphTint();
 
   static final Float64List _matrix = Float64List(16)
     ..[10] = 1
@@ -1050,27 +1050,4 @@ final class Flut5GlyphAtlasBlitter._() {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-}
-
-/// The tint paint for one text pass: [of]'s source colour applied to the
-/// white glyph raster, with its blend mode and filters. Rebuilt only when
-/// the source paint or the glyph quality changes — queued paints are
-/// immutable snapshots, so identity stands for content, and the colour
-/// filter is a native object not worth rebuilding on every draw.
-class _GlyphTint() {
-  Paint? _source;
-  FilterQuality? _quality;
-  final Paint _paint = Paint();
-
-  Paint of(Paint source, FilterQuality quality) {
-    if (identical(source, _source) && quality == _quality) return _paint;
-    _source = source;
-    _quality = quality;
-    return _paint
-      ..colorFilter = ColorFilter.mode(source.color, BlendMode.srcIn)
-      ..blendMode = source.blendMode
-      ..maskFilter = source.maskFilter
-      ..imageFilter = source.imageFilter
-      ..filterQuality = quality;
-  }
 }

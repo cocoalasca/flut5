@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+import 'package:flut5/text/flut5_glyph_tint.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
 import 'package:flut5/text/flut5_text_shaping.dart';
 
@@ -44,9 +45,9 @@ class TextRenderItem({
   final String fontVariationKey = '',
 }) extends Flut5RenderItem {
   /// GPU tint paints for the stroke and fill passes, rebuilt only when the
-  /// source paint changes — see [_GlyphTint].
-  static final _strokeTint = _GlyphTint();
-  static final _fillTint = _GlyphTint();
+  /// source paint changes — see [Flut5GlyphTint].
+  static final _strokeTint = Flut5GlyphTint();
+  static final _fillTint = Flut5GlyphTint();
 
   /// Untinted blit paint used inside a gradient layer — white glyph pixels
   /// land on the offscreen as-is to act as the srcIn mask. `filterQuality`
@@ -349,7 +350,7 @@ class TextRenderItem({
     Flut5CachedText cached,
     Paint paint,
     Gradient? gradient,
-    _GlyphTint tint,
+    Flut5GlyphTint tint,
     FilterQuality glyphQuality,
     double boxX,
     double penX,
@@ -405,28 +406,5 @@ class TextRenderItem({
       canvas.drawRect(layer, _gradientOverlayPaint);
     }
     canvas.restore();
-  }
-}
-
-/// The tint paint for one text pass: [of]'s source colour applied to the
-/// white glyph raster, with its blend mode and filters. Rebuilt only when
-/// the source paint or the glyph quality changes — queued paints are
-/// immutable snapshots, so identity stands for content, and the colour
-/// filter is a native object not worth rebuilding on every draw.
-class _GlyphTint() {
-  Paint? _source;
-  FilterQuality? _quality;
-  final Paint _paint = Paint();
-
-  Paint of(Paint source, FilterQuality quality) {
-    if (identical(source, _source) && quality == _quality) return _paint;
-    _source = source;
-    _quality = quality;
-    return _paint
-      ..colorFilter = ColorFilter.mode(source.color, ui.BlendMode.srcIn)
-      ..blendMode = source.blendMode
-      ..maskFilter = source.maskFilter
-      ..imageFilter = source.imageFilter
-      ..filterQuality = quality;
   }
 }

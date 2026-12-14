@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'flut5_color_resolver.dart';
+import 'render/flut5_render_queue.dart';
 
 /// p5-style blend mode constants for [Flut5Color.blendMode].
 const BlendMode BLEND = BlendMode.srcOver;
@@ -33,6 +34,9 @@ mixin Flut5Color {
   /// because all batched shapes share one captured paint state.
   Path? get batchPath;
 
+  /// Provided by [Flut5Engine].
+  Flut5RenderQueue get renderQueue;
+
   BlendMode _currentBlendMode = BLEND;
   int _blendVersion = 0;
 
@@ -41,14 +45,6 @@ mixin Flut5Color {
 
   /// Incremented whenever [blendMode] changes, so paint snapshots can refresh.
   int get blendVersion => _blendVersion;
-
-  /// Internal: the modes the frame may have been drawn with, one bit for each
-  /// [BlendMode.index]. Painter only.
-  int get usedBlendModes => _usedBlendModes;
-  int _usedBlendModes = 1 << BlendMode.srcOver.index;
-
-  /// Internal: starts [usedBlendModes] over for the next frame. Painter only.
-  void forgetUsedBlendModes() => _usedBlendModes = 1 << _currentBlendMode.index;
 
   /// Sets how subsequent shapes and text composite with pixels already on the
   /// canvas.
@@ -61,6 +57,11 @@ mixin Flut5Color {
   /// ```
   ///
   /// Flutter's [BlendMode] values are also accepted directly.
+  ///
+  /// `BLEND`, `ADD`, `MULTIPLY`, `SCREEN`, `REPLACE` and `REMOVE` are fast. For
+  /// the others the GPU has to look up what is on the canvas before every
+  /// draw: a few hundred shapes per frame are fine, thousands are slow. Shapes
+  /// between [Flut5Engine.beginBatch] and [Flut5Engine.endBatch] count as one.
   void blendMode(BlendMode mode) {
     if (batchPath != null) {
       throw FlutterError(
@@ -69,7 +70,7 @@ mixin Flut5Color {
     }
     if (_currentBlendMode == mode) return;
     _currentBlendMode = mode;
-    _usedBlendModes |= 1 << mode.index;
+    renderQueue.setBlendMode(mode);
     _blendVersion++;
   }
 

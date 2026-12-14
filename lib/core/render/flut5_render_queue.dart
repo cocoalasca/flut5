@@ -11,6 +11,8 @@ import '../../image/flut5_image_shadows.dart';
 import '../../text/flut5_font.dart';
 import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
+import 'flut5_blend_canvas.dart';
+import 'flut5_blend_modes.dart';
 import 'flut5_dash.dart';
 import 'flut5_fill_run.dart';
 import 'flut5_glyph_grid.dart';
@@ -1240,6 +1242,21 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _activeShadow = shadow;
+  }
+
+  // ── Blend mode ────────────────────────────────────────────────────────
+
+  /// The mode of what is drawn next. Like the blur it is NOT reset by [clear].
+  BlendMode _blendMode = BlendMode.srcOver;
+
+  /// The modes this frame may have been drawn with, one bit for each
+  /// [BlendMode.index].
+  int get usedBlendModes => _usedBlendModes;
+  int _usedBlendModes = Flut5BlendModes.bitOf(BlendMode.srcOver);
+
+  void setBlendMode(BlendMode mode) {
+    _blendMode = mode;
+    _usedBlendModes |= Flut5BlendModes.bitOf(mode);
   }
 
   // ── Blur state ────────────────────────────────────────────────────────
@@ -4530,7 +4547,10 @@ class Flut5RenderQueue() {
   /// `clip*()`) without a matching `pop()` — the surplus is popped back to the
   /// entry depth so the host `CustomPainter` (or `PictureRecorder`) doesn't
   /// throw.
-  void execute(Canvas canvas) {
+  ///
+  /// The canvas [isOpaque] if what it will be drawn over fills it, see
+  /// [Flut5BlendCanvas.over].
+  void execute(Canvas canvas, {bool isOpaque = false}) {
     _closeOpenScopes();
     _flushShapes();
     _flushPoints();
@@ -4538,6 +4558,7 @@ class Flut5RenderQueue() {
     _flushImages();
     _flushText();
     final baseline = canvas.getSaveCount();
+    canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes, isOpaque: isOpaque);
     Flut5GlyphGrid.beginReplay(canvas);
     if (_hasPixelate) {
       _replayPixelated(canvas, skipBackgrounds: false);
@@ -4580,6 +4601,7 @@ class Flut5RenderQueue() {
     _flushImages();
     _flushText();
     final baseline = canvas.getSaveCount();
+    canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes);
     Flut5GlyphGrid.beginReplay(canvas);
     if (_hasPixelate) {
       _replayPixelated(canvas, skipBackgrounds: true);
@@ -4696,6 +4718,7 @@ class Flut5RenderQueue() {
   /// kept alive, and the batches' paths are kept for the next frame to reuse.
   void clear() {
     _items.clear();
+    _usedBlendModes = Flut5BlendModes.bitOf(_blendMode);
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
@@ -6163,7 +6186,8 @@ class _PixelatePass(
     // From the parent's transform back to logical: current⁻¹ · logical.
     _back = fromCurrent..multiply(logical);
     final recorder = _recorder = ui.PictureRecorder();
-    canvas = Canvas(recorder)..transform(toBlocks.storage);
+    canvas = Flut5BlendCanvas.like(parent, Canvas(recorder))
+      ..transform(toBlocks.storage);
     logical = blocks;
   }
 

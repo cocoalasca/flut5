@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
+import 'flut5_blend_modes.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_render_queue.dart';
 import 'flut5_screen_fit.dart';
@@ -147,7 +148,10 @@ class Flut5TrailRenderer(
 
     // Recorded once, in logical pixels, for the screen and for the snapshot.
     // Text then lands on the same pixel grid in both.
-    final frame = _record(size, queue.execute);
+    final frame = _record(
+      size,
+      (canvas) => queue.execute(canvas, isOpaque: _isOpaque),
+    );
     final showsTrail = !queue.hasOpaqueFullCanvasBackground;
     if (_canShowSnapshot(size, fit)) {
       _unstoredFrames.add(frame);
@@ -214,24 +218,14 @@ class Flut5TrailRenderer(
 
   /// Whether the frame uses a blend mode where what is behind the canvas
   /// shines through: it has to be there for the colours to mix with.
-  bool get _mixesWithPage => !_isOpaque && _engine.usedBlendModes != _plainMode;
+  bool get _mixesWithPage => !_isOpaque && _usedBlendModes != _plainMode;
 
   /// Whether the frame uses a blend mode that can take away from the pixels
   /// it is drawn on.
-  bool get _clearsPixels => _engine.usedBlendModes & _clearingModes != 0;
+  bool get _clearsPixels => _usedBlendModes & Flut5BlendModes.clearing != 0;
 
-  static final int _plainMode = 1 << BlendMode.srcOver.index;
-  static final int _clearingModes = const [
-    BlendMode.clear,
-    BlendMode.src,
-    BlendMode.srcIn,
-    BlendMode.dstIn,
-    BlendMode.srcOut,
-    BlendMode.dstOut,
-    BlendMode.dstATop,
-    BlendMode.xor,
-    BlendMode.modulate,
-  ].fold(0, (bits, mode) => bits | 1 << mode.index);
+  int get _usedBlendModes => _engine.renderQueue.usedBlendModes;
+  static final int _plainMode = Flut5BlendModes.bitOf(BlendMode.srcOver);
 
   /// Shows the snapshot, which already holds [frame].
   void _showSnapshot(

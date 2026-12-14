@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/scheduler.dart';
 
 import 'flut5_expiring_cache.dart';
+import 'flut5_glyph_tint.dart';
 import 'flut5_text_shaping.dart';
 
 import '../core/flut5_console.dart';
