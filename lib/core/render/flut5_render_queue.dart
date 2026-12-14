@@ -19,6 +19,7 @@ import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
 import 'flut5_picture_images.dart';
+import 'flut5_join_tally.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
@@ -139,7 +140,7 @@ class Flut5RenderQueue() {
   final Map<Paint, int> _openPointBatchOfPaint = Map.identity();
   final Flut5OverlapIndex _laterPointBoxes = Flut5OverlapIndex();
   int _pointBoxFiledCount = 0;
-  final _CoordJoinTally _pointJoinTally = _CoordJoinTally();
+  final Flut5JoinTally _pointJoinTally = Flut5JoinTally();
   int _restingPointPaintChanges = 0;
 
   // ── Pending lines (auto-batched via drawRawPoints/PointMode.lines) ────
@@ -154,7 +155,7 @@ class Flut5RenderQueue() {
   final Map<Paint, int> _openLineBatchOfPaint = Map.identity();
   final Flut5OverlapIndex _laterLineBoxes = Flut5OverlapIndex();
   int _lineBoxFiledCount = 0;
-  final _CoordJoinTally _lineJoinTally = _CoordJoinTally();
+  final Flut5JoinTally _lineJoinTally = Flut5JoinTally();
   int _restingLinePaintChanges = 0;
 
   // How many point (or line) batches stay open behind the newest one before
@@ -171,14 +172,6 @@ class Flut5RenderQueue() {
   // for four per style).
   static const int _leastOpenCoordBatches = 64;
   static const int _openCoordBatchesPerPaint = 4;
-
-  // How many paint changes batching across colours rests for once a stretch
-  // of tries has ended with hardly a point (or line) back in its colour's
-  // batch ([_CoordJoinTally]): a sketch that never repeats a colour, or whose
-  // lines always cross, pays for the overlap checks and gets nothing back.
-  // Sixteen stretches long, so such a sketch spends one paint change in
-  // seventeen on trying, as it did when a stretch was 64 failures in a row.
-  static const int _restingCoordPaintChangeCount = 16384;
 
   // ── Pending dynamic text (coalesced into drawRawAtlas batches) ────────
   //
@@ -2055,14 +2048,12 @@ class Flut5RenderQueue() {
       if (older > 0) {
         _laterPointBoxes.add(left, top, right, bottom, batch: older);
       }
-      if (_pointJoinTally.endsFruitlessStretch(joined: true)) {
-        _restingPointPaintChanges = _restingCoordPaintChangeCount;
-      }
+      _restingPointPaintChanges = _pointJoinTally.restAfterTry(joined: true);
       return true;
     }
 
-    if (_pointJoinTally.endsFruitlessStretch(joined: false)) {
-      _restingPointPaintChanges = _restingCoordPaintChangeCount;
+    _restingPointPaintChanges = _pointJoinTally.restAfterTry(joined: false);
+    if (_restingPointPaintChanges > 0) {
       _flushPoints();
       return false;
     }
@@ -2259,14 +2250,12 @@ class Flut5RenderQueue() {
             ? _rectKeepsClear(x1, y1, x2, y2, paint, older)
             : _lineKeepsClear(x1, y1, x2, y2, paint, older))) {
       _openLineBatches[older].addLine(x1, y1, x2, y2);
-      if (_lineJoinTally.endsFruitlessStretch(joined: true)) {
-        _restingLinePaintChanges = _restingCoordPaintChangeCount;
-      }
+      _restingLinePaintChanges = _lineJoinTally.restAfterTry(joined: true);
       return true;
     }
 
-    if (_lineJoinTally.endsFruitlessStretch(joined: false)) {
-      _restingLinePaintChanges = _restingCoordPaintChangeCount;
+    _restingLinePaintChanges = _lineJoinTally.restAfterTry(joined: false);
+    if (_restingLinePaintChanges > 0) {
       _flushLines();
       return false;
     }
@@ -5588,8 +5577,11 @@ class Flut5RenderQueue() {
     _flushLines();
     final itemsBefore = _items.length;
     final radius = looseCircles ? _fillRun.firstRadius : 0.0;
+    // Not while the line batches rest: nothing takes the rects back then.
     final remembersRects =
-        looseRects && _fillRun.rectCount <= _mostRememberedRects;
+        looseRects &&
+        _restingLinePaintChanges == 0 &&
+        _fillRun.rectCount <= _mostRememberedRects;
     if (remembersRects) {
       _lastLooseRectCount = 0;
       _fillRun.handRectsTo(_rememberRectEdges);
@@ -6487,35 +6479,6 @@ extension Flut5PaintCloner on Paint {
       ..imageFilter = imageFilter
       ..isAntiAlias = isAntiAlias
       ..filterQuality = filterQuality;
-  }
-}
-
-/// Counts, a stretch of tries at a time, how many of the points (or lines)
-/// that tried to go back into the open batch of their colour did.
-///
-/// A stretch is long enough to outlast a cycle of colours: a wheel of 360
-/// hues taken in turn fails 360 times in a row before its first colour comes
-/// round, and from then on most points join (measured: 10,000 points in 360
-/// hues took 10,000 calls when batching gave up after 64 failures in a row,
-/// and 1,741 with this tally). It asks for a share of joins, not for one:
-/// lines that cross all the time find room now and then, which used to keep
-/// the checks going for nothing.
-class _CoordJoinTally() {
-  static const int _stretchLength = 1024;
-  static const int _leastJoinsInStretch = _stretchLength ~/ 8;
-
-  int _tries = 0;
-  int _joins = 0;
-
-  /// Notes one try. True when it is the last of a stretch in which fewer
-  /// than [_leastJoinsInStretch] joined.
-  bool endsFruitlessStretch({required bool joined}) {
-    if (joined) _joins++;
-    if (++_tries < _stretchLength) return false;
-    final fruitless = _joins < _leastJoinsInStretch;
-    _tries = 0;
-    _joins = 0;
-    return fruitless;
   }
 }
 
