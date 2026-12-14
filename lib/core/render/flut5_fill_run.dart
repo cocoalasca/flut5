@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'flut5_edge_index.dart';
 import 'flut5_render_item.dart';
+import 'flut5_turned_outline.dart';
 import 'items/flut5_arc_render_item.dart';
 import 'items/flut5_circle_render_item.dart';
 import 'items/flut5_circle_run_render_item.dart';
@@ -111,9 +112,6 @@ class Flut5FillRun() {
   /// A small path, whatever is in it.
   static const double _pathCost = 4.2;
 
-  /// A shape in it.
-  static const double _pathShapeCost = 0.3;
-
   /// A device pixel of its box. Twice what it takes, as the GPU of a phone or
   /// an older laptop is slower by more than its CPU.
   static const double _pathPixelCost = 0.00027;
@@ -123,6 +121,20 @@ class Flut5FillRun() {
 
   /// A polygon by itself, which needs a path of its own.
   static const double _polygonCost = 3.6;
+
+  /// A shape in the path.
+  static const double _pathShapeCost = 0.3;
+
+  /// What a shape costs more by itself than in the path.
+  static double _savedOn(Flut5RenderItem item) => switch (item) {
+    // Turned shapes cost more either way: the canvas has to be turned for
+    // them, or their outline has to be worked out.
+    TurnedRenderItem(shape: EllipseRenderItem()) => 1.5,
+    TurnedRenderItem(shape: RectRenderItem()) => 0.7,
+    TurnedRenderItem() => 0.1,
+    ArcRenderItem() => 1.5,
+    _ => _callCost - _pathShapeCost,
+  };
 
   /// More circles or rects than this are likely to have sizes in common, and
   /// those share calls.
@@ -339,30 +351,28 @@ class Flut5FillRun() {
   /// already, which they would join, and [pixelRatio] the number of device
   /// pixels in a logical one.
   bool mergeIfSmall(Rect? pathBox, double pixelRatio) {
-    final shapes = _circleCount + _rectCount + _others.length + _polygonCount;
-    final calls =
+    final runs =
         _callsFor(_circleCount, oneSize: _oneRadius) +
-        _callsFor(_rectCount, oneSize: _oneWidth || _oneHeight) +
-        _others.length;
-    final saved =
-        calls * _callCost +
-        _polygonCount * _polygonCost -
-        shapes * _pathShapeCost -
-        (pathBox == null ? _pathCost : 0);
-    if (saved <= 0) return false;
-    final ownArea = pathBox == null ? 0.0 : pathBox.width * pathBox.height;
-    final pixels = pixelRatio * pixelRatio;
-    if (!_fits(
-      pathBox,
-      ownArea + saved / _pathPixelCost / pixels,
-      pixelRatio,
-    )) {
+        _callsFor(_rectCount, oneSize: _oneWidth || _oneHeight);
+    if (pathBox == null && runs + _others.length + _polygonCount < 2) {
       return false;
     }
+    final growth = _pathGrowth(pathBox, pixelRatio);
+    if (growth == double.infinity) return false;
+    var saved =
+        runs * _callCost +
+        _polygonCount * _polygonCost -
+        (_circleCount + _rectCount + _polygonCount) * _pathShapeCost -
+        growth * _pathPixelCost;
+    if (pathBox == null) saved -= _pathCost;
+    for (final item in _others) {
+      saved += _savedOn(item);
+    }
+    if (saved <= 0) return false;
     _circleMerges = _noMarks(_circleMerges, _circleCount)
       ..fillRange(0, _circleCount, 1);
     _mergingCircles = _circleCount;
-    _merges = _noMarks(_merges, shapes - _circleCount);
+    _merges = _noMarks(_merges, _rectCount + _others.length + _polygonCount);
     _mergeAll();
     return true;
   }
@@ -370,16 +380,19 @@ class Flut5FillRun() {
   static int _callsFor(int count, {required bool oneSize}) =>
       count > 0 && (oneSize || count > _mostSizes) ? 1 : count;
 
-  /// Whether the box around all shapes and [pathBox] is small enough to be
-  /// drawn as one path, and no larger than [mostArea].
-  bool _fits(Rect? pathBox, double mostArea, double pixelRatio) {
+  /// How many device pixels the box of a path grows by that has the box
+  /// [pathBox] and takes in all shapes, or infinity when it gets too large to
+  /// be small.
+  double _pathGrowth(Rect? pathBox, double pixelRatio) {
     double left = double.infinity, top = double.infinity;
     double right = double.negativeInfinity, bottom = double.negativeInfinity;
+    double ownArea = 0;
     if (pathBox != null) {
       left = pathBox.left;
       top = pathBox.top;
       right = pathBox.right;
       bottom = pathBox.bottom;
+      ownArea = pathBox.width * pathBox.height;
     }
     final circles = _circles;
     final firstRect = _circleCount;
@@ -409,12 +422,12 @@ class Flut5FillRun() {
       final long = width > height ? width : height;
       final short = width > height ? height : width;
       if (short * pixelRatio > _smallShortSide ||
-          long * pixelRatio > _smallLongSide ||
-          width * height > mostArea) {
-        return false;
+          long * pixelRatio > _smallLongSide) {
+        return double.infinity;
       }
     }
-    return true;
+    final area = (right - left) * (bottom - top);
+    return (area - ownArea) * pixelRatio * pixelRatio;
   }
 
   // ── Finding structures ────────────────────────────────────────────────
@@ -749,9 +762,7 @@ class Flut5FillRun() {
         if (_merges[_rectCount + i] == 0) continue;
         final item = _others[i];
         if (item is TurnedRenderItem) {
-          final upright = Path();
-          _addOtherTo(upright, item.shape);
-          path.addPath(upright, Offset.zero, matrix4: item.matrix);
+          _addTurnedTo(path, item);
         } else {
           _addOtherTo(path, item);
         }
@@ -790,6 +801,20 @@ class Flut5FillRun() {
       Offset(c * right - s * bottom, s * right + c * bottom),
       Offset(c * left - s * bottom, s * left + c * bottom),
     ], true);
+  }
+
+  static void _addTurnedTo(Path path, TurnedRenderItem item) {
+    final TurnedRenderItem(:shape, :a, :b, :dx, :dy) = item;
+    switch (shape) {
+      case EllipseRenderItem(:final rect):
+        Flut5TurnedOutline.addOval(path, rect, a, b, dx, dy);
+      case RectRenderItem(:final rrect?):
+        Flut5TurnedOutline.addRRect(path, rrect, a, b, dx, dy);
+      default:
+        final upright = Path();
+        _addOtherTo(upright, shape);
+        path.addPath(upright, Offset.zero, matrix4: item.matrix);
+    }
   }
 
   static void _addOtherTo(Path path, Flut5RenderItem item) {

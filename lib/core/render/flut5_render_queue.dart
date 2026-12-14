@@ -23,6 +23,7 @@ import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
 import 'flut5_soft_fill.dart';
+import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
 import 'items/flut5_path_render_item.dart';
@@ -917,6 +918,39 @@ class Flut5RenderQueue() {
       sharp: sharp,
     ).addPath(path, Offset.zero, matrix4: _transformMatrix);
     _pendingShapeHasContent = true;
+  }
+
+  /// The path to add a shape to that is turned as the fold says, not by the
+  /// path. [rect] is its box before that, the others as in [_beginShape].
+  Path _beginTurnedShape(
+    Paint? fill,
+    Paint? stroke,
+    Rect rect, {
+    bool oriented = true,
+    bool mergesExactly = false,
+    bool sharp = false,
+  }) {
+    stroke = _foldStroke(stroke);
+    return _beginShape(
+      fill,
+      stroke,
+      _wantsBox(fill, stroke, oriented) ? _foldBounds(rect) : null,
+      oriented: oriented,
+      mergesExactly: mergesExactly,
+      sharp: sharp,
+    );
+  }
+
+  /// The upright square around what the fold makes of the circle in [square].
+  Rect _foldedSquare(Rect square) {
+    final center = square.center;
+    return Rect.fromCircle(
+      center: Offset(
+        _foldX(center.dx, center.dy),
+        _foldY(center.dx, center.dy),
+      ),
+      radius: square.width / 2 * _foldScale,
+    );
   }
 
   /// True when a rect or oval built from [rect] traces counter-clockwise:
@@ -2230,14 +2264,24 @@ class Flut5RenderQueue() {
         );
         path.close();
         _pendingShapeHasContent = true;
+      } else if (rrect.width >= 0 && rrect.height >= 0) {
+        final path = _beginTurnedShape(fill, stroke, rrect.outerRect);
+        Flut5TurnedOutline.addRRect(
+          path,
+          rrect,
+          _foldA,
+          _foldB,
+          _foldDx,
+          _foldDy,
+        );
+        _pendingShapeHasContent = true;
       } else {
-        final tPath = _takeTransformPath()..addRRect(rrect);
         _appendTransformedPath(
-          tPath,
+          _takeTransformPath()..addRRect(rrect),
           fill,
           stroke,
           localBounds: rrect.outerRect,
-          oriented: rrect.width >= 0 && rrect.height >= 0,
+          oriented: false,
           mergesExactly: false,
           sharp: false,
         );
@@ -2424,17 +2468,10 @@ class Flut5RenderQueue() {
     }
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
-      if (stroke == null) rect = _clockwise(rect);
-      final tPath = _takeTransformPath()..addOval(rect);
-      _appendTransformedPath(
-        tPath,
-        fill,
-        stroke,
-        localBounds: rect,
-        oriented: !_backwards(rect),
-        mergesExactly: false,
-        sharp: false,
-      );
+      if (fill == null && stroke == null) return;
+      final path = _beginTurnedShape(fill, stroke, rect);
+      Flut5TurnedOutline.addOval(path, rect, _foldA, _foldB, _foldDx, _foldDy);
+      _pendingShapeHasContent = true;
       return;
     }
     if (_hasFoldOffset) {
@@ -2498,9 +2535,7 @@ class Flut5RenderQueue() {
         sweepAngle.abs() < 2 * math.pi &&
         _softens(fill)) {
       final path = _takeBatchPath();
-      if (useCenter) path.moveTo(rect.center.dx, rect.center.dy);
-      path.arcTo(rect, startAngle, sweepAngle, !useCenter);
-      if (useCenter) path.close();
+      _addArcTo(path, rect, startAngle, sweepAngle, useCenter);
       appendShapePath(path, fill, null, oriented: oriented);
       return;
     }
@@ -2511,10 +2546,28 @@ class Flut5RenderQueue() {
     }
     _prepareGeometry(fill, stroke);
     if (_foldHasLinear) {
+      if (rect.width == rect.height) {
+        if (fill == null && stroke == null) return;
+        // Turning a round one only moves where it starts.
+        _addArcTo(
+          _beginTurnedShape(
+            fill,
+            stroke,
+            rect,
+            oriented: oriented,
+            mergesExactly: true,
+            sharp: useCenter,
+          ),
+          _foldedSquare(rect),
+          startAngle + math.atan2(_foldB, _foldA),
+          sweepAngle,
+          useCenter,
+        );
+        _pendingShapeHasContent = true;
+        return;
+      }
       final path = _takeTransformPath();
-      if (useCenter) path.moveTo(rect.center.dx, rect.center.dy);
-      path.arcTo(rect, startAngle, sweepAngle, !useCenter);
-      if (useCenter) path.close();
+      _addArcTo(path, rect, startAngle, sweepAngle, useCenter);
       _appendTransformedPath(
         path,
         fill,
@@ -2529,30 +2582,19 @@ class Flut5RenderQueue() {
       rect = rect.shift(Offset(_foldDx, _foldDy));
     }
     if (_clipRecordingPath != null) {
-      final p = _clipRecordingPath!;
-      if (useCenter) {
-        final cx = rect.left + rect.width * 0.5;
-        final cy = rect.top + rect.height * 0.5;
-        p.moveTo(cx, cy);
-        p.arcTo(rect, startAngle, sweepAngle, false);
-        p.close();
-      } else {
-        p.arcTo(rect, startAngle, sweepAngle, true);
-      }
+      _addArcTo(
+        _clipRecordingPath!,
+        rect,
+        startAngle,
+        sweepAngle,
+        useCenter,
+      );
       return;
     }
     if (fill == null && stroke == null) return;
     if (_hasDash && stroke != null) {
       final outline = _takeBatchPath();
-      if (useCenter) {
-        final cx = rect.left + rect.width * 0.5;
-        final cy = rect.top + rect.height * 0.5;
-        outline.moveTo(cx, cy);
-        outline.arcTo(rect, startAngle, sweepAngle, false);
-        outline.close();
-      } else {
-        outline.arcTo(rect, startAngle, sweepAngle, true);
-      }
+      _addArcTo(outline, rect, startAngle, sweepAngle, useCenter);
       _emitDashed(outline, fill, stroke);
       return;
     }
@@ -2581,16 +2623,20 @@ class Flut5RenderQueue() {
       oriented: oriented,
       sharp: useCenter,
     );
-    if (useCenter) {
-      final cx = rect.left + rect.width * 0.5;
-      final cy = rect.top + rect.height * 0.5;
-      path.moveTo(cx, cy);
-      path.arcTo(rect, startAngle, sweepAngle, false);
-      path.close();
-    } else {
-      path.arcTo(rect, startAngle, sweepAngle, true);
-    }
+    _addArcTo(path, rect, startAngle, sweepAngle, useCenter);
     _pendingShapeHasContent = true;
+  }
+
+  static void _addArcTo(
+    Path path,
+    Rect rect,
+    double startAngle,
+    double sweepAngle,
+    bool useCenter,
+  ) {
+    if (useCenter) path.moveTo(rect.center.dx, rect.center.dy);
+    path.arcTo(rect, startAngle, sweepAngle, !useCenter);
+    if (useCenter) path.close();
   }
 
   /// Append a pre-built [Path] as a new sub-path of the pending shape batch.
@@ -5212,6 +5258,7 @@ class Flut5RenderQueue() {
       EllipseRenderItem(_movesOnly ? _moved(rect) : rect, fill, null),
       rect,
       fill,
+      folded: _movesOnly,
     );
   }
 
@@ -5224,6 +5271,7 @@ class Flut5RenderQueue() {
       RectRenderItem(Rect.zero, placed, fill, null),
       rrect.outerRect,
       fill,
+      folded: _movesOnly,
     );
   }
 
@@ -5240,17 +5288,29 @@ class Flut5RenderQueue() {
     if (_chunkWidth > 0 || !(startAngle + sweepAngle).isFinite) return false;
     // Beyond a full turn a path starts over, while an arc stays a full oval.
     if (sweepAngle > 2 * math.pi) return false;
+    final isRound = rect.width == rect.height;
     return _addOtherToFillRun(
-      ArcRenderItem(
-        _movesOnly ? _moved(rect) : rect,
-        startAngle,
-        sweepAngle,
-        useCenter,
-        fill,
-        null,
-      ),
+      _movesOnly || !isRound
+          ? ArcRenderItem(
+              _movesOnly ? _moved(rect) : rect,
+              startAngle,
+              sweepAngle,
+              useCenter,
+              fill,
+              null,
+            )
+          // Turning a round one only moves where it starts.
+          : ArcRenderItem(
+              _foldedSquare(rect),
+              startAngle + math.atan2(_foldB, _foldA),
+              sweepAngle,
+              useCenter,
+              fill,
+              null,
+            ),
       rect,
       fill,
+      folded: _movesOnly || isRound,
     );
   }
 
@@ -5293,16 +5353,19 @@ class Flut5RenderQueue() {
       _hasFoldOffset ? rect.translate(_foldDx, _foldDy) : rect;
 
   /// Adds [item], which draws a shape with the box [rect] in the sketch's own
-  /// coordinates. It has the fold's offset baked in if that [_movesOnly].
-  bool _addOtherToFillRun(Flut5RenderItem item, Rect rect, Paint fill) {
+  /// coordinates. [folded] when the fold is baked in already.
+  bool _addOtherToFillRun(
+    Flut5RenderItem item,
+    Rect rect,
+    Paint fill, {
+    required bool folded,
+  }) {
     if (!_isFinite(rect)) return false;
     if (!_continuesFillRun(fill)) {
       _openFillRun(fill, _placesFills ? _foldBounds(rect) : null);
     }
     _fillRun.addOther(
-      _movesOnly
-          ? item
-          : TurnedRenderItem(item, _foldA, _foldB, _foldDx, _foldDy),
+      folded ? item : TurnedRenderItem(item, _foldA, _foldB, _foldDx, _foldDy),
       (rect.width + rect.height) * _foldScale,
     );
     return true;
