@@ -50,6 +50,11 @@ void main() {
     ..noFill()
     ..stroke(color)
     ..strokeWeight(weight);
+  void blurred(Flut5Engine e, void Function() draw) {
+    e.blur(2);
+    draw();
+    e.noBlur();
+  }
 
   /// Everything at `x`, `y` is drawn over part of the one before.
   final drawings = <String, _Drawing>{
@@ -130,6 +135,27 @@ void main() {
       e.fill(LinearGradient(colors: [own(i), own(i + 3)]));
       e.rect(x - 15, y - 12, 30, 24);
     },
+    'blurred circles': (e, i, x, y) {
+      filled(e, own(i));
+      blurred(e, () => e.circle(x, y, 34));
+    },
+    'blurred triangles': (e, i, x, y) {
+      filled(e, own(i));
+      blurred(
+        e,
+        () => e.triangle(x - 18, y - 12, x + 18, y - 6, x - 4, y + 18),
+      );
+    },
+    'blurred rings': (e, i, x, y) {
+      outlined(e, own(i), 8);
+      blurred(e, () => e.circle(x, y, 28));
+    },
+    'blurred dots': (e, i, x, y) {
+      outlined(e, own(i), 30);
+      blurred(e, () => e.point(x, y));
+    },
+    'blurred images': (e, i, x, y) =>
+        blurred(e, () => e.image(sprite, x - 15, y - 15, 30, 30)),
   };
 
   const backs = {
@@ -139,7 +165,7 @@ void main() {
   };
 
   // The modes that Impeller computes by itself are up to 19 off on the software
-  // GPU of `flutter test`, two of them up to 60.
+  // GPU of `flutter test`, two of them up to 67.
   double tolerance(_Blend blend) => !Flut5SoftFill.onImpeller
       ? 9
       : switch (blend) {
@@ -189,6 +215,7 @@ void main() {
         },
       ),
       ('ellipse', (e) => e.ellipse(60, 60, 50, 36)),
+      ('blurred circle', (e) => blurred(e, () => e.circle(60, 60, 50))),
     ]) {
       final drawn = await _pixels(back, (e) {
         e.blendMode(BlendMode.src);
@@ -421,6 +448,45 @@ void main() {
         expect(calls(BlendMode.plus, 5), 1);
       });
 
+      test('the layer of a blur carries the mode', () {
+        List<BlendMode> ring(BlendMode mode) => _modes((e) {
+          e.background(200);
+          e.blendMode(mode);
+          outlined(e, oneColor, 8);
+          blurred(e, () => e.circle(40, 40, 30));
+        }, layers: true);
+        expect(ring(BlendMode.plus).first, BlendMode.plus);
+        expect(ring(BlendMode.multiply).first, BlendMode.multiply);
+        expect(ring(BlendMode.srcOver).first, BlendMode.srcOver);
+        // Erasing needs something in the layer, and REPLACE would empty all
+        // around the ring.
+        expect(ring(BlendMode.dstOut), [BlendMode.dstOut, BlendMode.srcOver]);
+        expect(ring(BlendMode.src), [BlendMode.srcOver, BlendMode.src]);
+      });
+
+      test('a blurred fill needs no layer in any mode but REPLACE', () {
+        for (final mode in [
+          BlendMode.plus,
+          BlendMode.multiply,
+          BlendMode.darken,
+        ]) {
+          final e = Flut5Engine()
+            ..noStroke()
+            ..blendMode(mode)
+            ..blur(4)
+            ..circle(20, 20, 10);
+          e.renderQueue.flushPending();
+          expect(e.renderQueue.items.single, isA<CircleRenderItem>());
+        }
+        final e = Flut5Engine()
+          ..noStroke()
+          ..blendMode(BlendMode.src)
+          ..blur(4)
+          ..circle(20, 20, 10);
+        e.renderQueue.flushPending();
+        expect(e.renderQueue.items.single, isA<BlurRenderItem>());
+      });
+
       test('a mitred outline keeps its tips', () {
         // Native apps can't read the miter limit of a paint, so nothing that
         // stands in for one may copy it.
@@ -477,15 +543,19 @@ Flut5Engine _engine() {
 }
 
 /// The blend modes of the calls that [draw] comes to, without the background.
+/// With [layers], those of the layers too.
 List<BlendMode> _modes(
   void Function(Flut5Engine e) draw, {
   bool isOpaque = false,
+  bool layers = false,
 }) {
   final modes = <BlendMode>[];
   _record(
     draw,
     isOpaque: isOpaque,
-    onPaint: (name, paint) => modes.add(paint.blendMode),
+    onPaint: (name, paint) {
+      if (layers || name != #saveLayer) modes.add(paint.blendMode);
+    },
   );
   return modes;
 }
@@ -511,7 +581,10 @@ class _PaintCanvas(
   @override
   void save() => _canvas.save();
   @override
-  void saveLayer(Rect? bounds, Paint paint) => _canvas.save();
+  void saveLayer(Rect? bounds, Paint paint) {
+    _onPaint(#saveLayer, paint);
+    _canvas.save();
+  }
 
   @override
   void restore() => _canvas.restore();

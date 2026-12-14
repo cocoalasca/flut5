@@ -65,12 +65,19 @@ class Flut5BlendCanvas._(
   static const BlendMode _lastOnImpeller = BlendMode.modulate;
   static const BlendMode _lastOnSkia = BlendMode.screen;
 
-  static final int _helpedOnSkia = Flut5BlendModes.setOf(
-    BlendMode.values.skip(_lastOnSkia.index + 1),
-  );
+  /// In a layer these would find nothing to blend with, see [_draw].
+  static const _needsBackdrop = [BlendMode.dstOut, BlendMode.srcATop];
+
+  static final int _helpedOnSkia = Flut5BlendModes.setOf([
+    ..._needsBackdrop,
+    ...BlendMode.values.skip(_lastOnSkia.index + 1),
+  ]);
   static final int _helpedOnImpeller =
       Flut5BlendModes.boundless |
-      Flut5BlendModes.setOf(BlendMode.values.skip(_lastOnImpeller.index + 1));
+      Flut5BlendModes.setOf([
+        ..._needsBackdrop,
+        ...BlendMode.values.skip(_lastOnImpeller.index + 1),
+      ]);
 
   final bool _isImpeller = Flut5SoftFill.onImpeller;
 
@@ -96,7 +103,7 @@ class Flut5BlendCanvas._(
   @override
   void saveLayer(Rect? bounds, Paint paint) {
     _saves.add((_backdrop, _isClipped));
-    _backdrop = _Backdrop();
+    _backdrop = _Backdrop(layerMode: paint.blendMode);
     _canvas.saveLayer(bounds, paint);
   }
 
@@ -141,6 +148,11 @@ class Flut5BlendCanvas._(
     bool isImage = false,
   }) {
     final mode = paint.blendMode;
+    if (mode == _backdrop.layerMode && _needsBackdrop.contains(mode)) {
+      // The layer takes away from what is below it. It has to be filled first.
+      draw(Paint.from(paint)..blendMode = BlendMode.srcOver);
+      return;
+    }
     final isDrawn = switch (mode) {
       BlendMode.multiply => _multiply(paint, draw, isImage: isImage),
       BlendMode.screen when !isImage => _screen(paint, draw),
@@ -575,7 +587,11 @@ class Flut5BlendCanvas._(
 
 /// What is known of the pixels that are drawn on: those of the canvas, or of a
 /// layer.
-class _Backdrop({bool isOpaque = false}) {
+class _Backdrop({
+  /// The mode the layer will be drawn with.
+  final BlendMode? layerMode,
+  bool isOpaque = false,
+}) {
   this : _fillsCanvas = isOpaque;
 
   final bool _fillsCanvas;

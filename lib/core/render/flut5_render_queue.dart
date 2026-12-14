@@ -1246,7 +1246,8 @@ class Flut5RenderQueue() {
 
   // ── Blend mode ────────────────────────────────────────────────────────
 
-  /// The mode of what is drawn next. Like the blur it is NOT reset by [clear].
+  /// The mode of what is drawn next. Paints and images come with it, this is
+  /// for the layers that blur them. Like the blur it is NOT reset by [clear].
   BlendMode _blendMode = BlendMode.srcOver;
 
   /// The modes this frame may have been drawn with, one bit for each
@@ -1286,7 +1287,30 @@ class Flut5RenderQueue() {
     _maskSource = null;
     _maskPaint = null;
     _blurLayer = sigma == 0 ? null : _layerPaintFor(sigma);
+    _blendedBlurLayer = null;
   }
+
+  /// [_blurLayer] with the blend mode it was last needed for.
+  Paint? _blendedBlurLayer;
+
+  /// The paint of a layer that blurs one draw: it blends onto the canvas in the
+  /// active mode, the way the draw does without a blur.
+  ///
+  /// A mode in which what is transparent changes the canvas as well would empty
+  /// the whole layer. Then the layer blends normally, which for an opaque colour
+  /// is the same as [BlendMode.src].
+  Paint _blurLayerIn(BlendMode mode) {
+    final plain = _blurLayer!;
+    if (mode == BlendMode.srcOver || _isBoundless(mode)) return plain;
+    final last = _blendedBlurLayer;
+    if (last != null && last.blendMode == mode) return last;
+    return _blendedBlurLayer = Paint()
+      ..imageFilter = plain.imageFilter
+      ..blendMode = mode;
+  }
+
+  static bool _isBoundless(BlendMode mode) =>
+      Flut5BlendModes.boundless & Flut5BlendModes.bitOf(mode) != 0;
 
   // One-entry memo for [_layerPaintFor], shared by blur() and beginBlur().
   Paint? _layerPaint;
@@ -1361,9 +1385,9 @@ class Flut5RenderQueue() {
   /// coverage mask — and the mask route is the cheap one: no offscreen
   /// layer, and Impeller blurs rects, rounded rects and circles
   /// analytically. Measured on Impeller it is also the closer of the two to
-  /// an exact Gaussian. A stroke, gradient, shadow, blend mode or filter
-  /// keeps the layer: a stroke blurs together with its fill there, and
-  /// Impeller's mask blur misses stroked corners at small radii. So does a
+  /// an exact Gaussian. A stroke, gradient, shadow or filter keeps the layer:
+  /// a stroke blurs together with its fill there, and Impeller's mask blur
+  /// misses stroked corners at small radii. So does a
   /// canvas scaled more one way than another, unless on Impeller: a layer's
   /// blur is stretched with everything in it, Skia's mask blur is not.
   Paint? _maskBlurredFill(Paint? fill, Paint? stroke) =>
@@ -1375,7 +1399,8 @@ class Flut5RenderQueue() {
       _blurLayer != null &&
       _activeShadow == null &&
       (!_canvasStretched || Flut5SoftFill.onImpeller) &&
-      _plainPaint(paint);
+      _hasPlainColor(paint) &&
+      !_isBoundless(paint.blendMode);
 
   // One-entry memo for [_maskBlurred], keyed on the source paint's identity —
   // paint snapshots are immutable once queued and stay identical while the
@@ -1778,8 +1803,10 @@ class Flut5RenderQueue() {
 
   /// [canBatchPaint] with opacity left out: no shader, blend mode or filter.
   static bool _plainPaint(Paint paint) =>
+      paint.blendMode == BlendMode.srcOver && _hasPlainColor(paint);
+
+  static bool _hasPlainColor(Paint paint) =>
       paint.shader == null &&
-      paint.blendMode == BlendMode.srcOver &&
       paint.maskFilter == null &&
       paint.colorFilter == null &&
       paint.imageFilter == null;
@@ -4438,7 +4465,9 @@ class Flut5RenderQueue() {
         item is! BackgroundRenderItem &&
         item is! TransformRenderItem &&
         item is! ClipRenderItem) {
-      _items.add(BlurRenderItem([item], layer, sigma: _blurSigma));
+      _items.add(
+        BlurRenderItem([item], _blurLayerIn(_blendMode), sigma: _blurSigma),
+      );
     } else {
       _items.add(item);
     }
@@ -4456,7 +4485,9 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
-    _items.add(BlurRenderItem(items, layer, sigma: _blurSigma));
+    _items.add(
+      BlurRenderItem(items, _blurLayerIn(_blendMode), sigma: _blurSigma),
+    );
   }
 
   /// Returns `true` when the last [BackgroundRenderItem] enqueued in this

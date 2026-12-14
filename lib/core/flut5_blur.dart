@@ -25,11 +25,12 @@ mixin Flut5Blur {
   /// `box-shadow` (roughly half the sigma). `0` turns blur off, like
   /// [noBlur].
   ///
-  /// Each draw is blurred on its own, together with its stroke and shadow.
-  /// Blurred draws therefore never auto-batch. A shape with a plain fill and
-  /// no stroke is cheap to blur; anything else (strokes, lines, points,
-  /// gradients, shadows, text, images) costs an offscreen layer per draw —
-  /// to blur many such shapes as one, use [beginBlur]/[endBlur]. Like stroke
+  /// Each draw is blurred on its own, together with its stroke and shadow,
+  /// and then blends onto the canvas in the active `blendMode()`. Blurred
+  /// draws therefore never auto-batch. A line, a point or a shape with a plain
+  /// fill and no stroke is cheap to blur; anything else (outlines, gradients,
+  /// shadows, text, images) costs an offscreen layer per draw — to blur many
+  /// such shapes as one, use [beginBlur]/[endBlur]. Like stroke
   /// weight, the radius scales with `scale()`. `background()` is never
   /// blurred. The layer is Flutter's own blur, with its Impeller limits —
   /// see [beginBlur].
