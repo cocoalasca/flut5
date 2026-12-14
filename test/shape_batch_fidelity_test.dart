@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flut5/core/render/flut5_soft_fill.dart';
 import 'package:flut5/flut5.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,8 +47,12 @@ void main() {
       }
     });
     // A hole where two shapes overlap is thousands of pixels; where their
-    // edges merely cross, anti-aliasing moves a handful.
-    expect(_changed(actual, expected), lessThan(40));
+    // edges merely cross, anti-aliasing moves a handful. Impeller smooths a
+    // circle by itself in another way than one in a path, all along its rim.
+    expect(
+      _changed(actual, expected),
+      lessThan(Flut5SoftFill.onImpeller ? 400 : 40),
+    );
     return count;
   }
 
