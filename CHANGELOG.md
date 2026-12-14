@@ -3,8 +3,8 @@
 * Faster with the same picture: text, trails, custom shapes, small blurred or
   glowing shapes, lines and points, separate `beginBlur()` and
   `beginPixelate()` groups, physics bodies that touch, text grids and text
-  outlines. In the browser also plain shapes that follow each other in one
-  colour.
+  outlines, and shapes in `MULTIPLY`. In the browser also plain shapes that
+  follow each other in one colour, in native apps also shapes in `SCREEN`.
 * Many new letters at once, like words that change their size, no longer
   freeze the browser for a moment. All glyphs that are new in a frame are
   rasterized together.
@@ -20,6 +20,11 @@
   `beginBlur()` groups became streaks while they turned.
 * Fix `blur()` on a canvas stretched one way in the browser: filled shapes
   were blurred evenly instead of with the canvas.
+* Fix blend modes. Images that overlap now blend with each other in
+  `MULTIPLY`, `DARKEST`, `DIFFERENCE` and similar modes, and so do dots of one
+  colour in native apps. What `blur()` blurs blends in the active mode instead
+  of always normally. A circle in `REPLACE` no longer empties the corners
+  around it in native apps.
 * Fix sharp corners of outlined shapes in native apps. Their tips went under a
   shape or text drawn before them and were cut off in `beginPixelate()`
   groups, and a shape with only its tip in a scroll area was missing there.
