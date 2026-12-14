@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import '../core/flut5_color_resolver.dart';
 import '../core/flut5_engine_colors.dart';
 import '../core/flut5_console.dart';
+import '../core/flut5_slot_hash.dart';
 import '../core/render/flut5_render_queue.dart';
 import '../core/render/flut5_wide_gamut.dart';
 
@@ -135,7 +136,9 @@ mixin Flut5Stroke {
   /// point/line palette sketches return the identical [Paint] instance whenever
   /// a style recurs, unlocking open multi-colour batching and avoiding a
   /// `Paint` clone on every colour switch.
-  static const int _plainStrokeSnapshotSlots = 1024;
+  static const int _plainStrokeSnapshotSlotBits = 10;
+  static const int _plainStrokeSnapshotSlots =
+      1 << _plainStrokeSnapshotSlotBits;
   static const int _plainStrokeSnapshotProbes = 4;
 
   final List<Color?> _plainStrokeColors = List.filled(
@@ -574,9 +577,8 @@ mixin Flut5Stroke {
         (_appliedStrokeJoin.index << 2) |
         (currentBlendMode.index << 4) |
         (knownArgb >= 0 ? 0x400 : 0);
-    final rawHash =
-        argb ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
-    final home = (rawHash * 0x9E3779B1) >>> 12;
+    final rawHash = argb ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
+    final home = flut5HomeSlot(rawHash, _plainStrokeSnapshotSlotBits);
     var slot = 0;
     for (var probe = 0; probe < _plainStrokeSnapshotProbes; probe++) {
       slot = (home + probe) & (_plainStrokeSnapshotSlots - 1);
@@ -645,9 +647,8 @@ mixin Flut5Stroke {
         _appliedStrokeJoin.index |
         (currentBlendMode.index << 2) |
         (knownArgb >= 0 ? 0x400 : 0);
-    final rawHash =
-        argb ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
-    final home = (rawHash * 0x9E3779B1) >>> 12;
+    final rawHash = argb ^ (width.hashCode * 0x517CC1B7) ^ (bits * 0x9E3779B1);
+    final home = flut5HomeSlot(rawHash, _plainStrokeSnapshotSlotBits);
     var slot = 0;
     for (var probe = 0; probe < _plainStrokeSnapshotProbes; probe++) {
       slot = (home + probe) & (_plainStrokeSnapshotSlots - 1);

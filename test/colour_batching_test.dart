@@ -529,4 +529,75 @@ void main() {
     expect(blended!.blendMode, BlendMode.multiply);
     expect(first.blendMode, BlendMode.srcOver);
   });
+
+  // A fading sketch draws one colour at many opacities, and the opacity is
+  // the top byte of a packed colour. The paints were kept by bits of the
+  // colour that byte never reached: every opacity looked for room in the
+  // same four slots, a fifth one pushed the first out, and a colour that
+  // came round again got a new paint the queue had no batch for.
+  group('One colour a step at a time', () {
+    final channels = <String, Color Function(int step)>{
+      'opacity': (step) => Color.fromARGB(step, 255, 255, 255),
+      'red': (step) => Color.fromARGB(255, step, 40, 90),
+      'green': (step) => Color.fromARGB(255, 40, step, 90),
+      'blue': (step) => Color.fromARGB(255, 40, 90, step),
+    };
+    for (final MapEntry(key: channel, value: colourAt) in channels.entries) {
+      test('every $channel keeps its fill, stroke and point paint', () {
+        final e = Flut5Engine()..strokeWeight(2);
+        List<Paint> paintsAt(int step) {
+          e
+            ..fill(colourAt(step))
+            ..stroke(colourAt(step));
+          return [
+            e.snapshotFillPaint()!,
+            e.snapshotStrokePaint()!,
+            e.snapshotPointPaint()!,
+          ];
+        }
+
+        final first = [for (var step = 1; step < 256; step++) paintsAt(step)];
+        for (var step = 1; step < 256; step++) {
+          final again = paintsAt(step);
+          for (var kind = 0; kind < again.length; kind++) {
+            expect(
+              identical(again[kind], first[step - 1][kind]),
+              isTrue,
+              reason: '$channel $step, paint $kind',
+            );
+            expect(again[kind].color.toARGB32(), colourAt(step).toARGB32());
+          }
+        }
+      });
+    }
+
+    test('the opacities of a fade set by number keep their paints', () {
+      final e = Flut5Engine()..strokeWeight(2);
+      const steps = 30;
+      Paint paintAt(int step) {
+        e.stroke(255, step / steps * 155);
+        return e.snapshotPointPaint()!;
+      }
+
+      final first = [for (var step = 1; step <= steps; step++) paintAt(step)];
+      for (var step = 1; step <= steps; step++) {
+        expect(identical(paintAt(step), first[step - 1]), isTrue);
+      }
+    });
+
+    test('fading points take one call per opacity', () async {
+      const opacities = 40;
+      const rounds = 30;
+      void scene(_Run run) {
+        run.e.strokeWeight(2);
+        for (var i = 0; i < opacities * rounds; i++) {
+          run.e.stroke(255, 40 + (i % opacities) * 5);
+          run.e.point(4 + (i % 50) * 6.0, 4 + (i ~/ 50) * 6.0);
+          run.shapeDone();
+        }
+      }
+
+      expect(await _expectExactly(scene, .afterEveryShape), opacities);
+    });
+  });
 }

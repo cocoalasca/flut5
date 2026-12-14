@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../core/flut5_color_resolver.dart';
 import '../core/flut5_engine_colors.dart';
 import '../core/flut5_console.dart';
+import '../core/flut5_slot_hash.dart';
 import '../core/render/flut5_render_queue.dart';
 import '../core/render/flut5_wide_gamut.dart';
 
@@ -98,7 +99,8 @@ mixin Flut5Fill {
     null,
   );
   int _plainFillSnapshotsReplaced = 0;
-  static const int _plainFillSnapshotSlots = 1024;
+  static const int _plainFillSnapshotSlotBits = 10;
+  static const int _plainFillSnapshotSlots = 1 << _plainFillSnapshotSlotBits;
   static const int _plainFillSnapshotProbes = 4;
 
   Paint? _snapshotFillNoShaderClone;
@@ -368,7 +370,8 @@ mixin Flut5Fill {
     // Spread out, so colours a step apart don't crowd neighbouring slots.
     // Adding a blend-mode stride rotates the table cyclically, preserving
     // single-mode probe distances while separating different blend modes.
-    final home = ((argb * 0x9E3779B1) >>> 12) + blendIdx * 131;
+    final home =
+        flut5HomeSlot(argb, _plainFillSnapshotSlotBits) + blendIdx * 131;
     var slot = 0;
     for (var probe = 0; probe < _plainFillSnapshotProbes; probe++) {
       slot = (home + probe) & (_plainFillSnapshotSlots - 1);
