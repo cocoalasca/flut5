@@ -114,6 +114,10 @@ export 'items/flut5_turned_render_item.dart';
 class Flut5RenderQueue() {
   final List<Flut5RenderItem> _items = [];
 
+  /// Device pixels in a logical one on the display the sketch is drawn for.
+  /// The engine passes it on ([Flut5Engine.devicePixelRatio]).
+  double pixelRatio = 1;
+
   // ── Pending points (auto-batched via drawRawPoints/PointMode.points) ──
   Float32List _pointBuffer = Float32List(0);
   int _pointCount = 0;
@@ -429,7 +433,8 @@ class Flut5RenderQueue() {
   /// which on Skia is also the closer picture. What still merges are opaque
   /// shapes of one colour that only look right together
   /// ([Flut5FillRun.findStructures]), and those that are dearer by themselves:
-  /// curves, polygons of more than nine corners and shapes of many contours.
+  /// curves, polygons of more than nine corners, shapes of many contours, and
+  /// the parts of small figures ([Flut5FillRun.mergeIfSmall]).
   static bool get _webBatching => debugWebBatching ?? kIsWeb;
 
   /// Forces the web batching rules on or off regardless of platform, or
@@ -5357,7 +5362,9 @@ class Flut5RenderQueue() {
   void _queueFillRun() {
     final fill = _fillRunFill!;
     _fillRunFill = null;
-    if (fill.color.a == 1.0 && _fillRun.findStructures(_pathBox)) {
+    if (fill.color.a == 1.0 &&
+        (_fillRun.mergeIfSmall(_pathBox, pixelRatio) ||
+            _fillRun.findStructures(_pathBox))) {
       if (_pendingShapeTracked && _fillRun.anyMerging(_landsOnUnwoundShape)) {
         final path = _takeBatchPath();
         _fillRun.mergeInto(path);

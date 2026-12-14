@@ -11,6 +11,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// have to be what they always were: each polygon a path of its own, added
 /// with the fold's matrix.
 void main() {
+  // So fine a screen that no polygon is small enough to share a path with the
+  // others for that reason.
+  const fineScreen = 16.0;
+
   tearDown(() => Flut5RenderQueue.debugWebBatching = null);
 
   Future<Uint8List> pixelsOf(Path path) async {
@@ -119,6 +123,7 @@ void main() {
   }) {
     final random = math.Random(12);
     final engine = Flut5Engine()
+      ..devicePixelRatio = fineScreen
       ..noStroke()
       ..fill(const Color(0xFF123456));
     final expected = Path();
@@ -225,6 +230,7 @@ void main() {
 
       test('polygon() and star() fill the same pixels', () async {
         final engine = Flut5Engine()
+          ..devicePixelRatio = fineScreen
           ..noStroke()
           ..fill(const Color(0xFF123456))
           ..translate(3.3, 1.7)
@@ -236,6 +242,7 @@ void main() {
 
         Flut5RenderQueue.debugWebBatching = !web;
         final other = Flut5Engine()
+          ..devicePixelRatio = fineScreen
           ..noStroke()
           ..fill(const Color(0xFF123456))
           ..translate(3.3, 1.7)

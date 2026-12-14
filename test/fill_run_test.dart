@@ -29,11 +29,16 @@ Future<Uint8List> _pixels(void Function(Canvas canvas) draw) async {
   return bytes;
 }
 
+/// A screen so fine that nothing drawn here is small on it, as small figures
+/// are drawn in other ways.
+const double _fineScreen = 16;
+
 List<Flut5RenderItem> _items(
   void Function(Flut5Engine e) draw, {
   Color fill = _ink,
+  double pixelRatio = _fineScreen,
 }) {
-  final e = Flut5Engine();
+  final e = Flut5Engine()..devicePixelRatio = pixelRatio;
   e.noStroke();
   e.fill(fill);
   draw(e);
@@ -44,8 +49,9 @@ List<Flut5RenderItem> _items(
 Future<Uint8List> _drawn(
   void Function(Flut5Engine e) draw, {
   Color fill = _ink,
+  double pixelRatio = _fineScreen,
 }) {
-  final items = _items(draw, fill: fill);
+  final items = _items(draw, fill: fill, pixelRatio: pixelRatio);
   return _pixels((canvas) {
     for (final item in items) {
       item.execute(canvas);
@@ -866,6 +872,181 @@ void main() {
       }
 
       expect(_worst(await _drawn(draw), await _merged(draw)), 0);
+    });
+  });
+
+  group('small figures', () {
+    /// A fish of 40 by 24 pixels: a body, a tail, a fin and an eye socket.
+    void fish(Flut5Engine e, double x, double y, {double size = 1}) {
+      e.ellipse(x + 24 * size, y + 12 * size, 32 * size, 20 * size);
+      e.triangle(x, y, x, y + 24 * size, x + 14 * size, y + 12 * size);
+      e.triangle(
+        x + 20 * size,
+        y + 6 * size,
+        x + 30 * size,
+        y + 6 * size,
+        x + 22 * size,
+        y + 1 * size,
+      );
+      e.circle(x + 33 * size, y + 9 * size, 9 * size);
+    }
+
+    test('share one path', () async {
+      void draw(Flut5Engine e) => fish(e, 50, 40);
+      expect(_items(draw, pixelRatio: 2).single, isA<PathRenderItem>());
+      expect(await _drawn(draw, pixelRatio: 2), await _merged(draw));
+    });
+
+    test('are drawn one by one once they are large on the screen', () {
+      expect(
+        _items((e) => fish(e, 10, 10, size: 6), pixelRatio: 2),
+        unorderedEquals([
+          isA<EllipseRenderItem>(),
+          isA<PathRenderItem>(),
+          isA<PathRenderItem>(),
+          isA<CircleRenderItem>(),
+        ]),
+      );
+    });
+
+    test('are the smaller the finer the screen is', () {
+      void draw(Flut5Engine e) {
+        for (var i = 0; i < 5; i++) {
+          final x = 20.0 + i * 19, y = 20 + (i * 37) % 70.0;
+          e.triangle(x, y, x + 9, y + 2, x + 2, y + 11);
+        }
+      }
+
+      expect(_items(draw, pixelRatio: 1), hasLength(1));
+      expect(_items(draw, pixelRatio: 2), hasLength(1));
+      expect(_items(draw, pixelRatio: 4), hasLength(5));
+    });
+
+    test('may be long and narrow, up to what the GPU takes', () {
+      void draw(Flut5Engine e) {
+        for (var i = 0; i < 24; i++) {
+          final x = 4.0 + i * 13;
+          e.triangle(x, 20, x + 8, 22, x + 2, 31);
+        }
+      }
+
+      expect(_items(draw, pixelRatio: 3), hasLength(1));
+      expect(_items(draw, pixelRatio: 3.5), hasLength(24));
+    });
+
+    test('of many shapes are no larger than the GPU takes either', () {
+      void draw(Flut5Engine e) {
+        for (var i = 0; i < 60; i++) {
+          final x = 20.0 + (i * 37) % 131, y = 20.0 + (i * 53) % 127;
+          e.triangle(x, y, x + 8, y + 2, x + 2, y + 11);
+        }
+      }
+
+      expect(_items(draw, pixelRatio: 1.7), hasLength(1));
+      expect(_items(draw, pixelRatio: 2), hasLength(60));
+    });
+
+    test('keep to one call when that draws all of them', () {
+      expect(
+        _items((e) {
+          for (var i = 0; i < 6; i++) {
+            e.circle(20.0 + i * 9, 20 + (i * 7) % 30, 8);
+          }
+        }, pixelRatio: 2).single,
+        isA<CircleRunRenderItem>(),
+      );
+      expect(
+        _items((e) {
+          for (var i = 0; i < 6; i++) {
+            e.square(20.0 + i * 11, 20 + (i * 7) % 30, 8);
+          }
+        }, pixelRatio: 2).single,
+        isA<RectRunRenderItem>(),
+      );
+    });
+
+    test('of two simple shapes gain nothing from a path', () {
+      expect(
+        _items((e) {
+          e.circle(20, 20, 8);
+          e.circle(35, 24, 12);
+        }, pixelRatio: 2),
+        everyElement(isA<CircleRenderItem>()),
+      );
+    });
+
+    test('of many circles share a call for each size', () {
+      final items = _items((e) {
+        final random = math.Random(5);
+        for (var i = 0; i < 90; i++) {
+          e.circle(
+            20 + random.nextDouble() * 50,
+            20 + random.nextDouble() * 50,
+            3.0 + i % 3,
+          );
+        }
+      }, pixelRatio: 2);
+      expect(items, hasLength(3));
+      expect(items, everyElement(isA<CircleRunRenderItem>()));
+    });
+
+    void wing(Flut5Engine e, double x, double y) {
+      e.beginShape();
+      e.vertex(x, y);
+      e.bezierVertex(x + 14, y - 18, x + 30, y - 12, x + 34, y);
+      e.endShape(close: true);
+    }
+
+    test('join the path of a curve of their colour', () async {
+      void draw(Flut5Engine e) {
+        wing(e, 40, 60);
+        e.triangle(42, 62, 52, 62, 46, 74);
+        e.circle(64, 66, 7);
+      }
+
+      expect(_items(draw, pixelRatio: 2).single, isA<PathRenderItem>());
+      expect(await _drawn(draw, pixelRatio: 2), await _merged(draw));
+    });
+
+    test('stay out of a path that is far away', () {
+      expect(
+        _items((e) {
+          wing(e, 10, 30);
+          e.triangle(262, 202, 272, 202, 266, 214);
+          e.circle(284, 206, 7);
+        }, pixelRatio: 2),
+        hasLength(3),
+      );
+    });
+
+    test('are still blended one by one where they let light through', () {
+      expect(
+        _items((e) => fish(e, 50, 40), fill: _glass, pixelRatio: 2),
+        hasLength(4),
+      );
+    });
+
+    test('leave nothing behind for the shapes after them', () {
+      void scattered(Flut5Engine e) {
+        for (final s in _scattered(12)) {
+          e.rect(s.dx, s.dy, 5 + s.dx / 20, 5 + s.dy / 20);
+          e.triangle(s.dx, s.dy, s.dx + 9, s.dy + 2, s.dx + 1, s.dy + 8);
+        }
+      }
+
+      final alone = _items(scattered, pixelRatio: 2);
+      final items = _items((e) {
+        fish(e, 50, 40);
+        e.fill(const Color(0xFF20A0FF));
+        scattered(e);
+      }, pixelRatio: 2);
+      expect(items, hasLength(alone.length + 1));
+    });
+
+    test('know the pixel ratio of the display', () {
+      final e = Flut5Engine()..devicePixelRatio = 3;
+      expect(e.renderQueue.pixelRatio, 3);
+      expect(e.devicePixelRatio, 3);
     });
   });
 

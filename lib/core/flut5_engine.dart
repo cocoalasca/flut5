@@ -665,7 +665,8 @@ final class Flut5Engine()
   /// hosting widget's [MediaQuery] so the snapshot is captured at the
   /// physical resolution of the display, preserving anti-aliased edges
   /// when blitted back. Defaults to 1.0 before the first paint.
-  double devicePixelRatio = 1.0;
+  double get devicePixelRatio => renderQueue.pixelRatio;
+  set devicePixelRatio(double value) => renderQueue.pixelRatio = value;
 
   /// Whether the trail snapshot survives a canvas resize.
   ///

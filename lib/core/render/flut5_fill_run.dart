@@ -32,6 +32,10 @@ import 'items/flut5_turned_render_item.dart';
 /// coincide, as along a brush stroke of overlapping circles, the edge comes
 /// out heavier and less smooth. [findStructures] picks those shapes out, and
 /// they go into a path together as before.
+///
+/// One path is cheap, though, while its box is small. A few shapes that lie
+/// close together, such as the parts of a little figure, stay in one:
+/// [mergeIfSmall].
 class Flut5FillRun() {
   static const int _firstCapacity = 64;
 
@@ -91,6 +95,38 @@ class Flut5FillRun() {
   /// pixels on average, cost less in a path together.
   static const int _manyPolygons = 500;
   static const double _tinySide = 10;
+
+  // ── Small runs ────────────────────────────────────────────────────────
+
+  /// The browser's renderer draws a path with a box of at most 256 by 1024
+  /// device pixels, whichever way it lies, into a texture on the GPU that it
+  /// shares with other small paths. A larger one goes over the CPU and costs
+  /// 10 to 100 times as much. A few pixels are left for rounding.
+  static const double _smallShortSide = 250;
+  static const double _smallLongSide = 1000;
+
+  // What drawing costs on CanvasKit, in microseconds on an M3 Pro. Only how
+  // the numbers compare matters, and `--wasm` agrees on that.
+
+  /// A small path, whatever is in it.
+  static const double _pathCost = 4.2;
+
+  /// A shape in it.
+  static const double _pathShapeCost = 0.3;
+
+  /// A device pixel of its box. Twice what it takes, as the GPU of a phone or
+  /// an older laptop is slower by more than its CPU.
+  static const double _pathPixelCost = 0.00027;
+
+  /// A canvas call for one shape, or for many of one size.
+  static const double _callCost = 2;
+
+  /// A polygon by itself, which needs a path of its own.
+  static const double _polygonCost = 3.6;
+
+  /// More circles or rects than this are likely to have sizes in common, and
+  /// those share calls.
+  static const int _mostSizes = 32;
 
   // ── Shapes that stay in a path ────────────────────────────────────────
 
@@ -293,6 +329,92 @@ class Flut5FillRun() {
     }
     _polygonSideSum += right - left + bottom - top;
     _cornerEnds[_polygonCount++] = start + length;
+  }
+
+  // ── Merging a small run ───────────────────────────────────────────────
+
+  /// Picks out all shapes of an opaque run, and returns `true`, when they lie
+  /// so close together that one path costs less than drawing them one by one.
+  /// [pathBox] is the box of the shapes of the same paint that are in a path
+  /// already, which they would join, and [pixelRatio] the number of device
+  /// pixels in a logical one.
+  bool mergeIfSmall(Rect? pathBox, double pixelRatio) {
+    final shapes = _circleCount + _rectCount + _others.length + _polygonCount;
+    final calls =
+        _callsFor(_circleCount, oneSize: _oneRadius) +
+        _callsFor(_rectCount, oneSize: _oneWidth || _oneHeight) +
+        _others.length;
+    final saved =
+        calls * _callCost +
+        _polygonCount * _polygonCost -
+        shapes * _pathShapeCost -
+        (pathBox == null ? _pathCost : 0);
+    if (saved <= 0) return false;
+    final ownArea = pathBox == null ? 0.0 : pathBox.width * pathBox.height;
+    final pixels = pixelRatio * pixelRatio;
+    if (!_fits(
+      pathBox,
+      ownArea + saved / _pathPixelCost / pixels,
+      pixelRatio,
+    )) {
+      return false;
+    }
+    _circleMerges = _noMarks(_circleMerges, _circleCount)
+      ..fillRange(0, _circleCount, 1);
+    _mergingCircles = _circleCount;
+    _merges = _noMarks(_merges, shapes - _circleCount);
+    _mergeAll();
+    return true;
+  }
+
+  static int _callsFor(int count, {required bool oneSize}) =>
+      count > 0 && (oneSize || count > _mostSizes) ? 1 : count;
+
+  /// Whether the box around all shapes and [pathBox] is small enough to be
+  /// drawn as one path, and no larger than [mostArea].
+  bool _fits(Rect? pathBox, double mostArea, double pixelRatio) {
+    double left = double.infinity, top = double.infinity;
+    double right = double.negativeInfinity, bottom = double.negativeInfinity;
+    if (pathBox != null) {
+      left = pathBox.left;
+      top = pathBox.top;
+      right = pathBox.right;
+      bottom = pathBox.bottom;
+    }
+    final circles = _circles;
+    final firstRect = _circleCount;
+    final firstOther = firstRect + _rectCount;
+    final firstPolygon = firstOther + _others.length;
+    final count = firstPolygon + _polygonCount;
+    for (var i = 0; i < count; i++) {
+      if (i < firstRect) {
+        final at = i * _circleSize;
+        final x = circles[at], y = circles[at + 1], r = circles[at + 2];
+        _left = x - r;
+        _top = y - r;
+        _right = x + r;
+        _bottom = y + r;
+      } else if (i < firstOther) {
+        _placeRect(i - firstRect);
+      } else if (i < firstPolygon) {
+        _placeBox(_others[i - firstOther].bounds!);
+      } else {
+        _placePolygon(i - firstRect, i - firstPolygon);
+      }
+      if (_left < left) left = _left;
+      if (_top < top) top = _top;
+      if (_right > right) right = _right;
+      if (_bottom > bottom) bottom = _bottom;
+      final width = right - left, height = bottom - top;
+      final long = width > height ? width : height;
+      final short = width > height ? height : width;
+      if (short * pixelRatio > _smallShortSide ||
+          long * pixelRatio > _smallLongSide ||
+          width * height > mostArea) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // ── Finding structures ────────────────────────────────────────────────
