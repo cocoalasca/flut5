@@ -6490,10 +6490,6 @@ extension Flut5PaintCloner on Paint {
   }
 }
 
-/// Parked point or line batch kept open behind newer paint batches so
-/// non-overlapping multi-colour points and lines coalesce into one draw call
-/// per paint. Pooled across flushes so multi-colour point/line frames avoid
-/// per-flush object and typed-array churn.
 /// Counts, a stretch of tries at a time, how many of the points (or lines)
 /// that tried to go back into the open batch of their colour did.
 ///
@@ -6600,6 +6596,10 @@ class _FillStrokeWidths() {
   }
 }
 
+/// Parked point or line batch kept open behind newer paint batches so
+/// non-overlapping multi-colour points and lines coalesce into one draw call
+/// per paint. Pooled across flushes so multi-colour point/line frames avoid
+/// per-flush object and typed-array churn.
 class _OpenCoordBatch() {
   Paint? paint;
   Flut5ShadowSpec? shadow;
