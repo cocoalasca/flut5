@@ -143,7 +143,26 @@ class Flut5RenderQueue() {
   int _fruitlessLineOpenings = 0;
   int _restingLinePaintChanges = 0;
 
-  static const int _mostOpenCoordBatches = 64;
+  // How many point (or line) batches stay open behind the newest one before
+  // all of them are drawn and batching starts afresh: [_leastOpenCoordBatches]
+  // or [_openCoordBatchesPerPaint] for every paint that has a batch open,
+  // whichever is more.
+  //
+  // Drawing them all is what a sketch of a few colours whose lines cross a
+  // lot is best served by: what is drawn no longer stands between a new line
+  // and its colour's batch. A sketch that goes through dozens of colours and
+  // weights in turn needs room for all of them instead, or every colour's
+  // batch is closed each time the limit comes up (measured: 20,000 points
+  // in 96 styles took 12,300 calls with room for 64, and 2,200 with room
+  // for four per style).
+  static const int _leastOpenCoordBatches = 64;
+  static const int _openCoordBatchesPerPaint = 4;
+
+  // Openings in a row that no later point (or line) joined before batching
+  // across colours rests for [_restingCoordPaintChangeCount] paint changes:
+  // a sketch that never repeats a colour pays for the overlap checks and
+  // gets nothing back.
+  static const int _fruitlessCoordOpeningsLimit = 64;
   static const int _restingCoordPaintChangeCount = 1024;
 
   // ── Pending dynamic text (coalesced into drawRawAtlas batches) ────────
@@ -1882,6 +1901,11 @@ class Flut5RenderQueue() {
       !_plainPaint(paint) ||
       (!opaque && _activeShadow != null);
 
+  /// How many point (or line) batches may stay open while [paintCount]
+  /// paints have one.
+  static int _openCoordBatchLimit(int paintCount) =>
+      math.max(_leastOpenCoordBatches, paintCount * _openCoordBatchesPerPaint);
+
   static double _pointPad(Paint paint) =>
       _apartClearance + paint.strokeWidth * 0.5 * math.sqrt2;
 
@@ -2010,13 +2034,13 @@ class Flut5RenderQueue() {
       return true;
     }
 
-    if (++_fruitlessPointOpenings > _mostOpenCoordBatches) {
+    if (++_fruitlessPointOpenings > _fruitlessCoordOpeningsLimit) {
       _fruitlessPointOpenings = 0;
       _restingPointPaintChanges = _restingCoordPaintChangeCount;
       _flushPoints();
       return false;
     }
-    if (newest + 1 >= _mostOpenCoordBatches) {
+    if (newest + 1 >= _openCoordBatchLimit(_openPointBatchOfPaint.length)) {
       _flushPoints();
       return false;
     }
@@ -2204,13 +2228,13 @@ class Flut5RenderQueue() {
       return true;
     }
 
-    if (++_fruitlessLineOpenings > _mostOpenCoordBatches) {
+    if (++_fruitlessLineOpenings > _fruitlessCoordOpeningsLimit) {
       _fruitlessLineOpenings = 0;
       _restingLinePaintChanges = _restingCoordPaintChangeCount;
       _flushLines();
       return false;
     }
-    if (newest + 1 >= _mostOpenCoordBatches) {
+    if (newest + 1 >= _openCoordBatchLimit(_openLineBatchOfPaint.length)) {
       _flushLines();
       return false;
     }
