@@ -52,23 +52,39 @@ Future<_Drawing> _draw(
   return _Drawing(bytes, items);
 }
 
-/// How far a channel may be off the picture compared with. Nothing in a
-/// browser, where a round point is the very draw a circle is. The software
-/// renderer of `flutter test` gives a few edge pixels of a point a shade
-/// more or less than those of a circle; circles drawn in the wrong order
-/// differ by whole colours, far beyond this.
-const int _shadeTolerance = kIsWeb ? 0 : 2;
+/// How far a channel may be off the picture compared with, on the VM. The
+/// software renderer of `flutter test` gives a few edge pixels of a point a
+/// shade more or less than those of a circle; circles drawn in the wrong
+/// order differ by whole colours, far beyond this.
+const int _vmShadeTolerance = 2;
+
+/// How many pixels may differ in a browser, where a round point is the very
+/// draw a circle is. Its renderer groups dots that reach it in one call, and
+/// what else the frame holds decides how: a pixel on the edge of a dot was
+/// seen to come out one shade different once more dots shared a call. That
+/// every circle comes after all it lies on is checked by itself
+/// ([_expectOverlapsInOrder]).
+const int _webStrayPixels = 4;
 
 void _expectSamePixels(Uint8List pixels, Uint8List expected) {
-  if (_shadeTolerance == 0) {
-    expect(pixels, expected);
-    return;
-  }
   var worst = 0;
-  for (var i = 0; i < expected.length; i++) {
-    worst = math.max(worst, (pixels[i] - expected[i]).abs());
+  var differing = 0;
+  for (var offset = 0; offset < expected.length; offset += 4) {
+    var off = 0;
+    for (var channel = 0; channel < 4; channel++) {
+      off = math.max(
+        off,
+        (pixels[offset + channel] - expected[offset + channel]).abs(),
+      );
+    }
+    if (off > 0) differing++;
+    worst = math.max(worst, off);
   }
-  expect(worst, lessThanOrEqualTo(_shadeTolerance));
+  if (kIsWeb) {
+    expect(differing, lessThanOrEqualTo(_webStrayPixels));
+  } else {
+    expect(worst, lessThanOrEqualTo(_vmShadeTolerance));
+  }
 }
 
 /// Expects [scene] to give the picture it gave before circles could join

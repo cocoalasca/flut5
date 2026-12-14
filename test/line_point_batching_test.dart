@@ -65,6 +65,14 @@ Future<int> _expectSamePicture(_Scene scene, {int strayPixels = 0}) async {
 /// and with the other caps not a single pixel may differ.
 const int _roundCapStrayPixels = kIsWeb ? 4 : 0;
 
+/// How many pixels of a picture of dots may differ in the browser. Its
+/// renderer groups dots that reach it in one call, and what else the frame
+/// holds decides how: a pixel on the edge of a dot was seen to come out one
+/// shade different once more dots shared a call, with every pair of dots
+/// that touch still in the order of the sketch. The software renderer of the
+/// VM knows no such thing, and there not a pixel may differ.
+const int _dotStrayPixels = kIsWeb ? 4 : 0;
+
 List<Color> _palette(int size) => [
   for (var i = 0; i < size; i++)
     HSVColor.fromAHSV(1, i * 360 / size, 0.7, 0.9).toColor(),
@@ -348,7 +356,7 @@ void main() {
             e.point(rng.nextDouble() * _width, rng.nextDouble() * _height);
             drawn();
           }
-        });
+        }, strayPixels: _dotStrayPixels);
         // 120 styles: with room for 64 batches only, nearly every point was a
         // call of its own.
         expect(items, lessThan(1500));
@@ -365,7 +373,7 @@ void main() {
           e.point(rng.nextDouble() * _width, rng.nextDouble() * _height);
           drawn();
         }
-      });
+      }, strayPixels: _dotStrayPixels);
       expect(items, lessThan(2400));
     });
 

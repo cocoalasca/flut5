@@ -1907,8 +1907,13 @@ class Flut5RenderQueue() {
   static int _openCoordBatchLimit(int paintCount) =>
       math.max(_leastOpenCoordBatches, paintCount * _openCoordBatchesPerPaint);
 
+  /// How far a point of [paint] reaches from its centre, with the clearance
+  /// two points need to count as apart: half its width if it is round, and
+  /// as far as its corners if it is not.
   static double _pointPad(Paint paint) =>
-      _apartClearance + paint.strokeWidth * 0.5 * math.sqrt2;
+      _apartClearance +
+      paint.strokeWidth *
+          (paint.strokeCap == StrokeCap.round ? 0.5 : 0.5 * math.sqrt2);
 
   static double _linePad(Paint stroke) =>
       _apartClearance + flut5StrokeReach(stroke, stroke.strokeWidth);
