@@ -9,11 +9,13 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Everything a sketch draws blends with what was drawn before it, in the mode
-/// it was drawn with, whatever stands in for a slow mode.
+/// Everything a sketch draws blends with all that was drawn before it, in the
+/// mode it was drawn with, however many things one call draws and whatever
+/// stands in for a slow mode.
 ///
-/// `flutter test` blends on the CPU. Run this file with `--enable-impeller` and
-/// with `--platform chrome` too.
+/// `flutter test` blends on the CPU, where engines do all of this by
+/// themselves. The bugs were on GPUs, so run this file with `--enable-impeller`
+/// and with `--platform chrome` too.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -101,12 +103,22 @@ void main() {
       outlined(e, own(i), 30);
       e.point(x, y);
     },
+    'dots of one colour': (e, i, x, y) {
+      outlined(e, oneColor, 30);
+      e.point(x, y);
+    },
+    'images': (e, i, x, y) => e.image(sprite, x - 12, y - 12),
     'turned images': (e, i, x, y) {
       e.push();
       e.translate(x, y);
       e.rotate(i * .4);
       e.image(sprite, -18, -18, 36, 36);
       e.pop();
+    },
+    'tinted images': (e, i, x, y) {
+      e.tint(own(i));
+      e.image(sprite, x - 12, y - 12);
+      e.noTint();
     },
     'text': (e, i, x, y) {
       filled(e, own(i));
@@ -343,6 +355,40 @@ void main() {
         expect(lineOf(.6), [
           impeller ? BlendMode.multiply : BlendMode.modulate,
         ]);
+      });
+
+      test('images that overlap get calls of their own', () {
+        int calls(BlendMode mode, double step) => _modes((e) {
+          e.background(200);
+          e.blendMode(mode);
+          for (var i = 0; i < 6; i++) {
+            e.image(sprite, i * step, 10);
+          }
+        }).length;
+        for (final mode in [BlendMode.darken, BlendMode.difference]) {
+          expect(calls(mode, 5), 6, reason: '$mode, overlapping');
+          expect(calls(mode, 30), 1, reason: '$mode, side by side');
+        }
+        // Skia multiplies by one after the other within a call.
+        expect(calls(BlendMode.multiply, 5), impeller ? 6 : 1);
+        expect(calls(BlendMode.srcOver, 5), 1);
+        expect(calls(BlendMode.plus, 5), 1);
+      });
+
+      test('dots that overlap get calls of their own where they need it', () {
+        int calls(BlendMode mode, double step) => _modes((e) {
+          e.background(200);
+          e.blendMode(mode);
+          e.stroke(oneColor);
+          e.strokeWeight(20);
+          for (var i = 0; i < 6; i++) {
+            e.point(i * step, 10);
+          }
+        }).length;
+        expect(calls(BlendMode.darken, 5), 6);
+        expect(calls(BlendMode.darken, 30), 1);
+        expect(calls(BlendMode.multiply, 5), 1);
+        expect(calls(BlendMode.plus, 5), 1);
       });
 
       test('a mitred outline keeps its tips', () {

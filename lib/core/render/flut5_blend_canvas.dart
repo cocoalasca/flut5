@@ -6,17 +6,23 @@ import 'package:flutter/widgets.dart';
 
 import '../../text/flut5_glyph_tint.dart';
 import 'flut5_blend_modes.dart';
+import 'flut5_overlap_index.dart';
 import 'flut5_soft_fill.dart';
 
-/// The canvas for a frame with blend modes that engines are slow at.
+/// The canvas for a frame with blend modes that engines are slow at or get
+/// wrong.
 ///
 /// The GPU blends in some modes by itself. For the others the engine has to
 /// look up what is on the canvas: in a browser it copies that before every
-/// call, and Impeller draws every call into a picture of its own first. That
-/// takes ten times as long as the call itself: 0.04 ms in a browser, 0.024 ms
-/// on Metal. But [BlendMode.multiply] and, on an opaque canvas,
-/// [BlendMode.screen] come out the same in modes the GPU knows, see
-/// [_multiply] and [_screen].
+/// call, and Impeller draws every call into a picture of its own first.
+///
+/// * That takes ten times as long as the call itself: 0.04 ms in a browser,
+///   0.024 ms on Metal. But [BlendMode.multiply] and, on an opaque canvas,
+///   [BlendMode.screen] come out the same in modes the GPU knows, see
+///   [_multiply] and [_screen].
+/// * What overlaps within one call isn't blended with each other, only with
+///   what was there before. So dots, lines and sprites that overlap get calls
+///   of their own, see [_drawApart].
 class Flut5BlendCanvas._(
   final Canvas _canvas, {
 
@@ -237,24 +243,78 @@ class Flut5BlendCanvas._(
     ]);
   }
 
-  @override
-  void drawPoints(ui.PointMode pointMode, List<Offset> points, Paint paint) {
-    final coordinates = Float32List(points.length * 2);
-    for (var i = 0; i < points.length; i++) {
-      coordinates[i * 2] = points[i].dx;
-      coordinates[i * 2 + 1] = points[i].dy;
-    }
-    drawRawPoints(pointMode, coordinates, paint);
+  // ── Several things in one call ────────────────────────────────────────
+
+  final Flut5OverlapIndex _drawn = Flut5OverlapIndex();
+
+  /// Whether what overlaps within one call with [paint] isn't blended with each
+  /// other.
+  bool _blendsOnce(Paint paint) {
+    final mode = paint.blendMode;
+    final last = _isImpeller ? _lastOnImpeller : _lastOnSkia;
+    if (mode.index <= last.index) return false;
+    // [_multiply] then is one call that multiplies by one after the other.
+    return mode != BlendMode.multiply ||
+        !_backdrop.isCovered ||
+        !_takesFilter(paint);
   }
 
-  // Things that overlap within one call would have to be drawn one after the
-  // other, so calls with several keep the engine's mode.
+  /// Has [draw] draw [count] things from one to another in as many calls as it
+  /// takes for none to overlap within a call.
+  void _drawApart(
+    int count,
+    Rect Function(int index) boxOf,
+    void Function(int from, int to) draw,
+  ) {
+    _drawn.clear();
+    var from = 0;
+    for (var i = 0; i < count; i++) {
+      final Rect(:left, :top, :right, :bottom) = boxOf(i);
+      if (_drawn.overlaps(left, top, right, bottom)) {
+        draw(from, i);
+        _drawn.clear();
+        from = i;
+      }
+      _drawn.add(left, top, right, bottom);
+    }
+    draw(from, count);
+  }
 
   @override
   void drawRawPoints(ui.PointMode pointMode, Float32List points, Paint paint) {
-    void draw(Paint paint) => _canvas.drawRawPoints(pointMode, points, paint);
-    final isOne = points.length <= (pointMode == ui.PointMode.points ? 2 : 4);
-    isOne ? _draw(paint, draw) : draw(paint);
+    final isDots = pointMode == ui.PointMode.points;
+    final length = isDots ? 2 : 4;
+    final count = points.length ~/ length;
+    if (count < 2 || pointMode == ui.PointMode.polygon || !_blendsOnce(paint)) {
+      _draw(paint, (paint) {
+        _canvas.drawRawPoints(pointMode, points, paint);
+      });
+      return;
+    }
+    // As far as the corners of a square cap, if the line is turned, and a pixel
+    // more for a smooth edge.
+    final isSquare = !isDots && paint.strokeCap == StrokeCap.square;
+    final reach = paint.strokeWidth * (isSquare ? math.sqrt1_2 : .5) + 1;
+    _drawApart(
+      count,
+      (index) {
+        final at = index * length;
+        return Rect.fromPoints(
+          Offset(points[at], points[at + 1]),
+          Offset(points[at + length - 2], points[at + length - 1]),
+        ).inflate(reach);
+      },
+      (from, to) {
+        final part = Float32List.sublistView(
+          points,
+          from * length,
+          to * length,
+        );
+        _draw(paint, (paint) {
+          _canvas.drawRawPoints(pointMode, part, paint);
+        });
+      },
+    );
   }
 
   @override
@@ -267,17 +327,66 @@ class Flut5BlendCanvas._(
     Rect? cullRect,
     Paint paint,
   ) {
-    void draw(Paint paint) => _canvas.drawRawAtlas(
-      atlas,
-      rstTransforms,
-      rects,
-      colors,
-      blendMode,
-      cullRect,
-      paint,
-    );
-    rects.length <= 4 && !_isImpeller ? _draw(paint, draw) : draw(paint);
+    void draw(int from, int to) {
+      final transforms = Float32List.sublistView(
+        rstTransforms,
+        from * 4,
+        to * 4,
+      );
+      final sources = Float32List.sublistView(rects, from * 4, to * 4);
+      final tints = colors == null
+          ? null
+          : Int32List.sublistView(colors, from, to);
+      void call(Paint paint) => _canvas.drawRawAtlas(
+        atlas,
+        transforms,
+        sources,
+        tints,
+        blendMode,
+        cullRect,
+        paint,
+      );
+      // Impeller would filter all of the sprites as one picture.
+      _isImpeller ? call(paint) : _draw(paint, call);
+    }
+
+    final count = rects.length ~/ 4;
+    final blendsOnce = _isImpeller
+        ? paint.blendMode.index > _lastOnImpeller.index
+        : _blendsOnce(paint);
+    if (count < 2 || !blendsOnce) {
+      draw(0, count);
+      return;
+    }
+    _drawApart(count, (index) {
+      final at = index * 4;
+      final cos = rstTransforms[at], sin = rstTransforms[at + 1];
+      final x = rstTransforms[at + 2], y = rstTransforms[at + 3];
+      final width = rects[at + 2] - rects[at];
+      final height = rects[at + 3] - rects[at + 1];
+      // From the corner at x, y along both sides.
+      final right = cos * width, down = sin * width;
+      final left = -sin * height, below = cos * height;
+      return Rect.fromLTRB(
+        x + math.min(0, right) + math.min(0, left) - 1,
+        y + math.min(0, down) + math.min(0, below) - 1,
+        x + math.max(0, right) + math.max(0, left) + 1,
+        y + math.max(0, down) + math.max(0, below) + 1,
+      );
+    }, draw);
   }
+
+  @override
+  void drawPoints(ui.PointMode pointMode, List<Offset> points, Paint paint) {
+    final coordinates = Float32List(points.length * 2);
+    for (var i = 0; i < points.length; i++) {
+      coordinates[i * 2] = points[i].dx;
+      coordinates[i * 2 + 1] = points[i].dy;
+    }
+    drawRawPoints(pointMode, coordinates, paint);
+  }
+
+  // ── One thing in one call ─────────────────────────────────────────────
 
   @override
   void drawPaint(Paint paint) => _draw(paint, _canvas.drawPaint);
