@@ -281,6 +281,27 @@ void main() {
     });
 
     test(
+      'see-through, in a long cycle of colours, batch where clear',
+      () async {
+        final wheel = [
+          for (final colour in _palette(200)) colour.withValues(alpha: 0.6),
+        ];
+        final items = await _expectSamePicture((e, drawn) {
+          final rng = math.Random(19);
+          for (var i = 0; i < 2000; i++) {
+            final x = rng.nextDouble() * _width, y = rng.nextDouble() * _height;
+            final angle = rng.nextDouble() * math.pi;
+            e.stroke(wheel[i % 200]);
+            e.strokeWeight(1.0 + i % 2);
+            e.line(x, y, x + math.cos(angle) * 9, y + math.sin(angle) * 9);
+            drawn();
+          }
+        });
+        expect(items, lessThan(1500));
+      },
+    );
+
+    test(
       'a branching tree takes far fewer items than it has branches',
       () async {
         final colours = _palette(9);
@@ -333,6 +354,20 @@ void main() {
         expect(items, lessThan(1500));
       },
     );
+
+    test('a wheel of hues taken in turn batches once it comes round', () async {
+      final wheel = _palette(360);
+      final items = await _expectSamePicture((e, drawn) {
+        final rng = math.Random(17);
+        e.strokeWeight(2);
+        for (var i = 0; i < 3600; i++) {
+          e.stroke(wheel[i % 360]);
+          e.point(rng.nextDouble() * _width, rng.nextDouble() * _height);
+          drawn();
+        }
+      });
+      expect(items, lessThan(2400));
+    });
 
     test('a colour of its own per point still draws every point', () async {
       final items = await _expectSamePicture((e, drawn) {
