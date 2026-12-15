@@ -223,7 +223,8 @@ You asked for these parts in particular. I measured each on the current code.
 - **Text drawing and the glyph cache, trails, images and pixels, containers
   with scroll and clip, events and the frame loop:** nothing new found. The
   glyph cache still shares its pictures across line heights and letter
-  spacings.
+  spacings. For images this held for a few different ones only, see
+  "Added on 15 December".
 - **A ray scene whose walls cross the whole canvas** stays at about 1 µs per
   ray: every box covers everything there, so there is nothing to skip.
 
@@ -313,6 +314,70 @@ Yes, apart from the stray pixels listed here. None of them can be seen.
   13 % slower. A share of hits decides now.
 - **Handing every single circle to the point batches:** mixed scenes got up to
   8 % slower. Only circles that follow circles go there.
+
+## Added on 15 December: many different images
+
+The scenes of this pass draw thousands of images, but from 4 files. Three new
+scenes draw from many: a map of 2,560 touching tiles from 80 images, 2,000
+moving sprites from 100 images, and a wall of 120 large pictures, each drawn
+once. Measured on Chrome 159, three rounds per version in turn, frames per
+second before (`d89c1c7`) and after:
+
+| | Web debug | CanvasKit | `--wasm` | macOS |
+| --- | --- | --- | --- | --- |
+| Tile map, 80 images | 20 → 194 | 22 → 459 | 30 → 100 | 120 → 120 |
+| 2,000 sprites, 100 images | 90 → 148 | 129 → 287 | 108 → 103 ¹ | 120 → 120 |
+| 120 large pictures | 429 → 436 | 1,012 → 972 ² | 107 → 107 | 120 → 120 |
+
+- ¹ The display sets the pace here. The work per frame fell from 7.4 to
+  4.0 ms, and the longest gap between two frames is the same.
+- ² Spread between rounds: 927 to 1,024 before, 740 to 984 after, for the same
+  calls and the same build and raster times.
+
+**What was slow:**
+
+- Only 32 images could have a batch open, and batching rested after 33 misses
+  in a row. So a sketch that takes more images than that in turn drew every
+  one in a call of its own.
+- Images had to keep 1.5 px apart to share a call. The tiles of a map touch.
+- Chrome's renderer (Skia) chains images that are drawn one by one when they
+  lie on whole pixels and are not scaled down, and walks the chain for each
+  one that follows (`TextureOp::onCombineIfPossible`, 92 % of the profile). The
+  cost grows with the square of their number: 320 tiles took 1.1 ms to render,
+  640 took 3.1, 1,280 took 9.2 and 2,560 took 42.
+
+**What changed:**
+
+- Room for four batches per image in use, at least 32, and the same tally of
+  joins that points and lines have decides when to rest. The sprites go from
+  2,001 to 593 calls.
+- Upright images are measured by the screen pixels they touch, by the rule the
+  cells of a grid have. The map goes from 2,561 to 66 calls. Where tiles do
+  not meet on whole pixels, the ones that share a pixel keep their order; such
+  a map goes from 66 to 129 fps on CanvasKit.
+
+**What it costs:** about 0.1 ms per frame for 2,000 images from 4 files.
+Images that can share nothing (2,000 different ones, or all on top of each
+other) are level.
+
+**Is the picture the same?** The order is. With every image drawn singly in
+both versions, so that only the order could differ, 87 frames on CanvasKit
+match to 2 of 255. As the library draws them, 262 of 280 frames are identical.
+The others differ in the edges of images that now share a call: an image alone
+in its call gets a soft edge where it ends between two pixels, one in a batch a
+crisp one. It has always been so, and which image gets which edge shifts with
+what shares a call. The lines are one pixel wide and don't show in crops
+enlarged six times. Such edges aren't new in motion either, but a slowly
+moving image with opaque edges is where they would show first. On macOS 68 of
+74 frames are identical, and only one of the others differs by more than 1.5 of
+255.
+
+**Tests:** `test/many_images_batching_test.dart` checks which images share a
+call and, pair by pair, that all others keep their order. 1,621 tests pass on
+the VM and 1,605 on Impeller.
+
+**Left as it is:** an image and a shape or a text drawn in turn still end each
+other's batches.
 
 ## Next steps
 
