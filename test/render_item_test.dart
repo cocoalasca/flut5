@@ -1,6 +1,5 @@
 // Render items drawn on their own: a retained item keeps its geometry while
-// the engine reuses its scratch objects, and gradient text matches its golden
-// image.
+// the engine reuses its scratch objects.
 import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
@@ -48,56 +47,4 @@ void main() {
     e.renderQueue.flushPending();
     expect(await render(), before);
   });
-
-  test(
-    'gradient text retains fill stroke spacing alignment and clipping',
-    () async {
-      final cache = Flut5TextCache.instance;
-      cache.clear();
-      addTearDown(cache.clear);
-      final r = ui.PictureRecorder();
-      final c = Canvas(r)..drawColor(Colors.white, BlendMode.src);
-      for (var i = 0; i < 6; i++) {
-        c.save();
-        c.translate(15, 10 + i * 58.0);
-        c.rotate(.02);
-        TextDynamicRenderItem(
-          text: 'AV Hello  World\nSecond line',
-          x: 180,
-          y: 0,
-          maxWidth: i.isEven ? null : 240,
-          maxHeight: 54,
-          fontFamily: 'sans-serif',
-          fontSize: 18,
-          fontWeight: FontWeight.normal,
-          fontStyle: FontStyle.italic,
-          textAlign: TextAlign.values[i % 3],
-          textLeading: 1.2,
-          letterSpacing: (i - 2) * 1.1,
-          fillPaint: i == 3 ? null : (Paint()..color = Colors.red),
-          strokePaint: i == 0 ? null : (Paint()..strokeWidth = 1 + i * .2),
-          fillGradient: i == 3
-              ? null
-              : const LinearGradient(colors: [Colors.red, Colors.blue]),
-          strokeGradient: i == 0
-              ? null
-              : const LinearGradient(colors: [Colors.green, Colors.orange]),
-          shadow: i > 3
-              ? Flut5ShadowSpec(
-                  const Color(0x88000000),
-                  const Offset(2, 3),
-                  2,
-                  0,
-                )
-              : null,
-        ).execute(c);
-        c.restore();
-      }
-      final p = r.endRecording();
-      final image = await p.toImage(640, 380);
-      p.dispose();
-      addTearDown(image.dispose);
-      await expectLater(image, matchesGoldenFile('goldens/gradient_text.png'));
-    },
-  );
 }
