@@ -1,3 +1,6 @@
+// Pins what the engine's optimizations must keep unchanged: paint and glyph
+// caches, open batches, image tinting and atlases, the physics broadphase,
+// ray scenes, the quadtree, noise, steering and the frame loop.
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -130,7 +133,7 @@ class _ForwarderSmokeHelper(Flut5Engine engine) extends Flut5 {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Phase 1 — Stroke cache, open batching & transforms', () {
+  group('Stroke cache, open batching & transforms', () {
     test('stroke paint snapshots reuse identical instances across swaps', () {
       final e = Flut5Engine()..strokeWeight(3);
       e.stroke(Colors.red);
@@ -299,7 +302,7 @@ void main() {
     });
   });
 
-  group('Phase 2 — Dynamic text glyph atlas & batching', () {
+  group('Dynamic text glyph atlas & batching', () {
     final cache = Flut5TextCache.instance;
     setUp(cache.clear);
     tearDown(cache.clear);
@@ -442,7 +445,7 @@ void main() {
     });
   });
 
-  group('Phase 3 — Image tinting, filter quality & open image batching', () {
+  group('Image tinting, filter quality & open image batching', () {
     late ui.Image imgA;
     late ui.Image imgB;
 
@@ -583,7 +586,7 @@ void main() {
     });
   });
 
-  group('Phase 4 — Physics broadphase, static particles & caches', () {
+  group('Physics broadphase, static particles & caches', () {
     test('particle spatial hash handles extreme outlier without losing collisions', () {
       // 1) Isolated colliding pairs inside a 60-particle scene match bit-for-bit
       //    whether or not an extreme outlier triggers spatial hashing.
@@ -719,7 +722,7 @@ void main() {
     });
   });
 
-  group('Phase 5 — Ray scene BVH, quadtree, noise, steering & loop control', () {
+  group('Ray scene BVH, quadtree, noise, steering & loop control', () {
     test('Flut5RayScene matches brute-force castRayClosest on 200 random walls', () {
       final rng = math.Random(42);
       final walls = [
@@ -1005,7 +1008,7 @@ void main() {
     });
   });
 
-  group('Wave 2 — Optional optimizations', () {
+  group('Sprite atlases, text caches, physics extras & pooled quadtree', () {
     final cache = Flut5TextCache.instance;
 
     setUp(cache.clear);

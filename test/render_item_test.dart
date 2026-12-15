@@ -1,3 +1,6 @@
+// Render items drawn on their own: a retained item keeps its geometry while
+// the engine reuses its scratch objects, and gradient text matches its golden
+// image.
 import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
@@ -94,10 +97,7 @@ void main() {
       final image = await p.toImage(640, 380);
       p.dispose();
       addTearDown(image.dispose);
-      await expectLater(
-        image,
-        matchesGoldenFile('goldens/performance_gradient_text.png'),
-      );
+      await expectLater(image, matchesGoldenFile('goldens/gradient_text.png'));
     },
   );
 }
