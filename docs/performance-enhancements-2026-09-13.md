@@ -42,10 +42,14 @@ establish a gain. An initial all-atlas rotated-sprite experiment recorded much
 faster but was not retained because of its edge-rendering differences. The
 numbers above measure the retained renderer that preserves those edges.
 
-Reproduce with:
+These numbers came from `test/performance_enhancements_benchmark_test.dart`.
+That file was removed on 14 December 2026, because it never ran in a normal
+test run; it is in the git history up to `f355c98`. The harness in `bench/`
+measures real builds now, see
+[performance-pass-3-2026-12-14.md](performance-pass-3-2026-12-14.md):
 
 ```sh
-flutter test test/performance_enhancements_benchmark_test.dart --run-skipped
+node bench/run.mjs --mode=web_profile_canvaskit
 ```
 
 Validation

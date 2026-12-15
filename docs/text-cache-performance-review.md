@@ -68,11 +68,13 @@ The last two observations were not changed in this optimization. They do not
 affect the fixed-font, fixed-DPR spacing workload, and need their own cache
 invalidation/residency design rather than an arbitrary reduction of limits.
 
-Reproduce CPU measurements with
-[text_cache_benchmark_test.dart](../test/text_cache_benchmark_test.dart):
+The CPU measurements came from `test/text_cache_benchmark_test.dart`. That
+file was removed on 14 December 2026, because it never ran in a normal test
+run; it is in the git history up to `f355c98`. Text is measured in real builds
+now, see [performance-pass-3-2026-12-14.md](performance-pass-3-2026-12-14.md):
 
 ```sh
-flutter test test/text_cache_benchmark_test.dart --run-skipped
+node bench/run.mjs --mode=web_profile_canvaskit --scenarios=text_stress_600,counter_texts_500,demo7_chars_1000
 ```
 
 Rendering checks are in

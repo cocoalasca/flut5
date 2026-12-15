@@ -74,13 +74,13 @@ help sparse sketches, but must correctly preserve old trails, full-canvas
 fades, transforms, clips, resize behavior, and blending. That is a separate
 feature, not a proven drop-in optimization.
 
-Reproduce the isolated experiments with
-[trail_capture_benchmark_test.dart](../test/trail_capture_benchmark_test.dart):
+The isolated experiments ran in `test/trail_capture_benchmark_test.dart`. That
+file was removed on 14 December 2026, because it never ran in a normal test
+run; it is in the git history up to `f355c98`. Trails are measured in real
+builds now, see [performance-pass-3-2026-12-14.md](performance-pass-3-2026-12-14.md):
 
 ```sh
-flutter test test/trail_capture_benchmark_test.dart --run-skipped
-flutter test test/trail_capture_benchmark_test.dart --platform chrome --run-skipped
-flutter test test/trail_capture_benchmark_test.dart --platform chrome --wasm --run-skipped
+node bench/run.mjs --mode=web_profile_canvaskit --scenarios=demo7_chars_1000,mixed_trail_3000,demo8_trail_arcs
 ```
 
 SDK source inspected: `engine/src/flutter/lib/web_ui/lib/src/engine/canvaskit/picture.dart`

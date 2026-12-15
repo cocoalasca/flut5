@@ -81,12 +81,15 @@ Decisions about further changes
   did not establish a useful gain from replacing them or adding bookkeeping
   to every queue mutation.
 
-Reproduce the CPU workloads with:
+The CPU workloads ran in `test/render_pipeline_benchmark_test.dart`,
+`test/image_atlas_benchmark_test.dart` and `test/text_cache_benchmark_test.dart`.
+Those files were removed on 14 December 2026, because they never ran in a
+normal test run; they are in the git history up to `f355c98`. The harness in
+`bench/` measures real builds now, see
+[performance-pass-3-2026-12-14.md](performance-pass-3-2026-12-14.md):
 
 ```sh
-flutter test test/render_pipeline_benchmark_test.dart --run-skipped
-flutter test test/image_atlas_benchmark_test.dart --run-skipped
-flutter test test/text_cache_benchmark_test.dart --run-skipped
+node bench/run.mjs --mode=web_profile_canvaskit
 ```
 
 Device FPS, mobile GPU performance, and maximum sustainable trail resolution
