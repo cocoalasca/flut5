@@ -1,8 +1,9 @@
 /// Counts, a stretch of tries at a time, how many of the points, lines,
 /// circles or rects that tried to go back into the open batch of their
 /// colour did, and says how long batching across colours should rest when
-/// hardly any did. The render queue keeps one for its point batches and one
-/// for its line batches.
+/// hardly any did. The render queue keeps one for its point batches, one
+/// for its line batches and one for its image batches, where the picture an
+/// image draws takes the place of the colour.
 ///
 /// A stretch is long enough to outlast a cycle of colours: a wheel of 360
 /// hues taken in turn fails 360 times in a row before its first colour comes

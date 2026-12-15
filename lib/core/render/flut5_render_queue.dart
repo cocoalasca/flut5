@@ -213,7 +213,7 @@ class Flut5RenderQueue() {
   int _lastIntFrameArena = 0;
 
   static const int _maxPooledCoordBatches = 64;
-  static const int _maxPooledImageBatches = 32;
+  static const int _maxPooledImageBatches = 512;
   final List<_OpenCoordBatch> _coordBatchPool = [];
   final List<_OpenImageBatch> _imageBatchPool = [];
 
@@ -621,10 +621,24 @@ class Flut5RenderQueue() {
   final Flut5OverlapIndex _laterImageBoxes = Flut5OverlapIndex();
   Float64List _newestAtlasBoxes = Float64List(32);
   int _newestAtlasBoxCount = 0;
-  int _fruitlessImageOpenings = 0;
+  final Flut5JoinTally _imageJoinTally = Flut5JoinTally();
   int _restingImageChanges = 0;
-  static const int _mostOpenImageBatches = 32;
-  static const int _restingImageChangeCount = 512;
+
+  // How many image batches stay open behind the newest one before all of
+  // them are drawn and batching starts afresh: [_leastOpenImageBatches] or
+  // [_openBatchesPerImage] for every image that has a batch open, whichever
+  // is more, for the reasons given at [_leastOpenCoordBatches]. A map or a
+  // crowd of sprites drawn from a hundred files needs room for all of them
+  // (measured in Chrome: 2,000 sprites from 100 images took 2,001 calls with
+  // room for 32, and 593 with this). The few images of most sketches are
+  // better off with less room than points have: 2,000 large sprites of two
+  // images took 362 calls with room for 32 and 460 with room for 64.
+  //
+  // It matters most in Chrome, whose renderer chains images drawn one by one
+  // and walks the chain for each that follows: 2,560 map tiles took 41 ms to
+  // render as calls of their own, and 0.5 ms as 66 calls.
+  static const int _leastOpenImageBatches = 32;
+  static const int _openBatchesPerImage = 4;
 
   /// Running scalar bounds of the destination rects in the open run, so the
   /// flushed item builds one [Rect] on flush instead of allocating per sprite.
@@ -3058,10 +3072,17 @@ class Flut5RenderQueue() {
     final ty = _foldY(dstX, dstY);
     final hasRot = _foldB != 0 && !transparentBorder;
 
-    if (_pendingAtlasImage != null &&
+    final endsRun =
+        _pendingAtlasImage != null &&
         (!identical(_pendingAtlasImage, image) ||
             _pendingAtlasBlend != blendMode ||
-            _pendingAtlasFilterQuality != filterQuality)) {
+            _pendingAtlasFilterQuality != filterQuality);
+    // Only batches that stay open ask for the box.
+    if (_openImageBatches.isNotEmpty ||
+        (endsRun && _restingImageChanges == 0)) {
+      _placeImageBox(pL, pT, pR, pB, isUpright: _foldB == 0);
+    }
+    if (endsRun) {
       if (_tryJoinOrParkImageBatchCoords(
         image,
         srcL,
@@ -3084,6 +3105,8 @@ class Flut5RenderQueue() {
         return;
       }
     }
+    // Before anything else works out a box of its own.
+    if (_openImageBatches.isNotEmpty) _keepNewestImageBox();
     _flushPoints();
     _flushLines();
     _flushShapes();
@@ -3112,9 +3135,6 @@ class Flut5RenderQueue() {
         _atlasHasTint = true;
       }
       _atlasColors[_atlasCount] = tint?.toARGB32() ?? 0xFFFFFFFF;
-    }
-    if (_openImageBatches.isNotEmpty) {
-      _keepNewestAtlasBoxCoords(pL, pT, pR, pB);
     }
     if (_atlasCount == 0) {
       _firstSrcL = srcL;
@@ -3148,16 +3168,42 @@ class Flut5RenderQueue() {
     _atlasCount++;
   }
 
-  void _keepNewestAtlasBoxCoords(double pL, double pT, double pR, double pB) {
+  /// Works out the box an image with these bounds may share with nothing
+  /// drawn between it and its batch: that of a rect of the same place when
+  /// the image is upright, so that the tiles of a map, which touch, can share
+  /// calls ([_placeRectBox]), and its bounds with the clearance of every
+  /// shape around them when it is turned.
+  void _placeImageBox(
+    double pL,
+    double pT,
+    double pR,
+    double pB, {
+    required bool isUpright,
+  }) {
+    final left = math.min(pL, pR), right = math.max(pL, pR);
+    final top = math.min(pT, pB), bottom = math.max(pT, pB);
+    if (isUpright) {
+      _placeRectBox(left, top, right, bottom);
+      return;
+    }
+    _rectBoxLeft = left - _apartClearance;
+    _rectBoxTop = top - _apartClearance;
+    _rectBoxRight = right + _apartClearance;
+    _rectBoxBottom = bottom + _apartClearance;
+  }
+
+  /// Keeps the box that [_placeImageBox] worked out for the image that just
+  /// joined the newest batch, to be filed once another batch asks.
+  void _keepNewestImageBox() {
     final offset = _newestAtlasBoxCount * 4;
     if (offset == _newestAtlasBoxes.length) {
       _newestAtlasBoxes = Float64List(offset * 2)
         ..setRange(0, offset, _newestAtlasBoxes);
     }
-    _newestAtlasBoxes[offset] = math.min(pL, pR) - _apartClearance;
-    _newestAtlasBoxes[offset + 1] = math.min(pT, pB) - _apartClearance;
-    _newestAtlasBoxes[offset + 2] = math.max(pL, pR) + _apartClearance;
-    _newestAtlasBoxes[offset + 3] = math.max(pT, pB) + _apartClearance;
+    _newestAtlasBoxes[offset] = _rectBoxLeft;
+    _newestAtlasBoxes[offset + 1] = _rectBoxTop;
+    _newestAtlasBoxes[offset + 2] = _rectBoxRight;
+    _newestAtlasBoxes[offset + 3] = _rectBoxBottom;
     _newestAtlasBoxCount++;
   }
 
@@ -3208,10 +3254,8 @@ class Flut5RenderQueue() {
     final newest = _openImageBatches.length;
     if (newest > 0) _fileNewestAtlasBoxes(newest);
 
-    final left = math.min(pL, pR) - _apartClearance;
-    final top = math.min(pT, pB) - _apartClearance;
-    final right = math.max(pL, pR) + _apartClearance;
-    final bottom = math.max(pT, pB) + _apartClearance;
+    final left = _rectBoxLeft, top = _rectBoxTop;
+    final right = _rectBoxRight, bottom = _rectBoxBottom;
 
     final older = _openImageBatchOfImage[image];
     if (older != null &&
@@ -3242,17 +3286,20 @@ class Flut5RenderQueue() {
       if (older > 0) {
         _laterImageBoxes.add(left, top, right, bottom, batch: older);
       }
-      _fruitlessImageOpenings = 0;
+      _restingImageChanges = _imageJoinTally.restAfterTry(joined: true);
       return true;
     }
 
-    if (++_fruitlessImageOpenings > _mostOpenImageBatches) {
-      _fruitlessImageOpenings = 0;
-      _restingImageChanges = _restingImageChangeCount;
+    _restingImageChanges = _imageJoinTally.restAfterTry(joined: false);
+    if (_restingImageChanges > 0) {
       _flushImages();
       return false;
     }
-    if (newest + 1 >= _mostOpenImageBatches) {
+    if (newest + 1 >=
+        math.max(
+          _leastOpenImageBatches,
+          _openImageBatchOfImage.length * _openBatchesPerImage,
+        )) {
       _flushImages();
       return false;
     }
@@ -5913,7 +5960,8 @@ class Flut5RenderQueue() {
   }
 
   // The box that stands for a rect among the line batches, as
-  // [_placeRectBox] left it.
+  // [_placeRectBox] left it, or for an image among the image batches
+  // ([_placeImageBox]).
   double _rectBoxLeft = 0;
   double _rectBoxTop = 0;
   double _rectBoxRight = 0;
