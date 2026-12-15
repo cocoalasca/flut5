@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flut5/flut5.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'procedural_assets.dart';
@@ -12,7 +13,7 @@ const List<int> _movingCaptureSteps = [0, 12, 30];
 /// Sketches as they are commonly written, which the other scenes don't cover:
 /// a flow field of lines, a cloud of points, a tree drawn by recursion, long
 /// polylines, gradients, numbers that change every frame, a grid coloured by
-/// noise and tinted images.
+/// noise, tinted images and images from many files.
 final List<BenchScenarioSpec> workloadScenarioCatalog = [
   BenchScenarioSpec(
     id: 'flow_lines_6000',
@@ -103,6 +104,37 @@ final List<BenchScenarioSpec> workloadScenarioCatalog = [
     isTrail: false,
     captureSteps: _movingCaptureSteps,
     create: () => TintedSpritesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'tile_map_2560',
+    title: 'Tile map: 2,560 touching tiles from 80 different images',
+    category: 'workload',
+    seed: 40,
+    elementCount: 2560,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => TileMapBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'many_images_2000',
+    title: 'Many images: 2,000 moving sprites from 100 different images',
+    category: 'workload',
+    seed: 41,
+    elementCount: 2000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => ManyImagesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'photo_wall_120',
+    title:
+        'Photo wall: 120 different pictures of 640 pixels, half of them turned',
+    category: 'workload',
+    seed: 42,
+    elementCount: 120,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => PhotoWallBenchScenario(),
   ),
 ];
 
@@ -612,5 +644,174 @@ class TintedSpritesBenchScenario({super.flut5}) extends BenchScenario {
       pop();
     }
     noTint();
+  }
+}
+
+/// A map of touching square tiles, each kind of tile an image of its own, the
+/// way a map is drawn when its tiles come as separate files.
+class TileMapBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _columns = 64;
+  static const int _rows = 40;
+  static const int _imageCount = 80;
+
+  late List<Flut5Image> _tiles;
+
+  @override
+  String get id => 'tile_map_2560';
+
+  @override
+  int get seed => 40;
+
+  @override
+  int get elementCount => _columns * _rows;
+
+  @override
+  Future<void> setupScenario() async {
+    noiseSeed(seed);
+    _tiles = BenchSprites.createSet(
+      _imageCount,
+      size: 32,
+      transparentBorder: false,
+    );
+  }
+
+  @override
+  void disposeScenario() {
+    for (final tile in _tiles) {
+      tile.dispose();
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF101418));
+    final side = (width / _columns).floorToDouble();
+    for (var row = 0; row < _rows; row++) {
+      for (var column = 0; column < _columns; column++) {
+        // The kind of land comes from noise, the variant of it from the place.
+        final land = (noise(column * 0.05, row * 0.05, step * 0.01) + 1) / 2;
+        final kind = (land * (_imageCount ~/ 8)).floor() * 8;
+        final variant = (column * 7 + row * 13) % 8;
+        image(
+          _tiles[(kind + variant) % _imageCount],
+          column * side,
+          row * side,
+          side,
+          side,
+        );
+      }
+    }
+  }
+}
+
+/// Sprites that drift about, each the next of 100 different images.
+class ManyImagesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _spriteCount = 2000;
+  static const int _imageCount = 100;
+
+  late List<Flut5Image> _images;
+  late Float64List _xs;
+  late Float64List _ys;
+  late Float64List _sizes;
+
+  @override
+  String get id => 'many_images_2000';
+
+  @override
+  int get seed => 41;
+
+  @override
+  int get elementCount => _spriteCount;
+
+  @override
+  Future<void> setupScenario() async {
+    _images = BenchSprites.createSet(
+      _imageCount,
+      size: 64,
+      transparentBorder: true,
+    );
+    final rng = math.Random(seed);
+    _xs = Float64List(_spriteCount);
+    _ys = Float64List(_spriteCount);
+    _sizes = Float64List(_spriteCount);
+    for (var i = 0; i < _spriteCount; i++) {
+      _xs[i] = rng.nextDouble() * width;
+      _ys[i] = rng.nextDouble() * height;
+      _sizes[i] = 12 + rng.nextDouble() * 20;
+    }
+  }
+
+  @override
+  void disposeScenario() {
+    for (final picture in _images) {
+      picture.dispose();
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF181C26));
+    for (var i = 0; i < _spriteCount; i++) {
+      final size = _sizes[i];
+      image(
+        _images[i % _imageCount],
+        (_xs[i] + step * (0.4 + i % 7 * 0.1)) % width,
+        _ys[i] + math.sin(step * 0.05 + i) * 4,
+        size,
+        size,
+      );
+    }
+  }
+}
+
+/// Large pictures, each a file of its own and drawn once, much smaller than
+/// they are: a gallery or a collage. No two of them can share a call.
+class PhotoWallBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _columns = 15;
+  static const int _rows = 8;
+
+  late List<Flut5Image> _photos;
+
+  @override
+  String get id => 'photo_wall_120';
+
+  @override
+  int get seed => 42;
+
+  @override
+  int get elementCount => _columns * _rows;
+
+  @override
+  Future<void> setupScenario() async {
+    _photos = BenchSprites.createSet(
+      _columns * _rows,
+      size: 640,
+      transparentBorder: false,
+    );
+  }
+
+  @override
+  void disposeScenario() {
+    for (final photo in _photos) {
+      photo.dispose();
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF202020));
+    final cellWidth = width / _columns;
+    final cellHeight = height / _rows;
+    final side = math.min(cellWidth, cellHeight) * 0.9;
+    for (var i = 0; i < _photos.length; i++) {
+      push();
+      translate(
+        (i % _columns + 0.5) * cellWidth,
+        (i ~/ _columns + 0.5) * cellHeight,
+      );
+      if (i.isOdd) rotate(math.sin(step * 0.03 + i) * 0.3);
+      image(_photos[i], -side / 2, -side / 2, side, side);
+      pop();
+    }
   }
 }

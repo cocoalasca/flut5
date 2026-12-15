@@ -60,7 +60,7 @@ const FEATURE_SCENARIOS = [
 ];
 
 // Sketches as they are commonly written: lines, points, recursion, polylines,
-// gradients, changing numbers, noise and tints.
+// gradients, changing numbers, noise, tints and images from many files.
 const WORKLOAD_SCENARIOS = [
   'flow_lines_6000',
   'point_cloud_20000',
@@ -71,6 +71,9 @@ const WORKLOAD_SCENARIOS = [
   'counter_texts_500',
   'noise_grid_9000',
   'tinted_sprites_1500',
+  'tile_map_2560',
+  'many_images_2000',
+  'photo_wall_120',
 ];
 
 // Seeded random sketches, only ever compared pixel by pixel.

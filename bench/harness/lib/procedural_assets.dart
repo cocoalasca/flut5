@@ -58,6 +58,56 @@ class BenchSprites({
     );
   }
 
+  /// [count] different square images of [size] pixels a side, for sketches
+  /// that draw from many files: map tiles, icons, the frames of an animation.
+  /// With [transparentBorder] the outermost two pixels are left clear.
+  static List<Flut5Image> createSet(
+    int count, {
+    required int size,
+    required bool transparentBorder,
+  }) => List<Flut5Image>.generate(
+    count,
+    (index) => _bake(
+      size,
+      size,
+      (canvas, width, height) =>
+          _paintOfSet(canvas, width, index / count, index, transparentBorder),
+      source: 'bench:set$size:$index',
+      transparentBorder: transparentBorder,
+    ),
+    growable: false,
+  );
+
+  static void _paintOfSet(
+    Canvas canvas,
+    double size,
+    double hueTurn,
+    int index,
+    bool transparentBorder,
+  ) {
+    final base = HSLColor.fromAHSL(1, hueTurn * 360, 0.6, 0.45).toColor();
+    final mark = HSLColor.fromAHSL(
+      0.85,
+      (hueTurn * 360 + 150) % 360,
+      0.7,
+      0.7,
+    ).toColor();
+    final center = Offset(size / 2, size / 2);
+    if (transparentBorder) {
+      canvas.drawCircle(center, size / 2 - 2, Paint()..color = base);
+    } else {
+      canvas.drawRect(Offset.zero & Size.square(size), Paint()..color = base);
+    }
+    final corners = 3 + index % 5;
+    final star = Path();
+    for (var corner = 0; corner < corners; corner++) {
+      final angle = corner * 2 * math.pi / corners + index;
+      final tip = center + Offset.fromDirection(angle, size * 0.36);
+      corner == 0 ? star.moveTo(tip.dx, tip.dy) : star.lineTo(tip.dx, tip.dy);
+    }
+    canvas.drawPath(star..close(), Paint()..color = mark);
+  }
+
   static Flut5Image _bake(
     int w,
     int h,
