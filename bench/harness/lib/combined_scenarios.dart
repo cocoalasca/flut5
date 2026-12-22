@@ -55,6 +55,49 @@ final List<BenchScenarioSpec> combinedScenarioCatalog = [
     create: () => TurnedRectsBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'varied_shapes_3000',
+    title: 'Varied: 3,000 shapes, each its own colour, opacity and outline',
+    category: 'combined',
+    seed: 58,
+    elementCount: 3000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => VariedShapesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'glow_particles_6000',
+    title: 'Glow (6,000 see-through circles that add up)',
+    category: 'combined',
+    seed: 58,
+    elementCount: 6000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => GlowParticlesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'shape_kinds',
+    title: 'Every kind of simple shape in many sizes, clear of each other',
+    category: 'combined',
+    seed: 59,
+    elementCount: 700,
+    isTrail: false,
+    captureSteps: const [0, 1, 2, 3, 4],
+    create: () => ShapeKindsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'shape_kinds_enlarged',
+    title: 'The same, enlarged in tiles: scaled down, what is exact',
+    category: 'combined',
+    seed: 59,
+    elementCount: 700,
+    isTrail: false,
+    captureSteps: [
+      for (var page = 0; page < ShapeKindsBenchScenario.pages; page++)
+        for (var tile = 0; tile < 64; tile++) 100 + page * 64 + tile,
+    ],
+    create: () => ShapeKindsBenchScenario(),
+  ),
+  BenchScenarioSpec(
     id: 'constellation_450',
     title: 'Constellation: 450 dots, a line between any two that are close',
     category: 'combined',
@@ -481,5 +524,273 @@ class PixelPlasmaBenchScenario({super.flut5}) extends BenchScenario {
     }
     _screen.updatePixels();
     image(_screen, 0, 0, width, height);
+  }
+}
+
+/// Shapes with nothing in common: colour, opacity, size, turn and outline are
+/// all their own.
+class VariedShapesBenchScenario({super.flut5}) extends BenchScenario {
+  @override
+  String get id => 'varied_shapes_3000';
+  @override
+  int get seed => 58;
+  @override
+  int get elementCount => _count;
+
+  static const int _count = 3000;
+  late final math.Random _random = math.Random(seed);
+  late final List<Color> _fills = List.generate(_count, (_) => _anyColor());
+  late final List<Color> _strokes = List.generate(_count, (_) => _anyColor());
+  late final List<double> _numbers = List.generate(
+    _count * 5,
+    (_) => _random.nextDouble(),
+  );
+
+  Color _anyColor() => HSVColor.fromAHSV(
+    0.15 + 0.85 * _random.nextDouble(),
+    _random.nextDouble() * 360,
+    0.8,
+    0.9,
+  ).toColor();
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFF4F1EA));
+    for (var i = 0; i < _count; i++) {
+      final at = i * 5;
+      final x = _numbers[at] * width, y = _numbers[at + 1] * height;
+      final size = 6 + _numbers[at + 2] * 34;
+      fill(_fills[i]);
+      stroke(_strokes[i]);
+      strokeWeight(0.5 + (_numbers[at + 3] * 12).floor() / 2);
+      final turn = _numbers[at + 4] * 6 + step * 0.02;
+      switch (i % 4) {
+        case 0:
+          circle(x, y, size + 8);
+        case 1:
+          push();
+          translate(x, y);
+          rotate(turn);
+          rect(-size / 2, -size / 3, size, size / 1.5);
+          pop();
+        case 2:
+          line(x, y, x + size * math.cos(turn), y + size * math.sin(turn));
+        case 3:
+          rect(x, y, size + 10, size, 4);
+      }
+    }
+  }
+}
+
+/// Particles that light up where they overlap, each fading in a colour of its
+/// own.
+class GlowParticlesBenchScenario({super.flut5}) extends BenchScenario {
+  @override
+  String get id => 'glow_particles_6000';
+  @override
+  int get seed => 60;
+  @override
+  int get elementCount => _count;
+
+  static const int _count = 6000;
+  late final math.Random _random = math.Random(seed);
+  late final List<double> _numbers = List.generate(
+    _count * 4,
+    (_) => _random.nextDouble(),
+  );
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF0A0A14));
+    blendMode(BlendMode.plus);
+    noStroke();
+    for (var i = 0; i < _count; i++) {
+      final at = i * 4;
+      final age = (_numbers[at + 2] + step * 0.01) % 1;
+      final angle = _numbers[at] * 2 * math.pi;
+      final reach = age * (0.3 + 0.7 * _numbers[at + 1]) * width / 2;
+      fill(
+        HSVColor.fromAHSV(
+          0.5 * (1 - age),
+          (_numbers[at + 3] * 80 + step) % 360,
+          0.7,
+          0.9,
+        ).toColor(),
+      );
+      circle(
+        width / 2 + reach * math.cos(angle),
+        height / 2 + reach * math.sin(angle),
+        3 + age * 14,
+      );
+    }
+    blendMode(BlendMode.srcOver);
+  }
+}
+
+/// Shapes in cells of their own, for comparing their edges with those of
+/// another build. The first steps show a page of them each. From step 100 on
+/// each shows a tile of a page, enlarged [_zoom] times.
+class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
+  @override
+  String get id => 'shape_kinds';
+  @override
+  int get seed => 59;
+  @override
+  int get elementCount => 700;
+
+  Color _colorOf(int i, [double alpha = 1]) =>
+      HSVColor.fromAHSV(alpha, i * 47 % 360, 0.8, 0.9).toColor();
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFFFFFFF));
+    if (step < 100) {
+      _drawPage(step % pages);
+      return;
+    }
+    final tile = (step - 100) % 64;
+    push();
+    scale(_zoom);
+    translate(-(tile % 8) * width / _zoom, -(tile ~/ 8) * height / _zoom);
+    _drawPage((step - 100) ~/ 64);
+    pop();
+  }
+
+  static const int pages = 5;
+  static const double _zoom = 8;
+
+  void _drawPage(int page) {
+    const cell = 36.0;
+    final columns = width ~/ cell, rows = height ~/ cell;
+    var place = 0;
+    void kind(int count, void Function(int i, double x, double y) drawAt) {
+      for (var i = 0; i < count; i++) {
+        final row = place ~/ columns - page * rows;
+        final column = place % columns;
+        place++;
+        if (row < 0 || row >= rows) continue;
+        drawAt(
+          i,
+          (column + 0.5) * cell + i * 0.0137,
+          (row + 0.5) * cell + i * 0.0171,
+        );
+      }
+    }
+
+    noStroke();
+    kind(60, (i, x, y) {
+      fill(_colorOf(i));
+      circle(x, y, 0.6 + i * 0.55);
+    });
+    kind(60, (i, x, y) {
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5, 0.4 + i % 4 * 0.2));
+      strokeWeight(const [0.5, 1.0, 1.5, 2.0][i % 4]);
+      circle(x, y, 6 + i * 0.4);
+    });
+    noFill();
+    kind(60, (i, x, y) {
+      stroke(_colorOf(i));
+      strokeWeight(2.5 + i * 0.1);
+      circle(x, y, 12 + i * 0.22);
+    });
+    noStroke();
+    kind(60, (i, x, y) {
+      fill(_colorOf(i));
+      rect(x - 14, y - 14, 1 + i * 0.45, 28.4 - i * 0.44);
+    });
+    kind(60, (i, x, y) {
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5));
+      strokeWeight(0.5 + i % 7);
+      rect(x - 11, y - 10, 21.3, 19.6);
+    });
+    kind(60, (i, x, y) {
+      fill(_colorOf(i));
+      i.isEven ? noStroke() : stroke(_colorOf(i + 5));
+      strokeWeight(1.5);
+      rect(x - 12, y - 10, 25.3, 21.7, 3.0 + i % 6);
+    });
+    kind(90, (i, x, y) {
+      stroke(_colorOf(i));
+      strokeWeight(0.5 + i % 9);
+      strokeCap(StrokeCap.values[i % 3]);
+      final angle = i * 0.4;
+      final reachX = 11 * math.cos(angle), reachY = 11 * math.sin(angle);
+      line(x - reachX, y - reachY, x + reachX, y + reachY);
+    });
+    kind(60, (i, x, y) {
+      stroke(_colorOf(i));
+      strokeWeight(1 + i * 0.4);
+      point(x, y);
+    });
+    kind(60, (i, x, y) {
+      push();
+      translate(x, y);
+      rotate(i * 0.31);
+      scale(0.5 + i % 4 * 0.3);
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5));
+      strokeWeight(2);
+      i.isEven ? rect(-9, -6, 18, 12) : circle(0, 0, 15);
+      pop();
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      noStroke();
+      ellipse(x, y, 6 + i * 0.6, 28 - i * 0.4);
+    });
+    kind(40, (i, x, y) {
+      push();
+      translate(x, y);
+      rotate(i * 0.4);
+      fill(_colorOf(i));
+      i.isEven ? noStroke() : stroke(_colorOf(i + 5, 0.7));
+      strokeWeight(0.5 + i % 5 * 0.5);
+      ellipse(0, 0, 25, 14);
+      pop();
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      noStroke();
+      triangle(x - 11 + i * 0.1, y + 10, x + 11, y + 7, x - i * 0.2, y - 12);
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5, 0.7));
+      strokeWeight(0.5 + i % 5 * 0.5);
+      triangle(x - 8 + i * 0.1, y + 7, x + 9, y + 6, x - i * 0.1, y - 9);
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i, 0.8));
+      i.isEven ? noStroke() : stroke(_colorOf(i + 5));
+      strokeWeight(1 + i % 4 * 0.5);
+      final corners = 4 + i % 6;
+      beginShape();
+      for (var corner = 0; corner < corners; corner++) {
+        final angle = i * 0.3 + corner * 2 * math.pi / corners;
+        vertex(x + 12 * math.cos(angle), y + 12 * math.sin(angle));
+      }
+      endShape(close: true);
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5, 0.8));
+      strokeWeight(2.5 + i % 5);
+      rect(x - 11, y - 10, 21.3, 19.7, 5.0 + i % 4);
+    });
+    kind(40, (i, x, y) {
+      final width = 3.0 + i % 9, hole = 0.6 + i * 0.15;
+      noFill();
+      stroke(_colorOf(i));
+      strokeWeight(width);
+      circle(x, y, 2 * hole + width);
+    });
+    if (page != pages - 1) return;
+    noStroke();
+    for (var i = 0; i < 6; i++) {
+      fill(_colorOf(i, 0.5));
+      circle(80.3 + i * 90, 310.6, 60.0 + i * 20);
+    }
   }
 }

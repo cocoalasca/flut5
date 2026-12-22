@@ -86,11 +86,16 @@ const COMBINED_SCENARIOS = [
   'constellation_450',
   'clipped_cards_300',
   'pixel_plasma_360',
+  'varied_shapes_3000',
+  'glow_particles_6000',
 ];
 
 // Seeded random sketches, only ever compared pixel by pixel.
-const FIDELITY_SCENARIOS = ['shapes', 'text', 'images', 'everything', 'containers']
-  .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`));
+const FIDELITY_SCENARIOS = [
+  'shape_kinds',
+  ...['shapes', 'text', 'images', 'everything', 'containers']
+    .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`)),
+];
 
 function parseArgs(argv) {
   const opts = {
