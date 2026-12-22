@@ -32,7 +32,9 @@ class MultiLineRenderItem(
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) =>
-      shadow == null && mesh.addLines(coords, linePaint) ? 1 : 0;
+      shadow == null && mesh.addLines(coords, linePaint)
+      ? Flut5ShapeMesh.callsFor(coords.length >> 2)
+      : 0;
 }
 
 /// Axis-aligned bounds over a flat `(x, y)` [Float32List], or `null` when empty.

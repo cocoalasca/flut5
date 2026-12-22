@@ -45,7 +45,9 @@ class CircleRunRenderItem(
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) =>
-      mesh.addCircles(centres, radius, pointPaint) ? 1 : 0;
+      mesh.addCircles(centres, radius, pointPaint)
+      ? Flut5ShapeMesh.callsFor(centres.length >> 1)
+      : 0;
 }
 
 /// The box of every circle in the run: the centres' box grown by [radius].

@@ -28,7 +28,16 @@ class TextDynamicBatchRenderItem(final List<Flut5TextDynamicEntry> entries)
   bool get keepsCanvasTransform => true;
 
   @override
-  int addToMesh(Flut5ShapeMesh mesh) => mesh.canvas.record(execute);
+  int addToMesh(Flut5ShapeMesh mesh) =>
+      mesh.isWorthAdding(_letterCount) ? mesh.canvas.record(execute) : 0;
+
+  int get _letterCount {
+    var count = 0;
+    for (final entry in entries) {
+      count += entry.text.length;
+    }
+    return count;
+  }
 
   @override
   void execute(Canvas canvas) {

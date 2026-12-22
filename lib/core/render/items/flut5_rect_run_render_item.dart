@@ -48,9 +48,11 @@ class RectRunRenderItem(
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) {
-    final isAdded = mode == PointMode.points
+    final isSquares = mode == PointMode.points;
+    final isAdded = isSquares
         ? mesh.addSquares(points, strokePaint.strokeWidth, strokePaint)
         : mesh.addLines(points, strokePaint);
-    return isAdded ? 1 : 0;
+    if (!isAdded) return 0;
+    return Flut5ShapeMesh.callsFor(points.length >> (isSquares ? 1 : 2));
   }
 }

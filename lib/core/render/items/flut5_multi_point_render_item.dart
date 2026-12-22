@@ -35,7 +35,7 @@ class MultiPointRenderItem(
     final isAdded = pointPaint.strokeCap == StrokeCap.round
         ? mesh.addCircles(coords, width / 2, pointPaint)
         : mesh.addSquares(coords, width, pointPaint);
-    return isAdded ? 1 : 0;
+    return isAdded ? Flut5ShapeMesh.callsFor(coords.length >> 1) : 0;
   }
 }
 

@@ -309,6 +309,7 @@ class ImageAtlasRenderItem({
   @override
   int addToMesh(Flut5ShapeMesh mesh) {
     if (!mesh.takesMode(blendMode)) return 0;
+    if (!mesh.isWorthAdding(rects.length >> 2)) return 0;
     if (preserveRotatedEdges) return _addTurnedTo(mesh);
     final isAdded = mesh.addSprites(
       image,

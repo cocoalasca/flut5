@@ -470,6 +470,39 @@ void main() {
       expect(calls, isNot(contains(#drawVertices)));
     });
 
+    test(
+      'many points of one colour, though they are one call already',
+      () async {
+        void scene(Flut5Engine e) {
+          e.stroke(const Color(0xFF1D3557));
+          e.strokeWeight(3);
+          for (var i = 0; i < 300; i++) {
+            e.point(10 + i % 30 * 9.3, 10 + i ~/ 30 * 9.7);
+          }
+        }
+
+        expect(_calls(scene).where((call) => call != #drawColor), [
+          #drawVertices,
+        ]);
+        await _expectSamePicture(scene);
+      },
+    );
+
+    test('no long run of images, which the canvas is as fast at', () {
+      final picture = _picture(8, 8, 1);
+      void images(Flut5Engine e, int count) {
+        for (var i = 0; i < count; i++) {
+          e.image(picture, 5.0 + i % 40 * 7, 60.0 + i ~/ 40 * 10);
+        }
+      }
+
+      final calls = _calls((e) {
+        circles(e, 40);
+        images(e, 200);
+      });
+      expect(calls, containsAllInOrder([#drawVertices, #drawRawAtlas]));
+    });
+
     test('a frame that may be shown on other pixels has none', () {
       final calls = _calls((e) => circles(e, 200), onScreenPixels: false);
       expect(calls, isNot(contains(#drawVertices)));

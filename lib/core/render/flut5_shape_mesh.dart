@@ -1530,6 +1530,18 @@ class Flut5ShapeMesh({
   static const int _callsPerPart = 8;
   static const int _callsPerNewPaint = 2;
 
+  /// How many canvas calls of single shapes it takes as long as to draw
+  /// [count] points or lines in one call. Skia smooths the edges of each by
+  /// itself there.
+  static int callsFor(int count) => 1 + count ~/ 8;
+
+  /// More sprites than this take longer to add than a canvas call and another
+  /// mesh after it. Unlike points, Skia draws them as fast as a mesh.
+  static const int _mostSpritesToAdd = 128;
+
+  /// Whether a call that draws so many [sprites] should join the mesh.
+  bool isWorthAdding(int sprites) => _isFrame || sprites <= _mostSpritesToAdd;
+
   /// How many canvas calls of single shapes it takes as long as to draw the
   /// mesh up to [mark], or `null` if it can't be drawn.
   int? costOf(Flut5MeshMark mark) {
