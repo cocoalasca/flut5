@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_mesh_paints.dart';
+import 'package:flut5/core/render/flut5_mesh_replay.dart';
 import 'package:flut5/core/render/flut5_shape_mesh.dart';
 import 'package:flut5/flut5.dart';
 import 'package:flutter/services.dart';
@@ -97,6 +98,14 @@ class _RecordingCanvas() implements Canvas {
 
   @override
   void noSuchMethod(Invocation invocation) => calls.add(invocation.memberName);
+}
+
+/// Something no mesh can take.
+class _CountingItem() extends Flut5RenderItem {
+  int timesDrawn = 0;
+
+  @override
+  void execute(Canvas canvas) => timesDrawn++;
 }
 
 ({int worst, double mean}) _compare(Uint8List a, Uint8List b) {
@@ -465,9 +474,16 @@ void main() {
       expect(calls.where((call) => call != #drawColor), [#drawVertices]);
     });
 
-    test('a few shapes stay as they are', () {
-      final calls = _calls((e) => circles(e, 3));
-      expect(calls, isNot(contains(#drawVertices)));
+    test('a few shapes as well, unless they look the same without', () {
+      expect(_calls((e) => circles(e, 3)), contains(#drawVertices));
+      final rects = _calls((e) {
+        e.noStroke();
+        for (var i = 0; i < 3; i++) {
+          e.fill(_colorOf(i));
+          e.rect(20 + i * 30, 50, 20, 20);
+        }
+      });
+      expect(rects, isNot(contains(#drawVertices)));
     });
 
     test(
@@ -588,7 +604,7 @@ void main() {
         circles(e, 40);
       }
 
-      expect(_calls(scene).where((call) => call == #drawVertices).length, 2);
+      expect(_calls(scene).where((call) => call == #drawVertices).length, 3);
       await _expectSamePicture(scene);
     });
 
@@ -810,30 +826,139 @@ void main() {
     });
   });
 
-  test('a sketch that gains nothing from meshes gets none, ever', () {
-    Flut5ShapeMesh.debugIsUsed = true;
-    final engine = Flut5Engine();
-    engine.renderQueue
-      ..pixelRatio = 2
-      ..liesOnScreenPixels = true
-      ..trailKeepsScreenPixels = true;
-    final framesWithMesh = <int>[];
-    for (var frame = 0; frame < 100; frame++) {
+  // Edges come out a little different in a mesh. So a sketch may not go back
+  // and forth between meshes and single calls.
+  group('What stands still does not flicker', () {
+    late Flut5Engine engine;
+    setUp(() {
+      Flut5ShapeMesh.debugIsUsed = true;
+      engine = Flut5Engine();
+      engine.renderQueue
+        ..pixelRatio = 2
+        ..liesOnScreenPixels = true
+        ..trailKeepsScreenPixels = true;
+    });
+
+    void drawFrame(Canvas canvas, _Scene scene) {
       engine.background(const Color(0xFFFFFFFF));
-      engine.noStroke();
-      // Ten shapes that go into a mesh, and many more that don't get into one
-      // because something else comes after every seven.
-      for (var i = 0; i < 150; i++) {
-        engine.fill(_colorOf(i));
-        engine.circle(20.0 + i, 50, 20);
-        if (i >= 10 && i % 7 == 2) engine.arc(100, 50, 60, 20, 0, 2);
-      }
-      engine.renderQueue.flushPending();
-      final canvas = _RecordingCanvas();
-      engine.renderQueue.execute(canvas);
-      engine.renderQueue.clear();
-      if (canvas.calls.contains(#drawVertices)) framesWithMesh.add(frame);
+      scene(engine);
+      engine.renderQueue
+        ..flushPending()
+        ..execute(canvas)
+        ..clear();
     }
-    expect(framesWithMesh, [0]);
+
+    List<Symbol> callsOf(_Scene scene) {
+      final canvas = _RecordingCanvas();
+      drawFrame(canvas, scene);
+      return canvas.calls;
+    }
+
+    /// Circles with something else after every [apart] of them.
+    void circles(Flut5Engine e, int count, {int apart = 1 << 20}) {
+      e.noStroke();
+      for (var i = 0; i < count; i++) {
+        e.fill(_colorOf(i));
+        e.circle(20.0 + i, 50, 20);
+        if (i % apart == apart - 1) e.arc(100, 50, 60, 20, 0, 2);
+      }
+    }
+
+    test('while other things come and go', () async {
+      const still = 120;
+      Uint8List? first;
+      for (var others = 0; others < 24; others++) {
+        final recorder = ui.PictureRecorder();
+        drawFrame(Canvas(recorder)..scale(2), (e) {
+          void other(int i, void Function() goBackToStyle) {
+            if (i >= others) return;
+            e.noStroke();
+            e.fill(_colorOf(i + others));
+            i % 3 == 0
+                ? e.arc(150.0 + i, 40, 30, 30, 0, 2)
+                : e.circle(150.0 + i, 60, 20);
+            goBackToStyle();
+          }
+
+          for (var i = 0; i < 6; i++) {
+            final y = 8.3 + i * 18.1;
+            void style() {
+              e.fill(_colorOf(i));
+              e.stroke(_colorOf(i + 5));
+              e.strokeWeight(1 + i * 0.3);
+            }
+
+            style();
+            e.circle(12.2, y, 10.7);
+            other(3 * i, style);
+            e.line(25.1, y - 5, 40.4, y + 4.3);
+            e.triangle(48.2, y + 6, 60.9, y + 5.1, 53.3, y - 6.2);
+            other(3 * i + 1, style);
+            e.ellipse(75.6, y, 15.3, 8.8);
+            e.point(90.7, y);
+            other(3 * i + 2, style);
+            e.noStroke();
+            e.ellipse(105.1, y, 9.9, 14.2);
+          }
+        });
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(2 * still, 2 * still);
+        picture.dispose();
+        final pixels = (await image.toByteData())!.buffer.asUint8List();
+        image.dispose();
+        first ??= pixels;
+        // One level comes from rounding.
+        expect(
+          _compare(first, pixels).worst,
+          lessThanOrEqualTo(1),
+          reason: '$others others',
+        );
+      }
+    });
+
+    test('while more new images come than there can be paints for', () {
+      for (var frame = 0; frame < 150; frame++) {
+        final calls = callsOf((e) {
+          for (var i = 0; i < 3; i++) {
+            circles(e, 20);
+            // Too many different ones for one call.
+            for (var k = 0; k < Flut5MeshImages.most; k++) {
+              e.image(_picture(8, 8, frame + k), 10.0 * k, 20);
+            }
+          }
+        });
+        expect(calls, isNot(contains(#drawCircle)), reason: 'frame $frame');
+      }
+    });
+
+    test('in a sketch that gains nothing: it gets no mesh, ever', () {
+      for (var frame = 0; frame < 100; frame++) {
+        final calls = callsOf((e) => circles(e, 150, apart: 2));
+        expect(calls, isNot(contains(#drawVertices)), reason: 'frame $frame');
+      }
+    });
+
+    test('and only the first frame is drawn twice to find out', () {
+      final item = _CountingItem();
+      final replay = Flut5MeshReplay();
+      for (var frame = 0; frame < 20; frame++) {
+        replay.draw(_RecordingCanvas(), [item], pixelRatio: 1);
+      }
+      expect(item.timesDrawn, 21);
+    });
+
+    test('in a sketch that now gains, now loses from meshes', () {
+      var changes = 0;
+      bool? hadMesh;
+      for (var frame = 0; frame < 3000; frame++) {
+        final gains = frame ~/ 45 % 2 == 1;
+        final calls = callsOf((e) => circles(e, 250, apart: gains ? 250 : 1));
+        final hasMesh = calls.contains(#drawVertices);
+        if (hasMesh != (hadMesh ?? hasMesh)) changes++;
+        hadMesh = hasMesh;
+      }
+      // Each rest is twice as long as the one before.
+      expect(changes, inInclusiveRange(2, 14));
+    });
   });
 }

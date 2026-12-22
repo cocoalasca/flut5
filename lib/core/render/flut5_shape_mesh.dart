@@ -67,7 +67,15 @@ class Flut5ShapeMesh({
 
   bool get isEmpty => _vertexCount == 0 && _partCount == 1;
 
+  /// How many of its shapes have edges that come out a little different in
+  /// canvas calls. Rects aren't among them, nor are images and text.
+  int _ownEdges = 0;
+
+  /// Whether images and text may be added.
+  bool takesImages = true;
+
   void clear() {
+    _ownEdges = 0;
     _vertexCount = 0;
     _spriteCount = 0;
     _partCount = 1;
@@ -142,6 +150,7 @@ class Flut5ShapeMesh({
   Flut5MeshMark get mark => Flut5MeshMark()..take(this);
 
   void goBackTo(Flut5MeshMark mark) {
+    _ownEdges = mark._ownEdges;
     _vertexCount = mark._vertexCount;
     _partCount = mark._partCount;
     _part.images.cutTo(mark._imageCount);
@@ -224,6 +233,7 @@ class Flut5ShapeMesh({
 
   /// Adds a circle, filled or outlined as [paint] says.
   bool addCircle(double x, double y, double radius, Paint paint) {
+    _ownEdges++;
     if (paint.style == PaintingStyle.fill) {
       return _takesFill(paint) && _addDisc(x, y, radius, _lastFillColor);
     }
@@ -233,6 +243,7 @@ class Flut5ShapeMesh({
 
   /// Adds circles of one [radius] around the `x, y` pairs in [centers].
   bool addCircles(Float32List centers, double radius, Paint paint) {
+    _ownEdges++;
     if (!_takesFill(paint)) return false;
     for (var i = 0; i + 1 < centers.length; i += 2) {
       if (!_addDisc(centers[i], centers[i + 1], radius, _lastFillColor)) {
@@ -256,6 +267,7 @@ class Flut5ShapeMesh({
   /// Adds the lines between each two of the `x, y` pairs in [ends], with the
   /// width and the caps of [paint].
   bool addLines(Float32List ends, Paint paint) {
+    _ownEdges++;
     if (!_takesStroke(paint)) return false;
     final width = paint.strokeWidth;
     if (!(width * _scale >= _thinnest)) return false;
@@ -277,6 +289,7 @@ class Flut5ShapeMesh({
 
   /// Adds the line from ([x1], [y1]) to ([x2], [y2]).
   bool addLine(double x1, double y1, double x2, double y2, Paint paint) {
+    _ownEdges++;
     if (!_takesStroke(paint)) return false;
     final width = paint.strokeWidth;
     return width * _scale >= _thinnest &&
@@ -307,6 +320,7 @@ class Flut5ShapeMesh({
   /// Adds a rounded rect whose corners are all quarters of one circle, filled
   /// or outlined as [paint] says.
   bool addCard(RRect card, Paint paint) {
+    _ownEdges++;
     final radius = card.tlRadiusX;
     if (radius != card.tlRadiusY ||
         radius != card.trRadiusX ||
@@ -358,6 +372,7 @@ class Flut5ShapeMesh({
 
   /// Adds the ellipse inside [rect], filled or outlined as [paint] says.
   bool addEllipse(Rect rect, Paint paint) {
+    _ownEdges++;
     final x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
     final radiusX = (rect.right - rect.left).abs() / 2;
     final radiusY = (rect.bottom - rect.top).abs() / 2;
@@ -377,6 +392,7 @@ class Flut5ShapeMesh({
   /// Adds the polygon with these [corners], `x, y` pairs, filled or outlined
   /// as [paint] says. It has to be convex.
   bool addPolygon(Float32List corners, Paint paint) {
+    _ownEdges++;
     if (paint.style == PaintingStyle.fill) {
       return _takesFill(paint) &&
           _tracePolygon(corners) &&
@@ -1174,6 +1190,7 @@ class Flut5ShapeMesh({
 
   /// Makes [image] the one that sprites are from.
   bool _startImage(Image image, FilterQuality quality) {
+    if (!takesImages) return false;
     if (image.width > _largestImage ||
         image.height > _largestImage ||
         quality == FilterQuality.high ||
@@ -1668,8 +1685,13 @@ class Flut5MeshMark() {
   int _vertexCount = 0;
   int _partCount = 1;
   int _imageCount = 0;
+  int _ownEdges = 0;
+
+  /// Whether a shape before it looks a little different in canvas calls.
+  bool get hasOwnEdges => _ownEdges > 0;
 
   void take(Flut5ShapeMesh mesh) {
+    _ownEdges = mesh._ownEdges;
     _vertexCount = mesh._vertexCount;
     _partCount = mesh._partCount;
     _imageCount = mesh._part.images.count;

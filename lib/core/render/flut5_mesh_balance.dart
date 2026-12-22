@@ -12,10 +12,11 @@ import 'flut5_render_worker_stub.dart'
 /// to put it together and copy it, number by number. That can take it a few
 /// milliseconds longer than handing over the shapes one by one. The slower of
 /// the two threads sets the frame rate. So while the app's thread is busy, and
-/// the other isn't, this tries how long it takes without meshes, and stays with
-/// what is faster.
+/// the other isn't, this compares both ways, and stays with what is faster.
 ///
-/// It changes its mind rarely: edges come out a little different in meshes.
+/// Edges come out a little different in meshes, and must not flicker. So it
+/// compares them out of sight, see [wantsComparison], and changes its mind a few
+/// times at most.
 class Flut5MeshBalance() {
   /// The one of this page, or `null` where a single thread does it all: less
   /// work is always better there.
@@ -39,18 +40,34 @@ class Flut5MeshBalance() {
   /// counts as well.
   static const double _heldUp = 1.1;
 
-  /// Meshes that take less than this, in milliseconds, aren't worth a trial,
+  /// Meshes that take less than this, in milliseconds, aren't worth comparing,
   /// nor is a way that saves less than this share.
   static const double _leastMs = 0.5;
   static const double _leastShare = 0.1;
 
-  /// Windows between two trials, at first and at most.
+  /// Comparisons to decide by, one per window: each makes its frame longer.
+  static const int _comparisonsNeeded = 3;
+
+  /// Windows between two decisions, at first and at most.
   static const int _firstRest = 20;
   static const int _longestRest = 640;
 
+  /// How often it may find that going without meshes was a mistake. Then it
+  /// stays with them for good.
+  static const int _mostReturns = 2;
+
   /// Whether to draw with meshes now.
-  bool get usesMeshes => _stage == _Stage.meshes;
-  _Stage _stage = _Stage.meshes;
+  bool get usesMeshes => _usesMeshes;
+  bool _usesMeshes = true;
+
+  /// Whether the next queue should be drawn once more without meshes, where
+  /// nobody sees it, for [addComparison].
+  bool get wantsComparison => _wantsComparison;
+  bool _wantsComparison = false;
+
+  /// Milliseconds that the same queue took with meshes and without.
+  final List<double> _meshMs = [];
+  final List<double> _callsMs = [];
 
   /// Milliseconds it took lately to draw what is in the queues, and how long
   /// each thread worked on a frame.
@@ -59,12 +76,14 @@ class Flut5MeshBalance() {
   final List<double> _drawingMs = [];
   int _leftOut = _framesToLeaveOut;
 
-  /// Milliseconds that the last way took, for the one after to be compared with.
+  /// Milliseconds that meshes took when it left them, and the drawing thread in
+  /// the window before.
   double _replayBefore = 0;
   double _drawingBefore = 0;
 
   int _windowsToRest = 0;
   int _nextRest = _firstRest;
+  int _returns = 0;
 
   void _listen() => SchedulerBinding.instance.addTimingsCallback(_addTimings);
 
@@ -81,6 +100,13 @@ class Flut5MeshBalance() {
   /// go into meshes.
   void addReplay(double ms) {
     if (_replayMs.length < framesPerWindow) _replayMs.add(ms);
+  }
+
+  /// Notes how long the same queue took both ways.
+  void addComparison({required double meshMs, required double callsMs}) {
+    _wantsComparison = false;
+    _meshMs.add(meshMs);
+    _callsMs.add(callsMs);
   }
 
   /// Notes how long each thread worked on a frame.
@@ -105,50 +131,63 @@ class Flut5MeshBalance() {
     final app = _middleOf(_appMs);
     final drawing = _middleOf(_drawingMs);
     final isDrawingSlower = drawing > app * _heldUp;
-    final isHeldUp = isDrawingSlower && drawing > _drawingBefore * _heldUp;
-    switch (_stage) {
-      case _Stage.meshes:
-        if (_windowsToRest > 0) {
-          _windowsToRest--;
-        } else if (app > _busyMs && !isDrawingSlower && replay > _leastMs) {
-          _replayBefore = replay;
-          _drawingBefore = drawing;
-          _goTo(_Stage.trial);
-        }
-      case _Stage.trial:
-        if (isHeldUp || replay > _replayBefore * (1 - _leastShare)) {
-          _rest();
-        } else {
-          _stage = _Stage.calls;
-          _drawingBefore = drawing;
-        }
-      case _Stage.calls:
-        // What the sketch does may have changed since the trial.
-        final hasTime = isDrawingSlower && app < _busyMs;
-        if (hasTime || isHeldUp || replay > _replayBefore) _rest();
+    if (!_usesMeshes) {
+      if (isDrawingSlower && drawing > _drawingBefore * _heldUp ||
+          replay > _replayBefore) {
+        _returnToMeshes();
+      }
+      _drawingBefore = drawing;
+    } else if (_windowsToRest > 0) {
+      _windowsToRest--;
+    } else if (_returns == _mostReturns ||
+        app <= _busyMs ||
+        isDrawingSlower ||
+        replay <= _leastMs) {
+      _forgetComparisons();
+    } else if (_meshMs.length < _comparisonsNeeded) {
+      _wantsComparison = true;
+    } else {
+      _decide(drawing);
     }
   }
 
-  /// Goes back to meshes for a while, a longer one each time.
+  void _decide(double drawing) {
+    final mesh = _middleOf(_meshMs);
+    if (_middleOf(_callsMs) < mesh * (1 - _leastShare)) {
+      _replayBefore = mesh;
+      _drawingBefore = drawing;
+      _goTo(usesMeshes: false);
+    } else {
+      _rest();
+    }
+    _forgetComparisons();
+  }
+
+  void _returnToMeshes() {
+    _returns++;
+    _goTo(usesMeshes: true);
+    _rest();
+  }
+
+  /// Leaves things as they are for a while, a longer one each time.
   void _rest() {
-    _goTo(_Stage.meshes);
     _windowsToRest = _nextRest;
     _nextRest = _nextRest * 2 > _longestRest ? _longestRest : _nextRest * 2;
   }
 
-  void _goTo(_Stage stage) {
-    _stage = stage;
+  void _goTo({required bool usesMeshes}) {
+    _usesMeshes = usesMeshes;
     _leftOut = _framesToLeaveOut;
+  }
+
+  void _forgetComparisons() {
+    _wantsComparison = false;
+    _meshMs.clear();
+    _callsMs.clear();
   }
 
   static double _middleOf(List<double> values) {
     values.sort();
     return values[values.length ~/ 2];
   }
-}
-
-enum _Stage() {
-  meshes,
-  trial,
-  calls,
 }

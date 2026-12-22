@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show Canvas;
+import 'dart:ui' show Canvas, PictureRecorder;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -33,25 +33,38 @@ class Flut5MeshReplay() {
   /// The canvas's own transform before the first item.
   _Placement _host = _Placement.none;
 
-  // A frame whose shapes take turns with things no mesh can take gains
-  // nothing from trying, nor does one without such shapes. So after one where
-  // more was tried in vain than calls were saved, the next ones are drawn
-  // without meshes. Now and then one of them counts again how it would go. It
-  // doesn't draw any meshes for that: edges come out a little different in
-  // them, and a frame like that would flash.
+  // Edges come out a little different in meshes. What stands still must not
+  // flicker, so how a shape is drawn can't depend on what is next to it: all
+  // that a mesh can take go into one, however few there are in a row.
+  //
+  // A frame whose shapes take turns with things no mesh can take loses time to
+  // that. After one like it, the sketch goes without meshes altogether. Now and
+  // then a frame counts again how it would go, without drawing any. A sketch
+  // that goes back and forth would flicker too. So it takes a clear gain to end
+  // such a rest, and each is longer.
   int _savedCalls = 0;
   int _wastedCalls = 0;
   int _refusals = 0;
+  bool _isUndecided = true;
   bool _isResting = false;
   int _framesToCount = 0;
-  static const int _framesBetweenCounts = 30;
+  int _framesBetweenCounts = 0;
+  static const int _firstFramesBetweenCounts = 30;
+  static const int _mostFramesBetweenCounts = 1920;
+
+  /// How many times as many calls have to be saved as wasted to end a rest.
+  static const int _clearGain = 2;
 
   /// Items that turn out not to fit a mesh in the time of one canvas call.
   static const int _refusalsPerCall = 4;
 
-  /// Calls that may be wasted in every frame. They don't take long, and the
-  /// sketch may be about to draw more.
-  static const int _callsToSpare = 8;
+  /// Calls that may be wasted in every frame. They take a tenth of a
+  /// millisecond, and the sketch may be about to draw more.
+  static const int _callsToSpare = 64;
+
+  /// Whether meshes can still take images in this frame. Once the paint for
+  /// one can't be made, only shapes go into them.
+  bool _takesImages = true;
 
   final Flut5MeshMark _beforeItem = Flut5MeshMark();
   final Flut5MeshMark _atRest = Flut5MeshMark();
@@ -65,6 +78,17 @@ class Flut5MeshReplay() {
     required double pixelRatio,
     bool Function(Flut5RenderItem item)? skips,
   }) {
+    if (_isUndecided) {
+      // This frame counts before it is drawn.
+      _isResting = true;
+      _drawHidden(
+        canvas,
+        (hidden) => _drawMeshes(hidden, items, pixelRatio, skips),
+      );
+      _isUndecided = _savedCalls + _wastedCalls + _refusals == 0;
+      _isResting = false;
+      _decide();
+    }
     if (_isResting && --_framesToCount > 0) {
       _drawEach(canvas, items, skips);
       return;
@@ -82,7 +106,42 @@ class Flut5MeshReplay() {
     } else {
       _drawEach(canvas, items, skips);
     }
-    balance.addReplay((_stopwatch..stop()).elapsedMicroseconds / 1000);
+    final ms = (_stopwatch..stop()).elapsedMicroseconds / 1000;
+    balance.addReplay(ms);
+    if (balance.wantsComparison) {
+      balance.addComparison(
+        meshMs: ms,
+        callsMs: _timeCalls(canvas, items, skips),
+      );
+    }
+  }
+
+  /// How many milliseconds it takes to draw [items] on [canvas] one by one. It
+  /// draws them into a picture that nobody sees.
+  double _timeCalls(
+    Canvas canvas,
+    List<Flut5RenderItem> items,
+    bool Function(Flut5RenderItem item)? skips,
+  ) {
+    _drawHidden(canvas, (hidden) {
+      _stopwatch
+        ..reset()
+        ..start();
+      _drawEach(hidden, items, skips);
+      _stopwatch.stop();
+    });
+    return _stopwatch.elapsedMicroseconds / 1000;
+  }
+
+  /// Runs [draw] with a canvas like [canvas] that nobody sees.
+  void _drawHidden(Canvas canvas, void Function(Canvas hidden) draw) {
+    final recorder = PictureRecorder();
+    final hidden = Flut5BlendCanvas.like(canvas, Canvas(recorder))
+      ..transform(canvas.getTransform());
+    Flut5GlyphGrid.beforeItem(false);
+    draw(hidden);
+    Flut5GlyphGrid.beforeItem(false);
+    recorder.endRecording().dispose();
   }
 
   final Flut5MeshBalance? _balance = debugBalance ?? Flut5MeshBalance.ofPage;
@@ -113,6 +172,7 @@ class Flut5MeshReplay() {
     _savedCalls = 0;
     _wastedCalls = 0;
     _refusals = 0;
+    _takesImages = true;
     _pixelRatio = pixelRatio;
     final host = canvas.getTransform();
     _host = _Placement(host[0], host[1], host[4], host[5], host[12], host[13]);
@@ -128,8 +188,20 @@ class Flut5MeshReplay() {
       }
     }
     _mesh.clear();
+    if (!_isUndecided) _decide();
+  }
+
+  /// Decides by what the frame saved and wasted how the next ones are drawn.
+  void _decide() {
     final wasted = _wastedCalls + _refusals ~/ _refusalsPerCall;
-    _isResting = wasted > _savedCalls + _callsToSpare;
+    if (_isResting) {
+      _isResting = _savedCalls < (wasted + _callsToSpare) * _clearGain;
+    } else if (wasted > _savedCalls + _callsToSpare) {
+      _isResting = true;
+      _framesBetweenCounts = _framesBetweenCounts == 0
+          ? _firstFramesBetweenCounts
+          : math.min(_framesBetweenCounts * 2, _mostFramesBetweenCounts);
+    }
     _framesToCount = _framesBetweenCounts;
   }
 
@@ -192,6 +264,7 @@ class Flut5MeshReplay() {
     var isPlaced = false;
     _mesh
       ..clear()
+      ..takesImages = _takesImages
       ..canMultiply = canvas is Flut5BlendCanvas && canvas.multipliesInOneCall;
     var at = start;
     for (; toStart != null && at < items.length; at++) {
@@ -223,21 +296,28 @@ class Flut5MeshReplay() {
     }
 
     _atEnd.take(_mesh);
-    final restGain = _gain(restCalls, _atRest);
     final gain = _gain(calls, _atEnd);
-    if (_isResting && (restGain > 0 || gain > 0)) {
-      _savedCalls += math.max(restGain, gain);
+    if (gain == null && _atEnd.hasOwnEdges && _takesImages && !_isResting) {
+      _takesImages = false;
+      _goBack(before, depth);
+      return _drawStretch(canvas, items, start, skips);
+    }
+    final restGain = _gain(restCalls, _atRest);
+    final isRestDrawn = _isDrawn(restGain, _atRest);
+    final isDrawn = _isDrawn(gain, _atEnd);
+    if (_isResting && (isRestDrawn || isDrawn)) {
+      _noteGain(math.max(restGain ?? gain!, gain ?? restGain!));
       calls = 0;
-    } else if (restGain > 0) {
+    } else if (isRestDrawn && (restGain! > 0 || !isDrawn || gain! <= 0)) {
       _mesh.goBackTo(_atRest);
       end = restEnd;
-      _savedCalls += restGain;
+      _noteGain(restGain);
       _drawMesh(canvas);
       _goBack(before, depth);
       return end;
-    } else if (gain > 0) {
+    } else if (isDrawn) {
       // It ends in the middle of a push().
-      _savedCalls += gain;
+      _noteGain(gain!);
       _drawMesh(canvas);
       _goBack(before, depth);
       Flut5GlyphGrid.beforeItem(false);
@@ -262,11 +342,24 @@ class Flut5MeshReplay() {
   }
 
   /// How many calls it saves to draw the mesh up to [mark] instead of that
-  /// many [calls].
-  int _gain(int calls, Flut5MeshMark mark) {
-    if (calls == 0) return 0;
+  /// many [calls]. Negative if it takes longer, and `null` if it can't be
+  /// drawn or there is nothing in it.
+  int? _gain(int calls, Flut5MeshMark mark) {
+    if (calls == 0) return null;
     final cost = _mesh.costOf(mark);
-    return cost == null ? 0 : calls - cost;
+    return cost == null ? null : calls - cost;
+  }
+
+  /// Whether the mesh up to [mark] is drawn, with that [gain].
+  bool _isDrawn(int? gain, Flut5MeshMark mark) =>
+      gain != null && (gain > 0 || mark.hasOwnEdges);
+
+  void _noteGain(int gain) {
+    if (gain > 0) {
+      _savedCalls += gain;
+    } else {
+      _wastedCalls -= gain;
+    }
   }
 
   void _drawMesh(Canvas canvas) {

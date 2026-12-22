@@ -36,9 +36,16 @@ class _Load({
           drawingMs: usesMeshes ? drawingWithMeshes : drawingWithCalls,
         );
       if (balance.usesMeshes != usesMeshes) changes++;
+      if (balance.wantsComparison) {
+        comparisons++;
+        balance.addComparison(meshMs: meshMs, callsMs: callsMs);
+      }
     }
     return changes;
   }
+
+  /// Frames that were drawn once more, out of sight.
+  int comparisons = 0;
 }
 
 void main() {
@@ -52,7 +59,7 @@ void main() {
       drawingWithCalls: 8,
     );
     expect(balance.usesMeshes, isTrue);
-    expect(busy.run(balance, windows: 5), 1);
+    expect(busy.run(balance, windows: 6), 1);
     expect(balance.usesMeshes, isFalse);
     expect(busy.run(balance, windows: 100), 0, reason: 'It stays that way.');
   });
@@ -83,7 +90,7 @@ void main() {
     expect(balance.usesMeshes, isTrue);
   });
 
-  test('Where the drawing thread would hold it up, meshes stay', () {
+  test('Where the drawing thread holds it up, meshes are back for good', () {
     final balance = Flut5MeshBalance();
     final manyShapes = _Load(
       sketchMs: 5,
@@ -92,11 +99,13 @@ void main() {
       drawingWithMeshes: 6,
       drawingWithCalls: 14,
     );
-    expect(manyShapes.run(balance, windows: 5), 2, reason: 'One trial.');
+    expect(manyShapes.run(balance, windows: 10), 2);
+    expect(balance.usesMeshes, isTrue);
+    expect(manyShapes.run(balance, windows: 5000), 2, reason: 'Once more.');
     expect(balance.usesMeshes, isTrue);
   });
 
-  test('Meshes that save the app work stay, and trials get rare', () {
+  test('Where meshes save the app work, nobody sees that it compares', () {
     final balance = Flut5MeshBalance();
     final turnedShapes = _Load(
       sketchMs: 8,
@@ -105,9 +114,10 @@ void main() {
       drawingWithMeshes: 2,
       drawingWithCalls: 16,
     );
-    // Trials after 0, 20, 60, 140, 300 and 620 windows, more or less.
-    expect(turnedShapes.run(balance, windows: 1000), inInclusiveRange(10, 14));
+    expect(turnedShapes.run(balance, windows: 1000), 0);
     expect(balance.usesMeshes, isTrue);
+    // Three after 0, 20, 60, 140, 300 and 620 windows, more or less.
+    expect(turnedShapes.comparisons, inInclusiveRange(15, 18));
   });
 
   test('It goes back once the drawing thread falls behind', () {
@@ -118,7 +128,7 @@ void main() {
       callsMs: 1.5,
       drawingWithMeshes: 4,
       drawingWithCalls: 8,
-    ).run(balance, windows: 5);
+    ).run(balance, windows: 6);
     expect(balance.usesMeshes, isFalse);
     _Load(
       sketchMs: 3,
@@ -177,13 +187,25 @@ void main() {
 
     final first = drawFrame();
     expect((first.meshes, first.others), (1, 0));
+
+    // A frame that compares looks like any other.
+    for (var i = 0; i < 3 * Flut5MeshBalance.framesPerWindow; i++) {
+      if (balance.wantsComparison) break;
+      balance
+        ..addReplay(4)
+        ..addFrame(appMs: 16, drawingMs: 4);
+    }
+    expect(balance.wantsComparison, isTrue);
+    final compared = drawFrame();
+    expect((compared.meshes, compared.others), (1, 0));
+    expect(balance.wantsComparison, isFalse);
     _Load(
       sketchMs: 12,
       meshMs: 4,
       callsMs: 1.5,
       drawingWithMeshes: 4,
       drawingWithCalls: 8,
-    ).run(balance, windows: 5);
+    ).run(balance, windows: 6);
     expect(balance.usesMeshes, isFalse);
     final later = drawFrame();
     expect((later.meshes, later.others), (0, 200));
