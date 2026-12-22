@@ -35,6 +35,9 @@ class BenchConfig({
   required final int refFrames,
   required final double refPixelRatio,
   required final TrailPass trailPass,
+
+  /// The frames to capture instead of those a scene names itself.
+  required final List<int>? captureSteps,
   required final String captureMode,
 
   /// Trail ring depth to pin, or `0` to leave the library's own choice.
@@ -75,6 +78,8 @@ class BenchConfig({
               .where((s) => s.isNotEmpty)
               .toList();
 
+    final rawSteps = readStr('steps', '');
+
     return BenchConfig(
       mode: mode,
       scenarios: scenarios,
@@ -86,6 +91,9 @@ class BenchConfig({
       refFrames: readInt('refFrames', 20),
       refPixelRatio: readDouble('refDpr', 2),
       trailPass: TrailPass.values.byName(readStr('trailPass', 'exact')),
+      captureSteps: rawSteps.isEmpty
+          ? null
+          : rawSteps.split(',').map(int.parse).toList(),
       captureMode: readStr('capture', 'boundary'),
       trailBatch: readInt('trailBatch', 0),
       trailFactor: readDouble('trailFactor', 0),
@@ -359,7 +367,7 @@ class _BenchHostSketch({
     // Wait for frame 1 (triggered by Flut5Canvas after setup when noLoop() is set).
     await SchedulerBinding.instance.endOfFrame;
     final pass = spec.isTrail ? '_${config.trailPass.name}' : '';
-    final captureSteps = spec.captureSteps;
+    final captureSteps = config.captureSteps ?? spec.captureSteps;
     if (captureSteps == null) {
       await _advanceTo(config.refFrames - 1);
       await _captureReference('${spec.id}$pass');
