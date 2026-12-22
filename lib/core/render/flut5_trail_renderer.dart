@@ -390,7 +390,11 @@ class Flut5TrailRenderer(
     Flut5SnapshotSize pixels,
     Flut5RenderQueue queue,
   ) {
-    if (!trail.canStart(pixels) || !trail.prepare(queue)) return false;
+    if (!trail.suits(queue) ||
+        !trail.canStart(pixels) ||
+        !trail.prepare(queue)) {
+      return false;
+    }
     final snapshot = _engine.frameSnapshot;
     if (_isStoring ||
         _unstoredFrames.isNotEmpty ||

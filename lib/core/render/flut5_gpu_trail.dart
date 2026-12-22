@@ -49,6 +49,17 @@ class Flut5GpuTrail({
   /// Frames after which a trail is taken to be fine on the surface.
   static const int _steadyFrames = 600;
 
+  /// Whether a surface could draw the frame in [queue]. Asked before there is
+  /// one: getting it takes a while, and memory of the GPU.
+  bool suits(Flut5RenderQueue queue) {
+    if (_surface != null || _framesToPause > 0) return true;
+    final frame = _emptyFrame();
+    final isTaken = queue.collectInto(frame);
+    _spare.add(frame..clear());
+    if (!isTaken) _rest();
+    return isTaken;
+  }
+
   /// Whether this is the time to [start]. Called once in each frame without a
   /// surface.
   bool canStart(Flut5SnapshotSize pixels) {

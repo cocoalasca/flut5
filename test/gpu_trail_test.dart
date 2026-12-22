@@ -213,6 +213,20 @@ class _TrailSketch({
   }
 }
 
+class _ArcSketch() extends Flut5Sketch {
+  bool drawsArc = true;
+
+  @override
+  void setup() => noLoop();
+
+  @override
+  void draw() {
+    background(const Color.fromARGB(30, 20, 30, 60));
+    circle(40, 40, 20);
+    if (drawsArc) arc(80, 50, 40, 40, 0, 2);
+  }
+}
+
 ui.Image _picture(int width, int height, int seed) {
   final recorder = ui.PictureRecorder();
   Canvas(recorder)
@@ -470,6 +484,27 @@ void main() {
     expect(surface.releases, 1);
     await frames([second], 60);
     expect(surface.frameCount, greaterThan(drawnForOne));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('A sketch it could not draw never asks for it', (tester) async {
+    setView(tester);
+    final surface = _FlutterSurface();
+    Flut5TrailSurface.debugClaim = surface.claim;
+    final sketch = _ArcSketch();
+    await _show(tester, [sketch]);
+    await tester.pump();
+    for (var frame = 0; frame < 70; frame++) {
+      sketch.redraw();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(surface.isClaimed, isFalse);
+    }
+    sketch.drawsArc = false;
+    for (var frame = 0; frame < 70; frame++) {
+      sketch.redraw();
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(surface.isClaimed, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 
