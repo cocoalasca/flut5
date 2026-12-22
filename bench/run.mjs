@@ -76,6 +76,18 @@ const WORKLOAD_SCENARIOS = [
   'photo_wall_120',
 ];
 
+// Sketches that draw each of their things whole before the next one, so that
+// images, shapes, lines and text take turns.
+const COMBINED_SCENARIOS = [
+  'game_units_800',
+  'graph_nodes_1000',
+  'outlined_circles_4000',
+  'turned_rects_3000',
+  'constellation_450',
+  'clipped_cards_300',
+  'pixel_plasma_360',
+];
+
 // Seeded random sketches, only ever compared pixel by pixel.
 const FIDELITY_SCENARIOS = ['shapes', 'text', 'images', 'everything', 'containers']
   .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`));
@@ -877,7 +889,7 @@ function medianRun(runs) {
 
 function scenariosFor(opts) {
   if (opts.scenarios) return opts.scenarios;
-  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS];
+  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS, ...COMBINED_SCENARIOS];
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
   return comparesPixels ? [...scenes, ...FIDELITY_SCENARIOS] : scenes;
 }

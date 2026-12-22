@@ -5,6 +5,7 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 
+import 'combined_scenarios.dart';
 import 'feature_scenarios.dart';
 import 'fidelity_scenarios.dart';
 import 'procedural_assets.dart';
@@ -217,11 +218,32 @@ BenchScenarioSpec? findBenchScenario(String id) {
   final catalog = benchScenarioCatalog
       .followedBy(featureScenarioCatalog)
       .followedBy(workloadScenarioCatalog)
+      .followedBy(combinedScenarioCatalog)
       .followedBy(fidelityScenarioCatalog);
   for (final spec in catalog) {
     if (spec.id == id) return spec;
   }
-  return null;
+  return _demoOfAnySize(id);
+}
+
+/// Demos 7 and 11 with as many elements as [id] says, to see how their cost
+/// grows: `demo7_chars_4000`, `demo11_slime_160000`.
+BenchScenarioSpec? _demoOfAnySize(String id) {
+  final match = RegExp(r'^(demo7_chars|demo11_slime)_(\d+)$').firstMatch(id);
+  if (match == null) return null;
+  final count = int.parse(match.group(2)!);
+  final isDemo7 = match.group(1) == 'demo7_chars';
+  return BenchScenarioSpec(
+    id: id,
+    title: '${isDemo7 ? 'Demo 7' : 'Demo 11'} with $count elements',
+    category: 'primary',
+    seed: isDemo7 ? 7 : 11,
+    elementCount: count,
+    isTrail: isDemo7,
+    create: () => isDemo7
+        ? Demo7BenchScenario(charCount: count)
+        : Demo11BenchScenario(moldCount: count),
+  );
 }
 
 // ════════════════════════════════════════════════════════════════════════════

@@ -1,0 +1,485 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flut5/flut5.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'procedural_assets.dart';
+import 'scenarios.dart';
+
+/// Frames kept from these scenes, whose picture changes over time.
+const List<int> _movingCaptureSteps = [0, 12, 30];
+
+/// Sketches that draw each of their things whole before the next: a sprite,
+/// its health bar and its name, then the next sprite. The other scenes draw
+/// all elements of one kind before those of another.
+final List<BenchScenarioSpec> combinedScenarioCatalog = [
+  BenchScenarioSpec(
+    id: 'game_units_800',
+    title: 'Game: 800 units, each a sprite, a health bar and a name',
+    category: 'combined',
+    seed: 51,
+    elementCount: 800,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => GameUnitsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'graph_nodes_1000',
+    title: 'Graph: 1,000 nodes, each a line, a circle and a label',
+    category: 'combined',
+    seed: 52,
+    elementCount: 1000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => GraphNodesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'outlined_circles_4000',
+    title: 'Outlined circles: 4,000, each its own fill, one black outline',
+    category: 'combined',
+    seed: 53,
+    elementCount: 4000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => OutlinedCirclesBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'turned_rects_3000',
+    title: 'Turned rects: 3,000 of push, translate, rotate, rect and pop',
+    category: 'combined',
+    seed: 54,
+    elementCount: 3000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => TurnedRectsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'constellation_450',
+    title: 'Constellation: 450 dots, a line between any two that are close',
+    category: 'combined',
+    seed: 55,
+    elementCount: 450,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => ConstellationBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'clipped_cards_300',
+    title: 'Clipped cards: 300 round-cornered clips with six shapes in each',
+    category: 'combined',
+    seed: 56,
+    elementCount: 300,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => ClippedCardsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'pixel_plasma_360',
+    title: 'Pixels: a 360 x 200 image written pixel by pixel every frame',
+    category: 'combined',
+    seed: 57,
+    elementCount: 360 * 200,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => PixelPlasmaBenchScenario(),
+  ),
+];
+
+/// Units of a strategy game that walk about. Few overlap, but some do.
+class GameUnitsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _unitCount = 800;
+  static const int _imageCount = 12;
+  static const double _spriteSize = 22;
+  static const double _barHeight = 3;
+
+  late List<Flut5Image> _images;
+  late Float64List _xs;
+  late Float64List _ys;
+  late Float64List _health;
+
+  @override
+  String get id => 'game_units_800';
+
+  @override
+  int get seed => 51;
+
+  @override
+  int get elementCount => _unitCount;
+
+  @override
+  Future<void> setupScenario() async {
+    _images = BenchSprites.createSet(
+      _imageCount,
+      size: 64,
+      transparentBorder: true,
+    );
+    final rng = math.Random(seed);
+    _xs = Float64List(_unitCount);
+    _ys = Float64List(_unitCount);
+    _health = Float64List(_unitCount);
+    for (var i = 0; i < _unitCount; i++) {
+      _xs[i] = rng.nextDouble() * width;
+      _ys[i] = 12 + rng.nextDouble() * (height - 40);
+      _health[i] = 0.1 + rng.nextDouble() * 0.9;
+    }
+  }
+
+  @override
+  void disposeScenario() {
+    for (final picture in _images) {
+      picture.dispose();
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF24301F));
+    textSize(9);
+    textAlign(TextAlign.center);
+    noStroke();
+    for (var i = 0; i < _unitCount; i++) {
+      final x = (_xs[i] + step * (0.2 + i % 5 * 0.1)) % width;
+      final y = _ys[i] + math.sin(step * 0.05 + i) * 3;
+      image(
+        _images[i % _imageCount],
+        x - _spriteSize / 2,
+        y - _spriteSize / 2,
+        _spriteSize,
+        _spriteSize,
+      );
+      final barX = x - _spriteSize / 2;
+      final barY = y - _spriteSize / 2 - _barHeight - 2;
+      fill(const Color(0xFF301010));
+      rect(barX, barY, _spriteSize, _barHeight);
+      fill(
+        _health[i] > 0.4 ? const Color(0xFF50D060) : const Color(0xFFE05040),
+      );
+      rect(barX, barY, _spriteSize * _health[i], _barHeight);
+      fill(const Color(0xFFF0F0E0));
+      text('U${i % 100}', x, y + _spriteSize / 2);
+    }
+  }
+}
+
+/// A network whose nodes sway: the line to the parent, the node, its label.
+class GraphNodesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _nodeCount = 1000;
+  static const List<Color> _colourOfGroup = [
+    Color(0xFF4E79A7),
+    Color(0xFFF28E2B),
+    Color(0xFFE15759),
+    Color(0xFF76B7B2),
+    Color(0xFF59A14F),
+    Color(0xFFEDC948),
+  ];
+
+  late Float64List _xs;
+  late Float64List _ys;
+
+  @override
+  String get id => 'graph_nodes_1000';
+
+  @override
+  int get seed => 52;
+
+  @override
+  int get elementCount => _nodeCount;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _xs = Float64List(_nodeCount);
+    _ys = Float64List(_nodeCount);
+    for (var i = 0; i < _nodeCount; i++) {
+      _xs[i] = 10 + rng.nextDouble() * (width - 20);
+      _ys[i] = 10 + rng.nextDouble() * (height - 20);
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFFAFAF7));
+    textSize(9);
+    textAlign(TextAlign.left);
+    for (var i = 0; i < _nodeCount; i++) {
+      final x = _xs[i] + math.sin(step * 0.04 + i) * 3;
+      final y = _ys[i] + math.cos(step * 0.03 + i) * 3;
+      final near = i - i % 8;
+      stroke(const Color(0x66808080));
+      strokeWeight(1);
+      line(
+        x,
+        y,
+        x + (_xs[near] - _xs[i]) * 0.12,
+        y + (_ys[near] - _ys[i]) * 0.12,
+      );
+      noStroke();
+      fill(_colourOfGroup[i % _colourOfGroup.length]);
+      circle(x, y, 6 + i % 4 * 2);
+      fill(const Color(0xFF303030));
+      text('n$i', x + 7, y - 5);
+    }
+  }
+}
+
+/// What a first sketch does: circles with the default black outline, each in
+/// a colour of its own.
+class OutlinedCirclesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _circleCount = 4000;
+
+  late Float64List _xs;
+  late Float64List _ys;
+  late Float64List _sizes;
+  late List<Color> _fills;
+
+  @override
+  String get id => 'outlined_circles_4000';
+
+  @override
+  int get seed => 53;
+
+  @override
+  int get elementCount => _circleCount;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _xs = Float64List(_circleCount);
+    _ys = Float64List(_circleCount);
+    _sizes = Float64List(_circleCount);
+    for (var i = 0; i < _circleCount; i++) {
+      _xs[i] = rng.nextDouble() * width;
+      _ys[i] = rng.nextDouble() * height;
+      _sizes[i] = 6 + rng.nextInt(12).toDouble();
+    }
+    _fills = [
+      for (var i = 0; i < _circleCount; i++)
+        HSVColor.fromAHSV(1, rng.nextDouble() * 360, 0.6, 0.95).toColor(),
+    ];
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFDCDCDC));
+    stroke(const Color(0xFF000000));
+    strokeWeight(1);
+    for (var i = 0; i < _circleCount; i++) {
+      fill(_fills[i]);
+      circle(
+        _xs[i] + math.sin(step * 0.05 + i) * 4,
+        _ys[i] + math.cos(step * 0.04 + i) * 4,
+        _sizes[i],
+      );
+    }
+  }
+}
+
+/// Rects that spin in place, a transform of its own for each, in the colours
+/// of a palette and with an outline.
+class TurnedRectsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _rectCount = 3000;
+  static const List<Color> _palette = [
+    Color(0xFFE63946),
+    Color(0xFFF1FAEE),
+    Color(0xFFA8DADC),
+    Color(0xFF457B9D),
+    Color(0xFF1D3557),
+  ];
+
+  late Float64List _xs;
+  late Float64List _ys;
+  late Float64List _speeds;
+
+  @override
+  String get id => 'turned_rects_3000';
+
+  @override
+  int get seed => 54;
+
+  @override
+  int get elementCount => _rectCount;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _xs = Float64List(_rectCount);
+    _ys = Float64List(_rectCount);
+    _speeds = Float64List(_rectCount);
+    for (var i = 0; i < _rectCount; i++) {
+      _xs[i] = rng.nextDouble() * width;
+      _ys[i] = rng.nextDouble() * height;
+      _speeds[i] = 0.01 + rng.nextDouble() * 0.05;
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF14213D));
+    stroke(const Color(0xFF000000));
+    strokeWeight(1);
+    for (var i = 0; i < _rectCount; i++) {
+      final side = 8.0 + i % 4 * 3;
+      push();
+      translate(_xs[i], _ys[i]);
+      rotate(i + step * _speeds[i]);
+      fill(_palette[i % _palette.length]);
+      rect(-side / 2, -side / 2, side, side);
+      pop();
+    }
+  }
+}
+
+/// Dots that drift, joined by lines that fade with the distance.
+class ConstellationBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _dotCount = 450;
+  static const double _reach = 70;
+
+  late Float64List _startXs;
+  late Float64List _startYs;
+  late Float64List _speedXs;
+  late Float64List _speedYs;
+  final Float64List _xs = Float64List(_dotCount);
+  final Float64List _ys = Float64List(_dotCount);
+
+  @override
+  String get id => 'constellation_450';
+
+  @override
+  int get seed => 55;
+
+  @override
+  int get elementCount => _dotCount;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    double speed() => (rng.nextDouble() - 0.5) * 1.2;
+    _startXs = Float64List(_dotCount);
+    _startYs = Float64List(_dotCount);
+    _speedXs = Float64List(_dotCount);
+    _speedYs = Float64List(_dotCount);
+    for (var i = 0; i < _dotCount; i++) {
+      _startXs[i] = rng.nextDouble() * width;
+      _startYs[i] = rng.nextDouble() * height;
+      _speedXs[i] = speed();
+      _speedYs[i] = speed();
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF0A0A14));
+    for (var i = 0; i < _dotCount; i++) {
+      _xs[i] = (_startXs[i] + step * _speedXs[i]) % width;
+      _ys[i] = (_startYs[i] + step * _speedYs[i]) % height;
+    }
+    for (var i = 0; i < _dotCount; i++) {
+      final x = _xs[i];
+      final y = _ys[i];
+      strokeWeight(1);
+      for (var j = i + 1; j < _dotCount; j++) {
+        final dx = _xs[j] - x;
+        final dy = _ys[j] - y;
+        final squared = dx * dx + dy * dy;
+        if (squared > _reach * _reach) continue;
+        final closeness = 1 - math.sqrt(squared) / _reach;
+        stroke(140, 180, 255, 255 * closeness);
+        line(x, y, _xs[j], _ys[j]);
+      }
+      noStroke();
+      fill(const Color(0xFFFFFFFF));
+      circle(x, y, 4);
+    }
+  }
+}
+
+/// Cards whose content is cut at their round corners.
+class ClippedCardsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _columns = 25;
+  static const int _rows = 12;
+  static const int _shapesPerCard = 6;
+
+  @override
+  String get id => 'clipped_cards_300';
+
+  @override
+  int get seed => 56;
+
+  @override
+  int get elementCount => _columns * _rows;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF202028));
+    noStroke();
+    final cellWidth = width / _columns;
+    final cellHeight = height / _rows;
+    for (var i = 0; i < elementCount; i++) {
+      final x = i % _columns * cellWidth + 3;
+      final y = i ~/ _columns * cellHeight + 3;
+      final cardWidth = cellWidth - 6;
+      final cardHeight = cellHeight - 6;
+      push();
+      clipRect(x, y, cardWidth, cardHeight, radius: 8);
+      fill(HSVColor.fromAHSV(1, i * 1.2 % 360, 0.5, 0.5).toColor());
+      rect(x, y, cardWidth, cardHeight);
+      for (var shape = 0; shape < _shapesPerCard; shape++) {
+        final turn = step * 0.03 + i + shape * 1.05;
+        fill(HSVColor.fromAHSV(0.7, (i + shape * 60) % 360, 0.6, 1).toColor());
+        circle(
+          x + cardWidth / 2 + math.cos(turn) * cardWidth * 0.45,
+          y + cardHeight / 2 + math.sin(turn) * cardHeight * 0.45,
+          14,
+        );
+      }
+      pop();
+    }
+  }
+}
+
+/// A plasma computed for each pixel, shown over the whole canvas.
+class PixelPlasmaBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _columns = 360;
+  static const int _rows = 200;
+
+  late Flut5Image _screen;
+
+  @override
+  String get id => 'pixel_plasma_360';
+
+  @override
+  int get seed => 57;
+
+  @override
+  int get elementCount => _columns * _rows;
+
+  @override
+  Future<void> setupScenario() async {
+    _screen = createImage(_columns, _rows);
+  }
+
+  @override
+  void disposeScenario() => _screen.dispose();
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF000000));
+    final pixels = _screen.pixels;
+    final time = step * 0.05;
+    var offset = 0;
+    for (var row = 0; row < _rows; row++) {
+      final rowWave = math.sin(row * 0.05 + time);
+      for (var column = 0; column < _columns; column++) {
+        final wave = rowWave + math.sin(column * 0.04 - time);
+        pixels[offset] = (128 + 60 * wave).toInt();
+        pixels[offset + 1] = (90 + 40 * wave).toInt();
+        pixels[offset + 2] = (170 - 40 * wave).toInt();
+        pixels[offset + 3] = 255;
+        offset += 4;
+      }
+    }
+    _screen.updatePixels();
+    image(_screen, 0, 0, width, height);
+  }
+}
