@@ -965,40 +965,51 @@ class Flut5Painter({
               // off the floor because even that is over budget" look identical.
               '${engine.frameSnapshotCalibrationOutcome == null ? '' : ' (${engine.frameSnapshotCalibrationOutcome})'}';
 
+    final isOnGpu = _trail.isOnGpu;
     // A snapshot that is shown is the frame: it has no cost of its own.
-    final isShown = engine.isFrameSnapshotShown;
+    final isShown = isOnGpu || engine.isFrameSnapshotShown;
+    final fpsLine =
+        'fps ${fps == null ? '—' : fps.toStringAsFixed(0)}'
+        ' / cap ${engine.frameRateCap == null ? '—' : target.toStringAsFixed(0)}';
+    final resolution = size == null ? '—' : '${size.$1}×${size.$2}';
     final lines = <String>[
-      isShown
-          ? 'snapshot shown'
-          : 'snapshot ${ms == null ? '—' : '${ms.toStringAsFixed(1)} ms'}'
-                '${costEma == null ? '' : ' (ema ${costEma.toStringAsFixed(1)})'}',
-      // The headline number: capture cost amortized over the capture cadence,
-      // as a share of one frame. Past 100% the raster thread cannot keep up
-      // regardless of anything on the Dart side.
-      //
-      // The trailing limit is frameSnapshotBudgetMs expressed in the same
-      // units. Without it the reading has no scale — the measured share is
-      // against the whole frame while the budget is a slice of it, so how
-      // close you are to the point where calibration stops climbing was left
-      // as arithmetic for the reader.
-      'raster ${load == null || isShown ? '—' : '${(load * 100).round()}%'}'
-          ' of ${budgetMs.toStringAsFixed(1)} ms'
-          '${budgetMs > 0 ? ' · limit ${(engine.frameSnapshotBudgetMs / budgetMs * 100).round()}%' : ''}',
-      'fps ${fps == null ? '—' : fps.toStringAsFixed(0)}'
-          ' / cap ${engine.frameRateCap == null ? '—' : target.toStringAsFixed(0)}',
-      'res ${size == null ? '—' : '${size.$1}×${size.$2}'}'
-          '${showScale ? ' ×${resScale.toStringAsFixed(2)}' : ''}'
-          '$factorSuffix',
-      'dropped ${engine.frameSnapshotDroppedCount}',
-      intervalLine,
-      if (engine.effectiveFrameSnapshotBatchFrames > 1)
-        'batch ${engine.effectiveFrameSnapshotBatchFrames}',
-      if (calibrationActive) calibrationLine,
-      'throttle ${engine.adaptiveSnapshotThrottle ? 'auto' : 'manual'}',
-      'layered ${engine.useLayeredTrails}',
-      'capture ${isShown || engine.useSyncSnapshotCapture ? 'sync' : 'async'}',
-      if (engine.useLayeredTrails)
-        'fade ${engine.smoothTrailFade ? 'smooth +${engine.framesSinceSnapshotApplied}' : 'stepped'}',
+      // The rest is about storing snapshots, and none are stored there.
+      if (isOnGpu) ...[
+        'trail on the GPU',
+        fpsLine,
+        'res $resolution',
+      ] else ...[
+        isShown
+            ? 'snapshot shown'
+            : 'snapshot ${ms == null ? '—' : '${ms.toStringAsFixed(1)} ms'}'
+                  '${costEma == null ? '' : ' (ema ${costEma.toStringAsFixed(1)})'}',
+        // The headline number: capture cost amortized over the capture cadence,
+        // as a share of one frame. Past 100% the raster thread cannot keep up
+        // regardless of anything on the Dart side.
+        //
+        // The trailing limit is frameSnapshotBudgetMs expressed in the same
+        // units. Without it the reading has no scale — the measured share is
+        // against the whole frame while the budget is a slice of it, so how
+        // close you are to the point where calibration stops climbing was left
+        // as arithmetic for the reader.
+        'raster ${load == null || isShown ? '—' : '${(load * 100).round()}%'}'
+            ' of ${budgetMs.toStringAsFixed(1)} ms'
+            '${budgetMs > 0 ? ' · limit ${(engine.frameSnapshotBudgetMs / budgetMs * 100).round()}%' : ''}',
+        fpsLine,
+        'res $resolution'
+            '${showScale ? ' ×${resScale.toStringAsFixed(2)}' : ''}'
+            '$factorSuffix',
+        'dropped ${engine.frameSnapshotDroppedCount}',
+        intervalLine,
+        if (engine.effectiveFrameSnapshotBatchFrames > 1)
+          'batch ${engine.effectiveFrameSnapshotBatchFrames}',
+        if (calibrationActive) calibrationLine,
+        'throttle ${engine.adaptiveSnapshotThrottle ? 'auto' : 'manual'}',
+        'layered ${engine.useLayeredTrails}',
+        'capture ${isShown || engine.useSyncSnapshotCapture ? 'sync' : 'async'}',
+        if (engine.useLayeredTrails)
+          'fade ${engine.smoothTrailFade ? 'smooth +${engine.framesSinceSnapshotApplied}' : 'stepped'}',
+      ],
     ];
     // Re-shape only when the text changed; otherwise reuse last frame's
     // layout. The HUD is on precisely when frame cost is being measured, so
