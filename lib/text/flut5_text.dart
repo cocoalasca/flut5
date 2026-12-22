@@ -181,12 +181,37 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// The font of the settings above, until one of them changes.
   Flut5GlyphFont? _keptFont;
 
+  /// The fonts of the last few sizes, with all other settings as they are.
+  /// Sketches often go back and forth between some sizes.
+  final List<Flut5GlyphFont> _fontsBySize = [];
+  static const int _mostFontsBySize = 8;
+
   /// The font rasterized text is drawn in. The same object while the settings
   /// stay the same, so a draw call takes it as it is.
   Flut5GlyphFont get _font {
     final kept = _keptFont;
     if (kept != null && _textCache.isInUse(kept)) return kept;
-    return _keptFont = _fontOfSize(_fontSize);
+    final font = _fontOfSize(_fontSize);
+    if (!identical(font, kept)) {
+      if (kept != null || _fontsBySize.length == _mostFontsBySize) {
+        _fontsBySize.clear();
+      }
+      _fontsBySize.add(font);
+    }
+    return _keptFont = font;
+  }
+
+  Flut5GlyphFont? _keptFontOf(double size) {
+    for (var i = 0; i < _fontsBySize.length; i++) {
+      final font = _fontsBySize[i];
+      if (font.size == size) return font;
+    }
+    return null;
+  }
+
+  void _forgetFonts() {
+    _keptFont = null;
+    _fontsBySize.clear();
   }
 
   Flut5GlyphFont _fontOfSize(double size) => _textCache.fontFor(
@@ -220,7 +245,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
 
   void _invalidateFontVariations() {
     _variationsDirty = true;
-    _keptFont = null;
+    _forgetFonts();
   }
 
   /// The outline font the variations were last worked out from.
@@ -366,7 +391,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   void textStyle(FontStyle style) {
     if (style == _fontStyle) return;
     _fontStyle = style;
-    _keptFont = null;
+    _forgetFonts();
   }
 
   /// Sets a single variation-axis value on the active outline font.
@@ -432,7 +457,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   void textSize(double size) {
     if (size == _fontSize) return;
     _fontSize = size;
-    _keptFont = null;
+    _keptFont = _keptFontOf(size);
   }
 
   /// Sets horizontal text alignment. The `x` in [text] becomes the
@@ -951,7 +976,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
       final registered = fonts[source];
       if (registered != null) {
         _fontFamily = source;
-        _keptFont = null;
+        _forgetFonts();
         _loadedFont = registered.font;
         return registered.font;
       }

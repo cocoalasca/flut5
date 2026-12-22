@@ -831,19 +831,16 @@ class Flut5RenderQueue() {
   // on the canvas. Saved states then become real canvas saves; folding can
   // resume relative to that canvas transform.
   //
-  // Stored as mutable primitive fields + a flat typed-list stack so inner-loop
-  // push()/translate()/rotate()/scale()/pop() sequences allocate zero objects.
+  // Kept in plain fields, and what push() saves in objects that are used again,
+  // so push()/translate()/rotate()/scale()/pop() in a loop allocate nothing.
   double _foldA = 1.0;
   double _foldB = 0.0;
   double _foldDx = 0.0;
   double _foldDy = 0.0;
   double _foldScale = 1.0;
 
-  // Per entry: 5 doubles (a, b, dx, dy, scale) and 1 flag byte
-  // (bit 0 = real canvas save, bit 1 = saved _canvasLinear, bit 2 = saved
-  // _canvasStretched).
-  Float64List _foldStackVals = Float64List(32 * 5);
-  Uint8List _foldStackFlags = Uint8List(32);
+  /// What each open push() saved, up to [_foldDepth]. The rest are spare.
+  final List<_SavedFold> _savedFolds = [];
   int _foldDepth = 0;
   int _unmaterializedFolds = 0;
 
@@ -1065,20 +1062,14 @@ class Flut5RenderQueue() {
 
   /// Records a `push()`. Saves the pending transform without emitting an item.
   void pushTransform() {
-    if (_foldDepth == _foldStackFlags.length) {
-      final newCap = _foldStackFlags.length * 2;
-      _foldStackVals = Float64List(newCap * 5)
-        ..setRange(0, _foldDepth * 5, _foldStackVals);
-      _foldStackFlags = Uint8List(newCap)
-        ..setRange(0, _foldDepth, _foldStackFlags);
-    }
-    final base = _foldDepth * 5;
-    _foldStackVals[base] = _foldA;
-    _foldStackVals[base + 1] = _foldB;
-    _foldStackVals[base + 2] = _foldDx;
-    _foldStackVals[base + 3] = _foldDy;
-    _foldStackVals[base + 4] = _foldScale;
-    _foldStackFlags[_foldDepth] = 0;
+    if (_foldDepth == _savedFolds.length) _savedFolds.add(_SavedFold());
+    _savedFolds[_foldDepth]
+      ..a = _foldA
+      ..b = _foldB
+      ..dx = _foldDx
+      ..dy = _foldDy
+      ..scale = _foldScale
+      ..isReal = false;
     _foldDepth++;
     _unmaterializedFolds++;
   }
@@ -1107,9 +1098,8 @@ class Flut5RenderQueue() {
       _addItem(TransformRenderItem.pop());
       return;
     }
-    final topFlags = _foldStackFlags[_foldDepth - 1];
-    final real = (topFlags & 1) != 0;
-    if (real && _clipRecordingPath != null) {
+    final saved = _savedFolds[_foldDepth - 1];
+    if (saved.isReal && _clipRecordingPath != null) {
       Flut5Console.printLater(
         'clip(): pop() of a scope opened outside the clip callback was '
         'ignored inside the callback.',
@@ -1117,19 +1107,18 @@ class Flut5RenderQueue() {
       return;
     }
     _foldDepth--;
-    final base = _foldDepth * 5;
-    if (real) {
+    if (saved.isReal) {
       _addItem(TransformRenderItem.pop());
-      _canvasLinear = (topFlags & 2) != 0;
-      _canvasStretched = (topFlags & 4) != 0;
+      _canvasLinear = saved.wasLinear;
+      _canvasStretched = saved.wasStretched;
     } else {
       _unmaterializedFolds--;
     }
-    _foldA = _foldStackVals[base];
-    _foldB = _foldStackVals[base + 1];
-    _foldDx = _foldStackVals[base + 2];
-    _foldDy = _foldStackVals[base + 3];
-    _foldScale = _foldStackVals[base + 4];
+    _foldA = saved.a;
+    _foldB = saved.b;
+    _foldDx = saved.dx;
+    _foldDy = saved.dy;
+    _foldScale = saved.scale;
   }
 
   /// Records a `translate()`. Never emits an item — the offset is baked into
@@ -1225,34 +1214,32 @@ class Flut5RenderQueue() {
     flushPending();
     var prevA = 1.0, prevB = 0.0, prevDx = 0.0, prevDy = 0.0;
     for (int i = 0; i < _foldDepth; i++) {
-      if ((_foldStackFlags[i] & 1) != 0) continue;
-      final base = i * 5;
-      final savedA = _foldStackVals[base];
-      final savedB = _foldStackVals[base + 1];
-      final savedDx = _foldStackVals[base + 2];
-      final savedDy = _foldStackVals[base + 3];
+      final saved = _savedFolds[i];
+      if (saved.isReal) continue;
       _emitFoldDelta(
         prevA,
         prevB,
         prevDx,
         prevDy,
-        savedA,
-        savedB,
-        savedDx,
-        savedDy,
+        saved.a,
+        saved.b,
+        saved.dx,
+        saved.dy,
       );
       _items.add(TransformRenderItem.push());
-      prevA = savedA;
-      prevB = savedB;
-      prevDx = savedDx;
-      prevDy = savedDy;
-      _foldStackVals[base] = 1.0;
-      _foldStackVals[base + 1] = 0.0;
-      _foldStackVals[base + 2] = 0.0;
-      _foldStackVals[base + 3] = 0.0;
-      _foldStackVals[base + 4] = 1.0;
-      _foldStackFlags[i] =
-          1 | (_canvasLinear ? 2 : 0) | (_canvasStretched ? 4 : 0);
+      prevA = saved.a;
+      prevB = saved.b;
+      prevDx = saved.dx;
+      prevDy = saved.dy;
+      saved
+        ..a = 1.0
+        ..b = 0.0
+        ..dx = 0.0
+        ..dy = 0.0
+        ..scale = 1.0
+        ..isReal = true
+        ..wasLinear = _canvasLinear
+        ..wasStretched = _canvasStretched;
     }
     _emitFoldDelta(
       prevA,
@@ -6598,6 +6585,20 @@ extension Flut5PaintCloner on Paint {
       ..isAntiAlias = isAntiAlias
       ..filterQuality = filterQuality;
   }
+}
+
+/// The transform a push() saved, for its pop().
+final class _SavedFold() {
+  double a = 1.0;
+  double b = 0.0;
+  double dx = 0.0;
+  double dy = 0.0;
+  double scale = 1.0;
+
+  /// Whether the canvas itself was saved as well. How it stood then follows.
+  bool isReal = false;
+  bool wasLinear = false;
+  bool wasStretched = false;
 }
 
 /// The stroke paints that draw plain shapes as points or lines with [_cap]
