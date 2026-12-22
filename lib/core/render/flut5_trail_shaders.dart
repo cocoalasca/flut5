@@ -1,0 +1,196 @@
+/// The WebGL programs of a `Flut5TrailSurface`.
+///
+/// They have to give every pixel the colour it has when Flutter draws the same
+/// mesh with `shaders/flut5_shapes.frag` and `shaders/flut5_sprites.frag`, so
+/// that part is the same text. A test compares them.
+abstract final class Flut5TrailShaders() {
+  static const String _header = '#version 300 es\nprecision highp float;\n';
+
+  /// Covers everything with one triangle.
+  static const String everywhere = '''$_header
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  gl_Position = vec4(corner * 4.0 - 1.0, 0.0, 1.0);
+}
+''';
+
+  /// One colour, premultiplied.
+  static const String fill = '''$_header
+uniform vec4 u_color;
+out vec4 frag_color;
+void main() {
+  frag_color = u_color;
+}
+''';
+
+  /// The trail as it is, its first row at the top.
+  static const String copy = '''$_header
+uniform sampler2D u_trail;
+uniform float u_height;
+out vec4 frag_color;
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.x, u_height - gl_FragCoord.y);
+  frag_color = texelFetch(u_trail, at, 0);
+}
+''';
+
+  /// A picture over everything.
+  static const String picture = '''$_header
+uniform sampler2D u_picture;
+uniform vec2 u_pixels;
+out vec4 frag_color;
+void main() {
+  frag_color = texture(u_picture, gl_FragCoord.xy / u_pixels);
+}
+''';
+
+  /// Corners of a mesh. Colours come as the bytes of an ARGB number, the lowest
+  /// one first.
+  static const String corners = '''$_header
+layout(location = 0) in vec2 a_position;
+layout(location = 1) in vec2 a_coordinates;
+layout(location = 2) in vec4 a_color;
+uniform vec2 u_size;
+out vec2 v_coordinates;
+out vec4 v_color;
+void main() {
+  v_coordinates = a_coordinates;
+  v_color = vec4(a_color.zyx * a_color.w, a_color.w);
+  gl_Position = vec4(a_position / u_size * 2.0 - 1.0, 0.0, 1.0);
+}
+''';
+
+  static const String shapes =
+      '''$_header
+in vec2 v_coordinates;
+in vec4 v_color;
+out vec4 frag_color;
+$shapeCoverage
+void main() {
+  frag_color = v_color * shape_coverage(v_coordinates);
+}
+''';
+
+  static const String shapesAndSprites =
+      '''$_header
+in vec2 v_coordinates;
+in vec4 v_color;
+uniform sampler2D u_images[12];
+out vec4 frag_color;
+$shapeCoverage
+const vec2 kSpriteOrigin = vec2(1024.0, 64.0);
+const float kField = 8192.0;
+
+vec4 sprite_color(vec2 coords) {
+  vec2 place = -coords - kSpriteOrigin;
+  vec2 field = floor((place + 64.0) / kField);
+  place -= field * kField;
+  switch (int(field.x + 3.0 * field.y + 0.5)) {
+$_imageCases
+  }
+  return vec4(0.0);
+}
+
+void main() {
+  vec2 coords = v_coordinates;
+  vec4 color;
+  if (coords.x < -512.0 && coords.y < 0.0) {
+    color = sprite_color(coords);
+  } else {
+    color = vec4(shape_coverage(coords));
+  }
+  frag_color = v_color * color;
+}
+''';
+
+  static const String _imageCases = '''
+    case 0: return texture(u_images[0], place / vec2(textureSize(u_images[0], 0)));
+    case 1: return texture(u_images[1], place / vec2(textureSize(u_images[1], 0)));
+    case 2: return texture(u_images[2], place / vec2(textureSize(u_images[2], 0)));
+    case 3: return texture(u_images[3], place / vec2(textureSize(u_images[3], 0)));
+    case 4: return texture(u_images[4], place / vec2(textureSize(u_images[4], 0)));
+    case 5: return texture(u_images[5], place / vec2(textureSize(u_images[5], 0)));
+    case 6: return texture(u_images[6], place / vec2(textureSize(u_images[6], 0)));
+    case 7: return texture(u_images[7], place / vec2(textureSize(u_images[7], 0)));
+    case 8: return texture(u_images[8], place / vec2(textureSize(u_images[8], 0)));
+    case 9: return texture(u_images[9], place / vec2(textureSize(u_images[9], 0)));
+    case 10: return texture(u_images[10], place / vec2(textureSize(u_images[10], 0)));
+    case 11: return texture(u_images[11], place / vec2(textureSize(u_images[11], 0)));''';
+
+  /// A run of sprites, one per instance, in the form of `Canvas.drawRawAtlas`.
+  static const String run = '''$_header
+layout(location = 0) in vec4 a_transform;
+layout(location = 1) in vec4 a_rect;
+layout(location = 2) in vec4 a_color;
+uniform vec2 u_size;
+uniform mat2 u_axes;
+uniform vec2 u_origin;
+uniform sampler2D u_image;
+out vec2 v_place;
+out vec4 v_color;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vec2 local = corner * (a_rect.zw - a_rect.xy);
+  vec2 along = a_transform.xy;
+  vec2 at = local.x * along + local.y * vec2(-along.y, along.x);
+  at = u_axes * (at + a_transform.zw) + u_origin;
+  v_place = (a_rect.xy + local) / vec2(textureSize(u_image, 0));
+  v_color = vec4(a_color.zyx * a_color.w, a_color.w);
+  gl_Position = vec4(at / u_size * 2.0 - 1.0, 0.0, 1.0);
+}
+''';
+
+  static const String runPixels = '''$_header
+in vec2 v_place;
+in vec4 v_color;
+uniform sampler2D u_image;
+out vec4 frag_color;
+void main() {
+  frag_color = v_color * texture(u_image, v_place);
+}
+''';
+
+  /// The functions of `shaders/flut5_shapes.glsl`.
+  static const String shapeCoverage = '''
+const float kDiscCell = 392.0;
+const float kDiscsEnd = 3920.0;
+const float kRingCell = 136.0;
+const float kThinnestRing = 60.0;
+
+float covered(float distance_inside) {
+  return clamp(distance_inside + 0.5, 0.0, 1.0);
+}
+
+float disc_coverage(vec2 coords) {
+  bool is_hole = coords.x < 0.0;
+  coords.x = abs(coords.x);
+  vec2 cell = floor(coords / kDiscCell);
+  vec2 place = coords - (cell + 0.5) * kDiscCell;
+  float radius = 64.0 + 0.5 * cell.x;
+  float coverage = covered((radius - length(place)) * exp2(1.0 - cell.y));
+  return is_hole ? 1.0 - coverage : coverage;
+}
+
+float ring_coverage(vec2 coords) {
+  vec2 cell = floor(coords / kRingCell);
+  vec2 place = coords - (cell + 0.5) * kRingCell;
+  float octave = floor(cell.x / 64.0);
+  float radius = (1.0 + cell.x / 64.0 - octave) * exp2(octave);
+  float width = (cell.y + kThinnestRing) / 64.0;
+  float inside = radius - length(place);
+  return covered(inside) - covered(inside - width);
+}
+
+float shape_coverage(vec2 coords) {
+  float coverage;
+  if (coords.y < 0.0) {
+    coverage = covered(min(coords.x, -coords.y - 16.0));
+  } else if (coords.y < kDiscsEnd) {
+    coverage = disc_coverage(coords);
+  } else {
+    coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
+  }
+  return coverage;
+}
+''';
+}

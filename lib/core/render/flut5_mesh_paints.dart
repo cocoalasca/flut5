@@ -9,6 +9,8 @@ class Flut5MeshImages() {
   static const int most = 12;
 
   final List<Image?> _images = List.filled(most, null);
+  Image imageAt(int place) => _images[place]!;
+  FilterQuality qualityAt(int place) => _qualities[place];
   final List<FilterQuality> _qualities = List.filled(most, FilterQuality.none);
   int count = 0;
 

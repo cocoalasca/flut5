@@ -11,6 +11,10 @@
   opacity or an outline of its own, or where shapes, images and text take
   turns. They share drawing calls now, still in the order they were drawn. The
   edges of circles, lines and points are smoother than before.
+* Trails are much faster in the browser and look better. Sketches of simple
+  shapes, images and text over a see-through background keep their trail on the
+  GPU, at the full resolution of the screen and with 16 bits per colour, so
+  hardly anything of it stays behind for good.
 * Many new letters at once, like words that change their size, no longer
   freeze the browser for a moment. All glyphs that are new in a frame are
   rasterized together.

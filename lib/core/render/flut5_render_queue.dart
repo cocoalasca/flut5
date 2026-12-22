@@ -4859,6 +4859,16 @@ class Flut5RenderQueue() {
     _balanceSaveStack(canvas, baseline);
   }
 
+  /// Puts the whole frame into [mesh], for a trail that is kept in a texture.
+  /// Returns whether that takes everything in it. If not, the frame can still
+  /// be drawn with [execute].
+  bool collectInto(Flut5ShapeMesh mesh) {
+    if (_hasPixelate) return false;
+    _closeOpenScopes();
+    flushPending();
+    return _meshReplay.collect(_items, mesh, pixelRatio: pixelRatio);
+  }
+
   /// Draws *only* the [BackgroundRenderItem]s in the queue, skipping all
   /// content. The complement of [executeForeground].
   ///

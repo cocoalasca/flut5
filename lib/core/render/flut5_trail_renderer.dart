@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
@@ -8,9 +9,11 @@ import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
 import 'flut5_blend_modes.dart';
+import 'flut5_gpu_trail.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_render_queue.dart';
 import 'flut5_screen_fit.dart';
+import 'flut5_shape_mesh.dart';
 import 'flut5_snapshot_size.dart';
 import 'flut5_trail_chain.dart';
 import 'flut5_trail_picture.dart';
@@ -29,6 +32,9 @@ import 'flut5_wide_gamut.dart';
 /// that picture, wherever it has the very pixels the frame would have had on
 /// the screen, so nothing is drawn twice. Otherwise the frame is drawn over the
 /// trail, and a second time to store it.
+///
+/// In a browser, a sketch of simple shapes, images and text has its trail drawn
+/// by WebGL, see [Flut5GpuTrail].
 class Flut5TrailRenderer(
   final Flut5Engine _engine, {
 
@@ -55,6 +61,28 @@ class Flut5TrailRenderer(
   late final Flut5TrailChain? _chain = pictureImagesReplay
       ? Flut5TrailChain(onCaughtUp: () => _onCaughtUp?.call())
       : null;
+
+  /// Keeps the trail on the GPU where that can be done, in browsers.
+  late final Flut5GpuTrail? _gpuTrail = Flut5ShapeMesh.isUsed
+      ? Flut5GpuTrail(onBaseRead: pictureImagesReplay ? _flattenSnapshot : null)
+      : null;
+
+  /// Whether the screen shows the snapshot although newer frames wait to
+  /// become part of it, see [Flut5GpuTrail.isHeavy].
+  bool get showsLatePicture => _showsLatePicture;
+  bool _showsLatePicture = false;
+
+  /// Unstored frames that draw past the edges of the canvas, and the one in the
+  /// late picture if it does.
+  final Set<ui.Picture> _framesReachingOut = {};
+  ui.Picture? _lateFrame;
+
+  /// Frames without a trail after which it gives back what it uses.
+  static const int _framesToKeepSurface = 120;
+  int _framesWithoutTrail = 0;
+
+  /// Whether the last frame was drawn that way.
+  bool get isOnGpu => _gpuTrail?.isRunning ?? false;
 
   /// The [Flut5Engine.frameSnapshotEpoch] the kept frames belong to.
   int _epoch = -1;
@@ -88,6 +116,7 @@ class Flut5TrailRenderer(
     releaseShownPictures();
     _dropKeptFrames();
     _chain?.dispose();
+    _gpuTrail?.dispose();
   }
 
   /// Stores what `setup()` drew, for the frames to be drawn over it.
@@ -98,7 +127,9 @@ class Flut5TrailRenderer(
     final target = Flut5SnapshotSize.best(_engine, size);
     final picture = _recordSnapshot(target, queue.execute);
     _engine.setFrameSnapshot(
-      picture.toImageSync(target.width, target.height),
+      Flut5PictureImages.noteMade(
+        picture.toImageSync(target.width, target.height),
+      ),
       size,
     );
     picture.dispose();
@@ -109,6 +140,7 @@ class Flut5TrailRenderer(
   /// Shows the trail as it is, for a frame that draws nothing.
   void redraw(Canvas canvas, Size size) {
     _followEpoch();
+    _showsLatePicture = false;
     // In layered mode the layer below shows it.
     if (!_engine.useLayeredTrails) _drawTrail(canvas, size);
   }
@@ -116,9 +148,12 @@ class Flut5TrailRenderer(
   /// Ends the trail: an opaque background covers it.
   void clear() {
     _followEpoch();
+    _showsLatePicture = false;
     _stopTimingFrames();
     _dropKeptFrames();
     _chain?.end();
+    _gpuTrail?.end();
+    if (++_framesWithoutTrail == _framesToKeepSurface) _gpuTrail?.dispose();
     _engine
       ..noteFrameSnapshotShown(false)
       ..noteTrailBatchPending(false)
@@ -134,6 +169,8 @@ class Flut5TrailRenderer(
     Flut5ScreenFit fit = Flut5ScreenFit.loose,
   }) {
     _followEpoch();
+    _showsLatePicture = false;
+    _framesWithoutTrail = 0;
     _engine.noteFrameSnapshotShown(false);
     if (_clearsPixels || _engine.frameSnapshotLogicalSize != size) {
       _isOpaque = false;
@@ -143,6 +180,7 @@ class Flut5TrailRenderer(
       _drawLayeredFrame(canvas, size, queue);
       return;
     }
+    if (_drawOnGpu(canvas, size, queue, fit)) return;
 
     // Recorded once, in logical pixels, for the screen and for the snapshot.
     // Text then lands on the same pixel grid in both.
@@ -155,7 +193,7 @@ class Flut5TrailRenderer(
       _unstoredFrames.add(frame);
       _engine.noteFramesPerSnapshot(1);
       if (_storeSnapshot(size, keepsOldOne: showsTrail, isShown: true)) {
-        _showSnapshot(canvas, size, frame: frame, isFull: fit == .full);
+        _showSnapshot(canvas, size, frame: fit == .full ? null : frame);
       } else {
         if (showsTrail) _drawTrail(canvas, size);
         canvas.drawPicture(frame);
@@ -186,9 +224,151 @@ class Flut5TrailRenderer(
   /// it has on a screen its canvas lies on. Stored coarser, what only
   /// touches on the screen shares pixels in the trail.
   bool storesScreenPixels(Size size) {
+    if (isOnGpu) return true;
     final pixelRatio = _engine.devicePixelRatio;
     return Flut5SnapshotSize.current(_engine, size).matches(size, pixelRatio) &&
         Flut5SnapshotSize.best(_engine, size).matches(size, pixelRatio);
+  }
+
+  // ── On the GPU ────────────────────────────────────────────────────────
+
+  /// Draws [queue] over a trail that WebGL draws, if that can be done.
+  bool _drawOnGpu(
+    Canvas canvas,
+    Size size,
+    Flut5RenderQueue queue,
+    Flut5ScreenFit fit,
+  ) {
+    final trail = _gpuTrail;
+    if (trail == null) return false;
+    final pixels = Flut5SnapshotSize.best(_engine, size);
+    if (!_suitsGpu(size, fit, pixels) || trail.isOfOtherSize(size, pixels)) {
+      trail.stop();
+      return false;
+    }
+    if (!trail.isRunning && !_startOnGpu(trail, size, pixels, queue) ||
+        !trail.add(queue)) {
+      trail.noteFrameEnded();
+      return false;
+    }
+
+    // What a frame draws past the edges of its canvas isn't in the trail.
+    final reachesOut = fit != .full && trail.newFrameReachesOut;
+    final isComplete = trail.showsNewFrame;
+    final frame = isComplete && !reachesOut
+        ? null
+        : _record(size, (canvas) {
+            if (trail.drawNewFrame(canvas)) return;
+            queue.execute(canvas, isOpaque: _isOpaque);
+          });
+    final picture = trail.draw();
+    assert(isComplete == (picture?.lastFrame == trail.lastFrame));
+    if (picture != null) {
+      _dropStoredFrames(trail.lastFrame - picture.lastFrame - 1);
+      _engine
+        ..beginFrameSnapshotCapture(picture.image.width, picture.image.height)
+        ..completeFrameSnapshotCapture(
+          picture.image,
+          size,
+          _engine.frameSnapshotEpoch,
+          recordCost: false,
+        );
+    }
+    _engine
+      ..noteFramesPerSnapshot(1)
+      ..noteTrailBatchPending(!isComplete);
+    if (isComplete) {
+      if (frame != null) _shownPictures.add(frame);
+      _showSnapshot(canvas, size, frame: frame, isOnSurface: true);
+    } else {
+      _showsLatePicture = trail.isHeavy && _canBeLate;
+      if (_showsLatePicture) {
+        _showSnapshot(canvas, size, frame: _lateFrame, isOnSurface: true);
+      } else {
+        if (!queue.hasOpaqueFullCanvasBackground) _drawTrail(canvas, size);
+        canvas.drawPicture(frame!);
+      }
+      _unstoredFrames.add(frame!);
+      if (reachesOut) _framesReachingOut.add(frame);
+    }
+    trail.noteFrameEnded();
+    return true;
+  }
+
+  /// The lowest frame rate at which nobody sees that a picture is a frame late.
+  static const int _lateFrameRate = 30;
+
+  bool get _canBeLate =>
+      _engine.frameSnapshot != null &&
+      _engine.isLooping &&
+      (_engine.frameRateCap ?? _lateFrameRate) >= _lateFrameRate;
+
+  /// Whether this frame's trail can be drawn by WebGL: with the pixels of the
+  /// screen, and without settings that ask for something else.
+  bool _suitsGpu(Size size, Flut5ScreenFit fit, Flut5SnapshotSize pixels) =>
+      fit.isExact &&
+      Flut5ShapeMesh.canDraw &&
+      _engine.frameSnapshotInterval == 1 &&
+      _engine.frameSnapshotBatchFrames == null &&
+      !_engine.useSyncSnapshotCapture &&
+      !Flut5WideGamut.isUsed &&
+      !_mixesWithPage &&
+      pixels.matches(size, _engine.devicePixelRatio);
+
+  /// Has [trail] go on from the snapshot. That has to be up to date.
+  bool _startOnGpu(
+    Flut5GpuTrail trail,
+    Size size,
+    Flut5SnapshotSize pixels,
+    Flut5RenderQueue queue,
+  ) {
+    if (!trail.canStart(pixels) || !trail.prepare(queue)) return false;
+    final snapshot = _engine.frameSnapshot;
+    if (_isStoring ||
+        _unstoredFrames.isNotEmpty ||
+        snapshot != null && _engine.frameSnapshotLogicalSize != size) {
+      return false;
+    }
+    _stopTimingFrames();
+    _chain?.end();
+    trail.start(snapshot, size: size, pixels: pixels);
+    return true;
+  }
+
+  /// Has a snapshot that replays the ones before it make way for its [pixels].
+  ///
+  /// It stays on the screen until the GPU trail has its first picture. In the
+  /// meantime the pixels of images are read, a lot of them at times, which push
+  /// what the GPU has drawn out of its memory. Drawing the whole chain again is
+  /// more than the renderer can take, see [pictureImagesReplay].
+  void _flattenSnapshot(ui.Image snapshot, Uint8List pixels) {
+    final width = snapshot.width, height = snapshot.height;
+    ui.decodeImageFromPixels(pixels, width, height, .rgba8888, (flat) {
+      final size = _engine.frameSnapshotLogicalSize;
+      if (size == null || !identical(_engine.frameSnapshot, snapshot)) {
+        flat.dispose();
+        return;
+      }
+      _engine.setFrameSnapshot(flat, size);
+    });
+  }
+
+  /// Drops the unstored frames except the [newest] ones.
+  void _dropStoredFrames(int newest) {
+    final int stored = _unstoredFrames.length - math.max(newest, 0);
+    if (stored <= 0) return;
+    if (_lateFrame case final frame?) _shownPictures.add(frame);
+    _lateFrame = null;
+    for (final frame in _unstoredFrames.take(stored)) {
+      if (_lateFrame case final older?) _shownPictures.add(older);
+      _lateFrame = frame;
+    }
+    _unstoredFrames.removeRange(0, stored);
+    if (!_framesReachingOut.contains(_lateFrame)) {
+      _shownPictures.add(_lateFrame!);
+      _lateFrame = null;
+    }
+    _framesReachingOut.retainAll(_unstoredFrames);
   }
 
   /// Whether the next snapshot can take the place of the frame on the screen:
@@ -234,16 +414,17 @@ class Flut5TrailRenderer(
   int get _usedBlendModes => _engine.renderQueue.usedBlendModes;
   static final int _plainMode = Flut5BlendModes.bitOf(BlendMode.srcOver);
 
-  /// Shows the snapshot, which already holds [frame].
+  /// Shows the snapshot, which already holds the new frame. Pass that [frame]
+  /// if there may be a part of it outside of the canvas.
   void _showSnapshot(
     Canvas canvas,
     Size size, {
-    required ui.Picture frame,
-    required bool isFull,
+    required ui.Picture? frame,
+    bool isOnSurface = false,
   }) {
-    _engine.noteFrameSnapshotShown(true);
+    _engine.noteFrameSnapshotShown(true, isOnSurface: isOnSurface);
     _withSnapshot(_engine, (snapshot) => snapshot.copyTo(canvas));
-    if (isFull) return;
+    if (frame == null) return;
     // A frame may draw past the edges of its canvas. The snapshot ends there.
     canvas
       ..save()
@@ -427,7 +608,9 @@ class Flut5TrailRenderer(
   bool _storeNow(ui.Picture picture, Flut5SnapshotSize target, Size size) {
     ui.Image? image;
     try {
-      image = picture.toImageSync(target.width, target.height);
+      image = Flut5PictureImages.noteMade(
+        picture.toImageSync(target.width, target.height),
+      );
     } catch (_) {
       image = null;
     }
@@ -455,6 +638,7 @@ class Flut5TrailRenderer(
 
     picture
         .toImage(target.width, target.height)
+        .then(Flut5PictureImages.noteMade)
         .then(complete, onError: (Object _) => complete(null));
   }
 
@@ -547,6 +731,7 @@ class Flut5TrailRenderer(
     _isOpaque = false;
     _dropKeptFrames();
     _chain?.restart();
+    _gpuTrail?.end();
   }
 
   void _dropKeptFrames() {
@@ -555,5 +740,8 @@ class Flut5TrailRenderer(
     }
     _framesBeingStored.clear();
     _unstoredFrames.clear();
+    _framesReachingOut.clear();
+    _lateFrame?.dispose();
+    _lateFrame = null;
   }
 }

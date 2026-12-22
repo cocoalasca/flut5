@@ -24,7 +24,17 @@ import 'flut5_shaders.dart';
 ///
 /// The methods that add something return whether that is possible. What a
 /// shape added before it wasn't is still in the mesh: go back to a [mark].
-class Flut5ShapeMesh() {
+class Flut5ShapeMesh({
+  /// Whether it is for a whole frame, that a [Flut5TrailSurface] draws. Then
+  /// it takes what else a frame has as well: fills, changes of the blend mode
+  /// and long runs of sprites, each a part of its own.
+  final bool _isFrame = false,
+
+  /// The paints to draw it with, if it shares them with other meshes.
+  Flut5MeshPaints? paints,
+}) {
+  this : _paints = paints ?? Flut5MeshPaints();
+
   /// Whether this platform draws meshes. Others are quick at canvas calls.
   static bool get isUsed => debugIsUsed ?? kIsWeb;
 
@@ -47,16 +57,21 @@ class Flut5ShapeMesh() {
 
   int _vertexCount = 0;
 
-  /// The parts that need a canvas call each, of which [_partCount] are in use.
-  final List<_Part> _parts = [_Part()];
-  int _partCount = 1;
+  /// The corners of everything in it, with those of sprites in runs.
+  int get cornerCount => _vertexCount + 4 * _spriteCount;
 
-  bool get isEmpty => _vertexCount == 0;
+  /// The parts that need a canvas call each, of which [_partCount] are in use.
+  final List<Flut5MeshPart> _parts = [Flut5MeshPart()];
+  int _partCount = 1;
+  Flut5MeshPart get _part => _parts[_partCount - 1];
+
+  bool get isEmpty => _vertexCount == 0 && _partCount == 1;
 
   void clear() {
     _vertexCount = 0;
+    _spriteCount = 0;
     _partCount = 1;
-    _parts[0].start(0);
+    _parts[0].start(0, BlendMode.srcOver);
   }
 
   /// Takes what is drawn on it into the mesh, for items with images or text.
@@ -129,7 +144,7 @@ class Flut5ShapeMesh() {
   void goBackTo(Flut5MeshMark mark) {
     _vertexCount = mark._vertexCount;
     _partCount = mark._partCount;
-    _parts[_partCount - 1].images.cutTo(mark._imageCount);
+    _part.images.cutTo(mark._imageCount);
   }
 
   // ── Paints ────────────────────────────────────────────────────────────
@@ -166,22 +181,24 @@ class Flut5ShapeMesh() {
     return _lastStrokeIsPlain && takesMode(_lastStrokeMode);
   }
 
-  /// How the whole mesh is blended with what is below it.
-  BlendMode _mode = BlendMode.srcOver;
-
   /// Whether the mesh can take something that blends with [mode]: the same as
   /// what is in it, or if it is empty, one of those the GPU does by itself, one
   /// triangle after the other. In them a pixel that is half covered changes by
   /// half as much.
   bool takesMode(BlendMode mode) {
-    if (mode == _mode) return true;
-    if (!isEmpty) return false;
+    if (mode == _part.mode && !_part.isClosed) return true;
     if (mode != BlendMode.srcOver &&
         mode != BlendMode.plus &&
         mode != BlendMode.screen) {
       return false;
     }
-    _mode = mode;
+    if (isEmpty) {
+      _part.mode = mode;
+    } else if (_isFrame) {
+      _openPart(mode);
+    } else {
+      return false;
+    }
     return true;
   }
 
@@ -1156,9 +1173,10 @@ class Flut5ShapeMesh() {
         Flut5Shaders.sprites == null) {
       return false;
     }
-    var place = _parts[_partCount - 1].images.placeOf(image, quality);
+    if (_part.isClosed) _openPart(_part.mode);
+    var place = _part.images.placeOf(image, quality);
     if (place == Flut5MeshImages.most) {
-      place = _openPart().images.placeOf(image, quality);
+      place = _openPart(_part.mode).images.placeOf(image, quality);
     }
     _imageLeft = _spriteX + place % _fieldsPerRow * _field;
     _imageTop = _spriteY + place ~/ _fieldsPerRow * _field;
@@ -1174,6 +1192,9 @@ class Flut5ShapeMesh() {
     Int32List? colors,
     FilterQuality quality,
   ) {
+    if (_isFrame && transforms.length >= 4 * _longRun) {
+      return _addRun(image, transforms, rects, colors, quality);
+    }
     if (!_startImage(image, quality)) return false;
     _turn(0, 0, 1, 0);
     for (var at = 0; at + 3 < transforms.length; at += 4) {
@@ -1189,6 +1210,47 @@ class Flut5ShapeMesh() {
         colors == null ? 0xFFFFFFFF : colors[at >> 2],
       );
     }
+    return true;
+  }
+
+  // Long runs keep their lists as they are: a [Flut5TrailSurface] draws one
+  // sprite for every four numbers in them.
+
+  static const int _longRun = 16;
+  Float32List _spriteTransforms = Float32List(4 * _firstCapacity);
+  Float32List _spriteRects = Float32List(4 * _firstCapacity);
+  Int32List _spriteColors = Int32List(_firstCapacity);
+  int _spriteCount = 0;
+
+  bool _addRun(
+    Image image,
+    Float32List transforms,
+    Float32List rects,
+    Int32List? colors,
+    FilterQuality quality,
+  ) {
+    if (quality == FilterQuality.high) return false;
+    final first = _spriteCount, count = transforms.length ~/ 4;
+    if (first + count > _spriteColors.length) {
+      final capacity = math.max(2 * _spriteColors.length, first + count);
+      _spriteTransforms = Float32List(4 * capacity)
+        ..setAll(0, _spriteTransforms);
+      _spriteRects = Float32List(4 * capacity)..setAll(0, _spriteRects);
+      _spriteColors = Int32List(capacity)..setAll(0, _spriteColors);
+    }
+    _spriteTransforms.setAll(4 * first, transforms);
+    _spriteRects.setAll(4 * first, rects);
+    if (colors == null) {
+      _spriteColors.fillRange(first, first + count, 0xFFFFFFFF);
+    } else {
+      _spriteColors.setAll(first, colors);
+    }
+    _spriteCount += count;
+    _openPart(_part.mode)
+      ..images.placeOf(image, quality)
+      ..firstSprite = first
+      ..spriteCount = count
+      ..axes = (_xx, _yx, _xy, _yy, _dx, _dy);
     return true;
   }
 
@@ -1328,7 +1390,7 @@ class Flut5ShapeMesh() {
 
   void _startStrip() {
     final vertex = _vertexCount;
-    if (vertex == _parts[_partCount - 1].firstVertex) {
+    if (vertex == _part.firstVertex) {
       _repeatAt = -1;
       return;
     }
@@ -1353,9 +1415,12 @@ class Flut5ShapeMesh() {
   /// Makes room for a shape with so many [vertices], two more per strip than
   /// that has corners.
   void _reserve(int vertices) {
-    final part = _parts[_partCount - 1];
-    if (_vertexCount + vertices - part.firstVertex > _mostVerticesPerCall) {
-      _openPart().images.take(part.images);
+    final part = _part;
+    if (part.isClosed) {
+      _openPart(part.mode);
+    } else if (_vertexCount + vertices - part.firstVertex >
+        _mostVerticesPerCall) {
+      _openPart(part.mode).images.take(part.images);
     }
     if (_vertexCount + vertices > _colors.length) {
       final capacity = math.max(2 * _colors.length, _vertexCount + vertices);
@@ -1365,14 +1430,89 @@ class Flut5ShapeMesh() {
     }
   }
 
-  _Part _openPart() {
-    if (_partCount == _parts.length) _parts.add(_Part());
-    return _parts[_partCount++]..start(_vertexCount);
+  Flut5MeshPart _openPart(BlendMode mode) {
+    if (_partCount == _parts.length) _parts.add(Flut5MeshPart());
+    return _parts[_partCount++]..start(_vertexCount, mode);
+  }
+
+  // ── Whole frames ──────────────────────────────────────────────────────
+
+  /// Fills everything with [color], over what is there or instead of it.
+  void addFill(Color color, {required bool replaces}) {
+    assert(_isFrame);
+    _openPart(BlendMode.srcOver)
+      ..fill = color
+      ..replaces = replaces;
+  }
+
+  /// The parts in the order they are drawn, some of which may be empty.
+  Iterable<Flut5MeshPart> get parts => _parts.take(_partCount);
+
+  /// How many corners the part at [index] has.
+  int vertexCountOf(int index) =>
+      (index + 1 < _partCount ? _parts[index + 1].firstVertex : _vertexCount) -
+      _parts[index].firstVertex;
+
+  int get vertexCount => _vertexCount;
+  int get partCount => _partCount;
+  Flut5MeshPart partAt(int index) => _parts[index];
+
+  /// The corners of all parts: positions, texture coordinates and colours, as
+  /// ARGB.
+  Float32List get positions =>
+      Float32List.sublistView(_positions, 0, 2 * _vertexCount);
+  Float32List get coordinates =>
+      Float32List.sublistView(_coordinates, 0, 2 * _vertexCount);
+  Int32List get colors => Int32List.sublistView(_colors, 0, _vertexCount);
+
+  /// The sprites of all runs, in the form of `Canvas.drawRawAtlas`.
+  Float32List get spriteTransforms =>
+      Float32List.sublistView(_spriteTransforms, 0, 4 * _spriteCount);
+  Float32List get spriteRects =>
+      Float32List.sublistView(_spriteRects, 0, 4 * _spriteCount);
+  Int32List get spriteColors =>
+      Int32List.sublistView(_spriteColors, 0, _spriteCount);
+
+  bool _runReachesOut(Flut5MeshPart part, double right, double bottom) {
+    final (xx, yx, xy, yy, dx, dy) = part.axes;
+    if (yx != 0 || xy != 0) return true;
+    final transforms = _spriteTransforms, rects = _spriteRects;
+    final end = 4 * (part.firstSprite + part.spriteCount);
+    for (var at = 4 * part.firstSprite; at < end; at += 4) {
+      final cos = transforms[at], sin = transforms[at + 1];
+      final wide = rects[at + 2] - rects[at],
+          high = rects[at + 3] - rects[at + 1];
+      final x = transforms[at + 2] * xx + dx, y = transforms[at + 3] * yy + dy;
+      final alongX = xx * cos * wide, alongY = yy * sin * wide;
+      final downX = -xx * sin * high, downY = yy * cos * high;
+      if (x + math.min(0, alongX) + math.min(0, downX) < -1 ||
+          y + math.min(0, alongY) + math.min(0, downY) < -1 ||
+          x + math.max(0, alongX) + math.max(0, downX) > right ||
+          y + math.max(0, alongY) + math.max(0, downY) > bottom) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether something may be drawn outside of a canvas with this [size].
+  bool reachesOutOf(Size size) {
+    final right = size.width + 1, bottom = size.height + 1;
+    for (final part in parts) {
+      if (part.spriteCount > 0 && _runReachesOut(part, right, bottom)) {
+        return true;
+      }
+    }
+    for (var at = 0; at < 2 * _vertexCount; at += 2) {
+      final x = _positions[at], y = _positions[at + 1];
+      if (x < -1 || y < -1 || x > right || y > bottom) return true;
+    }
+    return false;
   }
 
   // ── Drawing ───────────────────────────────────────────────────────────
 
-  final Flut5MeshPaints _paints = Flut5MeshPaints();
+  final Flut5MeshPaints _paints;
 
   /// Whether the shader is there: it takes a moment to load.
   static bool get canDraw => Flut5Shaders.shapes != null;
@@ -1401,10 +1541,71 @@ class Flut5ShapeMesh() {
 
   /// Draws the shapes on [canvas] and [clear]s the mesh.
   void draw(Canvas canvas) {
+    drawParts(canvas);
+    clear();
+  }
+
+  /// Whether [drawParts] can draw all of it.
+  bool get canDrawParts {
+    var newPaints = 0;
+    for (final part in parts) {
+      if (!part.isClosed && !_paints.has(part.images)) newPaints++;
+    }
+    return _paints.canMake(newPaints);
+  }
+
+  static final Paint _runPaint = Paint();
+  static final Float64List _runMatrix = Float64List(16)
+    ..[10] = 1
+    ..[15] = 1;
+
+  void _drawRun(Canvas canvas, Flut5MeshPart part) {
+    final (xx, yx, xy, yy, dx, dy) = part.axes;
+    final isMoved = part.axes != Flut5MeshPart.asOnCanvas;
+    if (isMoved) {
+      canvas
+        ..save()
+        ..transform(
+          _runMatrix
+            ..[0] = xx
+            ..[1] = yx
+            ..[4] = xy
+            ..[5] = yy
+            ..[12] = dx
+            ..[13] = dy,
+        );
+    }
+    final first = part.firstSprite, end = first + part.spriteCount;
+    canvas.drawRawAtlas(
+      part.images.imageAt(0),
+      Float32List.sublistView(_spriteTransforms, 4 * first, 4 * end),
+      Float32List.sublistView(_spriteRects, 4 * first, 4 * end),
+      Int32List.sublistView(_spriteColors, first, end),
+      BlendMode.modulate,
+      null,
+      _runPaint
+        ..blendMode = part.mode
+        ..filterQuality = part.images.qualityAt(0),
+    );
+    if (isMoved) canvas.restore();
+  }
+
+  /// Draws everything in the mesh on [canvas].
+  void drawParts(Canvas canvas) {
     for (var i = 0; i < _partCount; i++) {
       final part = _parts[i];
-      final isLast = i == _partCount - 1;
-      final vertexEnd = isLast ? _vertexCount : _parts[i + 1].firstVertex;
+      if (part.fill case final color?) {
+        canvas.drawColor(
+          color,
+          part.replaces ? BlendMode.src : BlendMode.srcOver,
+        );
+        continue;
+      }
+      if (part.spriteCount > 0) {
+        _drawRun(canvas, part);
+        continue;
+      }
+      final vertexEnd = part.firstVertex + vertexCountOf(i);
       if (vertexEnd == part.firstVertex) continue;
       final vertices = Vertices.raw(
         VertexMode.triangleStrip,
@@ -1423,11 +1624,10 @@ class Flut5ShapeMesh() {
       canvas.drawVertices(
         vertices,
         BlendMode.modulate,
-        _paints.of(part.images)..blendMode = _mode,
+        _paints.of(part.images)..blendMode = part.mode,
       );
       vertices.dispose();
     }
-    clear();
   }
 
   void noteFrameEnded() => _paints.noteFrameEnded();
@@ -1453,17 +1653,47 @@ class Flut5MeshMark() {
   void take(Flut5ShapeMesh mesh) {
     _vertexCount = mesh._vertexCount;
     _partCount = mesh._partCount;
-    _imageCount = mesh._parts[_partCount - 1].images.count;
+    _imageCount = mesh._part.images.count;
   }
 }
 
-/// What goes into one canvas call.
-class _Part() {
+/// What is drawn at once: corners, or in a mesh for a whole frame, a fill or a
+/// run of sprites.
+class Flut5MeshPart() {
   int firstVertex = 0;
+  BlendMode mode = BlendMode.srcOver;
   final Flut5MeshImages images = Flut5MeshImages();
 
-  void start(int vertex) {
+  /// Fills everything, if it isn't `null`. Whatever is there goes if it
+  /// [replaces] that.
+  Color? fill;
+  bool replaces = false;
+
+  /// A run of sprites, if there are any, and where it goes: their x axis points
+  /// along the first two numbers of [axes], their y axis along the next two,
+  /// and the last two are the origin.
+  int firstSprite = 0;
+  int spriteCount = 0;
+  (double, double, double, double, double, double) axes = asOnCanvas;
+  static const (double, double, double, double, double, double) asOnCanvas = (
+    1,
+    0,
+    0,
+    1,
+    0,
+    0,
+  );
+
+  /// Whether it takes no corners.
+  bool get isClosed => fill != null || spriteCount > 0;
+
+  void start(int vertex, BlendMode mode) {
     firstVertex = vertex;
+    this.mode = mode;
     images.cutTo(0);
+    fill = null;
+    replaces = false;
+    firstSprite = 0;
+    spriteCount = 0;
   }
 }

@@ -42,8 +42,20 @@ abstract final class Flut5PictureImages() {
     if (pictureImagesReplay) {
       _bytesMade += picture.approximateBytesUsed + width * height * 4;
     }
-    return picture.toImageSync(width, height);
+    return noteMade(picture.toImageSync(width, height));
   }
+
+  /// Remembers that [image] was made from a picture, and returns it.
+  static ui.Image noteMade(ui.Image image) {
+    if (kIsWeb) _made[image] = true;
+    return image;
+  }
+
+  static final Expando<bool> _made = Expando();
+
+  /// Whether [image] is one of these. In a browser, the pixels of others may
+  /// not be premultiplied when they are read: it has decoded those itself.
+  static bool isMade(ui.Image image) => _made[image] ?? false;
 
   /// Images up to this many pixels take about as long to make as tiny ones.
   static const int _smallImage = 1 << 14;

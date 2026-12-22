@@ -4,6 +4,7 @@ import 'dart:ui' show Canvas;
 import 'flut5_glyph_grid.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shape_mesh.dart';
+import 'items/flut5_background_render_item.dart';
 import 'items/flut5_transform_render_item.dart';
 
 /// Draws the items of a frame in order, neighbours that a [Flut5ShapeMesh] can
@@ -12,7 +13,7 @@ import 'items/flut5_transform_render_item.dart';
 /// The transforms between them don't get in the way: the mesh takes the shapes
 /// where those put them.
 class Flut5MeshReplay() {
-  final Flut5ShapeMesh _mesh = Flut5ShapeMesh();
+  Flut5ShapeMesh _mesh = Flut5ShapeMesh();
 
   /// As much as preparing text in vain.
   static const int _callsPerFailure = 2;
@@ -89,6 +90,45 @@ class Flut5MeshReplay() {
     final wasted = _wastedCalls + _refusals ~/ _refusalsPerCall;
     _isResting = wasted > _savedCalls + _callsToSpare;
     _framesToCount = _framesBetweenCounts;
+  }
+
+  /// Puts all [items] into [frame], a mesh for whole frames. Returns whether
+  /// that takes every one of them. If not, [frame] is of no use.
+  bool collect(
+    List<Flut5RenderItem> items,
+    Flut5ShapeMesh frame, {
+    required double pixelRatio,
+  }) {
+    final mesh = _mesh;
+    _mesh = frame;
+    _pixelRatio = pixelRatio;
+    _host = _Placement.none;
+    _now = _Placement.none;
+    _saved.clear();
+    final isComplete = _collectAll(items);
+    _mesh = mesh;
+    return isComplete;
+  }
+
+  bool _collectAll(List<Flut5RenderItem> items) {
+    var isPlaced = false;
+    for (final item in items) {
+      if (item is TransformRenderItem) {
+        _follow(item);
+        isPlaced = false;
+      } else if (item is BackgroundRenderItem) {
+        final color = item.color;
+        if (color == null) return false;
+        if (color.a > 0) {
+          _mesh.addFill(color, replaces: item.isOpaqueFullCanvas);
+        }
+      } else {
+        if (!isPlaced && !_place(_now)) return false;
+        isPlaced = true;
+        if (item.addToMesh(_mesh) == 0) return false;
+      }
+    }
+    return true;
   }
 
   /// Draws the items from [start] on for as long as the mesh can take them, or

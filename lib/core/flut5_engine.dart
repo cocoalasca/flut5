@@ -2135,10 +2135,11 @@ final class Flut5Engine()
   bool _isFrameSnapshotShown = false;
 
   /// Internal: sets [isFrameSnapshotShown]. A snapshot that is shown has the
-  /// resolution of the screen, so there is nothing left to calibrate.
-  void noteFrameSnapshotShown(bool shown) {
+  /// resolution of the screen, so there is nothing left to calibrate, unless
+  /// it [isOnSurface]: then the sketch may have to do without that later on.
+  void noteFrameSnapshotShown(bool shown, {bool isOnSurface = false}) {
     _isFrameSnapshotShown = shown;
-    if (!shown || _calibrationDone) return;
+    if (!shown || isOnSurface || _calibrationDone) return;
     _calibrationIndex = _calibrationLadder.length - 1;
     _lockCalibration('shown');
   }

@@ -5,6 +5,9 @@
 //
 // `flutter test --platform chrome` has no shaders, so this only runs on the VM.
 // In a browser the scene `shape_kinds` of `bench/` shows the same shapes.
+@TestOn('vm')
+library;
+
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';

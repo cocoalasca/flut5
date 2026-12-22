@@ -16,6 +16,7 @@ import 'package:flutter/scheduler.dart';
 import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
 import 'render/flut5_screen_fit.dart';
+import 'render/flut5_shape_mesh.dart';
 import 'render/flut5_trail_renderer.dart';
 
 /// Notifier used to manually trigger repaints of the Flut5 canvas.
@@ -217,11 +218,13 @@ class _Flut5CanvasState()
   void _handleLoopingChanged(bool looping) {
     if (!mounted) return;
     if (looping) {
+      _painter.drawNextFrame();
       _pacer.reset();
       _wakeTicker();
       if (!_ticker.isActive) _ticker.start();
     } else {
       if (_ticker.isActive) _ticker.stop();
+      if (_painter.showLastFrame()) _refresh();
     }
   }
 
@@ -233,6 +236,11 @@ class _Flut5CanvasState()
 
   void _handleRedrawRequested() {
     if (!mounted) return;
+    _painter.drawNextFrame();
+    _refresh();
+  }
+
+  void _refresh() {
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -659,6 +667,12 @@ class Flut5Painter({
   Duration trailWait({required bool afterNext}) =>
       _trail.wait(afterNext: afterNext);
 
+  /// Has the next paint show what is there without calling `draw()`, if the
+  /// screen is a frame behind. Returns whether it is.
+  bool showLastFrame() => _onlyShows = _trail.showsLatePicture;
+  void drawNextFrame() => _onlyShows = false;
+  bool _onlyShows = false;
+
   static bool get _isCanvasKit =>
       Flut5Canvas.debugIsJsWebOverride ?? (kIsWeb && !kIsWasm);
 
@@ -695,6 +709,10 @@ class Flut5Painter({
   /// never per frame.
   static bool _trailBuildModeAdviceShown = false;
 
+  /// Frames with a trail that WebGL could have drawn and didn't.
+  int _framesOffGpu = 0;
+  static const int _framesToAdvise = 60;
+
   /// Whether the translucent-background build-mode advice has fired this
   /// session. Test-only seam.
   @visibleForTesting
@@ -716,8 +734,12 @@ class Flut5Painter({
   /// dart2js. A sketch that feels heavy here can be entirely comfortable
   /// shipped, so without this note the natural response is to tune quality
   /// down against a number that was never real.
+  ///
+  /// Not when WebGL draws the trail, which it does at the resolution of the
+  /// screen. It takes a few frames to find out.
   void _maybeAdviseTrailBuildMode() {
-    if (!kDebugMode || _trailBuildModeAdviceShown) return;
+    if (!kDebugMode || _trailBuildModeAdviceShown || _trail.isOnGpu) return;
+    if (Flut5ShapeMesh.isUsed && ++_framesOffGpu < _framesToAdvise) return;
     _trailBuildModeAdviceShown = true;
     final advice = StringBuffer(
       'Flut5: in debug, a translucent background() captures the background '
@@ -747,6 +769,11 @@ class Flut5Painter({
     // Last frame's pictures have been composited by now; release them before
     // recording anything new so at most one frame's worth is ever alive.
     _trail.releaseShownPictures();
+    if (_onlyShows) {
+      _onlyShows = false;
+      _trail.redraw(canvas, size);
+      return;
+    }
     // Refresh the global-mode singleton alongside the canvas so helpers
     // constructed during this sketch's draw() adopt the right engine even
     // when multiple canvases are alive.

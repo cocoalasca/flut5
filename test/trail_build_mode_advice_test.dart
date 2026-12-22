@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -53,7 +54,9 @@ void main() {
     // the number of frames before draw() first executes is not fixed — it
     // shifted once another test had run first. Pump generously rather than
     // guessing; the ticker runs forever so pumpAndSettle is not an option.
-    for (var i = 0; i < 8; i++) {
+    // In a browser WebGL may still take the trail over, so the advice waits
+    // for 60 frames there.
+    for (var i = 0; i < (kIsWeb ? 80 : 8); i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
     // Restore before asserting: the framework verifies foundation debug hooks
@@ -65,7 +68,7 @@ void main() {
   testWidgets('a translucent background triggers the advice exactly once', (
     tester,
   ) async {
-    // Eight painted frames, each of which runs the trail path — so this also
+    // Several painted frames, each of which runs the trail path — so this also
     // pins the per-session suppression, not just that the advice appears.
     final logs = await runAndCapture(tester, _TrailSketch());
     final matches = logs.where((l) => l.contains('translucent background'));
