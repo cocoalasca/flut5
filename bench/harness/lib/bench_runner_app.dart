@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flut5/flut5.dart';
-import 'package:flutter/foundation.dart' show kDebugMode, kIsWasm, kIsWeb, kProfileMode;
+import 'package:flutter/foundation.dart'
+    show kDebugMode, kIsWasm, kIsWeb, kProfileMode;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +53,10 @@ class BenchConfig({
   /// See [BenchScenario.oneIn].
   required final int oneIn,
 
+  /// Milliseconds every frame computes before it draws, like a sketch with a lot
+  /// to work out by itself.
+  required final double busyMs,
+
   /// Frame rate to hold a benchmark at, or `0` to let it run as fast as it can.
   required final double frameRateCap,
 }) {
@@ -99,6 +104,7 @@ class BenchConfig({
       trailFactor: readDouble('trailFactor', 0),
       glyphShift: readInt('glyphShift', 0),
       oneIn: readInt('oneIn', 1),
+      busyMs: readDouble('busy', 0),
       frameRateCap: readDouble('cap', 0),
     );
   }
@@ -173,7 +179,9 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
       _buildMs.add(t.buildDuration.inMicroseconds / 1000.0);
       _rasterMs.add(t.rasterDuration.inMicroseconds / 1000.0);
       _totalSpanMs.add(t.totalSpan.inMicroseconds / 1000.0);
-      _rasterFinishUs.add(t.timestampInMicroseconds(ui.FramePhase.rasterFinish));
+      _rasterFinishUs.add(
+        t.timestampInMicroseconds(ui.FramePhase.rasterFinish),
+      );
     }
   }
 
@@ -462,6 +470,18 @@ class _BenchHostSketch({
     print('BENCH_REF_END:$name');
   }
 
+  final Stopwatch _busyWatch = Stopwatch();
+
+  void _computeAndDraw() {
+    if (config.busyMs > 0) {
+      _busyWatch
+        ..reset()
+        ..start();
+      while (_busyWatch.elapsedMicroseconds < config.busyMs * 1000) {}
+    }
+    _scenario.drawScenario(_step);
+  }
+
   @override
   void draw() {
     if (config.mode == 'reference') {
@@ -494,7 +514,7 @@ class _BenchHostSketch({
       _drawWatch
         ..reset()
         ..start();
-      _scenario.drawScenario(_step);
+      _computeAndDraw();
       _drawWatch.stop();
       _drawMs.add(_drawWatch.elapsedMicroseconds / 1000.0);
       final subs = _scenario.lastSubTimingsMs;
@@ -531,7 +551,7 @@ class _BenchHostSketch({
     }
 
     // Warmup phase.
-    _scenario.drawScenario(_step);
+    _computeAndDraw();
     _step++;
     // A trail's resolution is still being tried out in the first frames.
     final isTrailSettled =
