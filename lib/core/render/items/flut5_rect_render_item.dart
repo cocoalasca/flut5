@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_shape_mesh.dart';
 import '../flut5_soft_fill.dart';
 import 'flut5_shape_render_item.dart';
 
@@ -31,5 +32,11 @@ class RectRenderItem(
     } else {
       canvas.drawRRect(card, paint);
     }
+  }
+
+  @override
+  bool addShapeTo(Flut5ShapeMesh mesh, Paint paint) {
+    final card = rrect;
+    return card == null ? mesh.addRect(rect, paint) : mesh.addCard(card, paint);
   }
 }

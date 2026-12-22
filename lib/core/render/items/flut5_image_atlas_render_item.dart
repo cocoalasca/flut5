@@ -8,6 +8,7 @@ import '../../flut5_console.dart';
 import '../flut5_glyph_grid.dart';
 import '../flut5_picture_images.dart';
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 
 /// One entry of [ImageAtlasRenderItem]'s padded-copy cache.
 final class _PaddedCopy(
@@ -304,6 +305,69 @@ class ImageAtlasRenderItem({
 
   @override
   bool get keepsCanvasTransform => true;
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    if (!mesh.takesMode(blendMode)) return 0;
+    if (preserveRotatedEdges) return _addTurnedTo(mesh);
+    final isAdded = mesh.addSprites(
+      image,
+      transforms,
+      rects,
+      colors,
+      filterQuality,
+    );
+    return isAdded ? 1 : 0;
+  }
+
+  /// Adds the sprites one by one, turned ones with smooth edges. Returns how
+  /// many canvas calls that saves.
+  int _addTurnedTo(Flut5ShapeMesh mesh) {
+    var calls = 0;
+    var start = 0;
+    bool addUpright(int end) {
+      if (start == end) return true;
+      calls++;
+      return mesh.addSprites(
+        image,
+        Float32List.sublistView(transforms, start, end),
+        Float32List.sublistView(rects, start, end),
+        colors == null
+            ? null
+            : Int32List.sublistView(colors!, start >> 2, end >> 2),
+        filterQuality,
+      );
+    }
+
+    for (var i = 0; i < transforms.length; i += 4) {
+      if (transforms[i + 1] == 0) continue;
+      if (!addUpright(i)) return 0;
+      start = i + 4;
+      final source = Rect.fromLTRB(
+        rects[i],
+        rects[i + 1],
+        rects[i + 2],
+        rects[i + 3],
+      );
+      mesh.enter(
+        transforms[i],
+        transforms[i + 1],
+        transforms[i + 2],
+        transforms[i + 3],
+      );
+      final isAdded = mesh.addImage(
+        image,
+        source,
+        Offset.zero & source.size,
+        colors?[i >> 2] ?? 0xFFFFFFFF,
+        filterQuality,
+      );
+      mesh.leave();
+      if (!isAdded) return 0;
+      calls++;
+    }
+    return addUpright(transforms.length) ? calls : 0;
+  }
 
   @override
   void execute(Canvas canvas) {

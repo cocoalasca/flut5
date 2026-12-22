@@ -1,0 +1,338 @@
+import 'dart:math' as math;
+import 'dart:ui' show Canvas;
+
+import 'flut5_glyph_grid.dart';
+import 'flut5_render_item.dart';
+import 'flut5_shape_mesh.dart';
+import 'items/flut5_transform_render_item.dart';
+
+/// Draws the items of a frame in order, neighbours that a [Flut5ShapeMesh] can
+/// take in one canvas call together.
+///
+/// The transforms between them don't get in the way: the mesh takes the shapes
+/// where those put them.
+class Flut5MeshReplay() {
+  final Flut5ShapeMesh _mesh = Flut5ShapeMesh();
+
+  /// As much as preparing text in vain.
+  static const int _callsPerFailure = 2;
+
+  /// The canvas's transform as the items have changed it, and what `push()`
+  /// saved of it.
+  _Placement _now = _Placement.none;
+  final List<_Placement> _saved = [];
+
+  /// Device pixels in a unit of the canvas before the first item.
+  double _pixelRatio = 1;
+
+  /// The canvas's own transform before the first item.
+  _Placement _host = _Placement.none;
+
+  // A frame whose shapes take turns with things no mesh can take gains
+  // nothing from trying, nor does one without such shapes. So after one where
+  // more was tried in vain than calls were saved, the next ones are drawn
+  // without meshes. Now and then one of them counts again how it would go. It
+  // doesn't draw any meshes for that: edges come out a little different in
+  // them, and a frame like that would flash.
+  int _savedCalls = 0;
+  int _wastedCalls = 0;
+  int _refusals = 0;
+  bool _isResting = false;
+  int _framesToCount = 0;
+  static const int _framesBetweenCounts = 30;
+
+  /// Items that turn out not to fit a mesh in the time of one canvas call.
+  static const int _refusalsPerCall = 4;
+
+  /// Calls that may be wasted in every frame. They don't take long, and the
+  /// sketch may be about to draw more.
+  static const int _callsToSpare = 8;
+
+  final Flut5MeshMark _beforeItem = Flut5MeshMark();
+  final Flut5MeshMark _atRest = Flut5MeshMark();
+  final Flut5MeshMark _atEnd = Flut5MeshMark();
+
+  /// Draws [items] except those that [skips] says to leave out, on a [canvas]
+  /// with [pixelRatio] device pixels per unit.
+  void draw(
+    Canvas canvas,
+    List<Flut5RenderItem> items, {
+    required double pixelRatio,
+    bool Function(Flut5RenderItem item)? skips,
+  }) {
+    if (_isResting && --_framesToCount > 0) {
+      for (final item in items) {
+        if (skips != null && skips(item)) continue;
+        Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
+        item.execute(canvas);
+      }
+      return;
+    }
+    _savedCalls = 0;
+    _wastedCalls = 0;
+    _refusals = 0;
+    _pixelRatio = pixelRatio;
+    final host = canvas.getTransform();
+    _host = _Placement(host[0], host[1], host[4], host[5], host[12], host[13]);
+    _now = _Placement.none;
+    _saved.clear();
+    var at = 0;
+    while (at < items.length) {
+      final item = items[at];
+      if (skips != null && skips(item)) {
+        at++;
+      } else {
+        at = _drawStretch(canvas, items, at, skips);
+      }
+    }
+    _mesh.clear();
+    final wasted = _wastedCalls + _refusals ~/ _refusalsPerCall;
+    _isResting = wasted > _savedCalls + _callsToSpare;
+    _framesToCount = _framesBetweenCounts;
+  }
+
+  /// Draws the items from [start] on for as long as the mesh can take them, or
+  /// one it can't. Returns where the next one is.
+  int _drawStretch(
+    Canvas canvas,
+    List<Flut5RenderItem> items,
+    int start,
+    bool Function(Flut5RenderItem item)? skips,
+  ) {
+    final before = _now;
+    final depth = _saved.length;
+    final toStart = before.inverse;
+    var calls = 0;
+    // Just past the last shape, and past the last place after a shape where
+    // the canvas was back as it had been at the start.
+    var end = start;
+    var restEnd = start;
+    var restCalls = 0;
+    var isPlaced = false;
+    _mesh.clear();
+    var at = start;
+    for (; toStart != null && at < items.length; at++) {
+      final item = items[at];
+      if (item is TransformRenderItem) {
+        if (item.type == TransformType.pop && _saved.length <= depth) break;
+        _follow(item);
+        isPlaced = false;
+      } else {
+        if (skips != null && skips(item)) break;
+        if (!isPlaced && !_place(_now.after(toStart))) break;
+        isPlaced = true;
+        final saves = _addItem(item);
+        if (saves == 0) break;
+        calls += saves;
+        end = at + 1;
+      }
+      if (calls > restCalls &&
+          _saved.length == depth &&
+          _now.isSameAs(before)) {
+        restEnd = at + 1;
+        restCalls = calls;
+        _atRest.take(_mesh);
+      }
+      if (_mesh.isFull) {
+        at++;
+        break;
+      }
+    }
+
+    _atEnd.take(_mesh);
+    final restGain = _gain(restCalls, _atRest);
+    final gain = _gain(calls, _atEnd);
+    if (_isResting && (restGain > 0 || gain > 0)) {
+      _savedCalls += math.max(restGain, gain);
+      calls = 0;
+    } else if (restGain > 0) {
+      _mesh.goBackTo(_atRest);
+      end = restEnd;
+      _savedCalls += restGain;
+      _drawMesh(canvas);
+      _goBack(before, depth);
+      return end;
+    } else if (gain > 0) {
+      // It ends in the middle of a push().
+      _savedCalls += gain;
+      _drawMesh(canvas);
+      _goBack(before, depth);
+      Flut5GlyphGrid.beforeItem(false);
+      for (var i = start; i < end; i++) {
+        final item = items[i];
+        if (item is! TransformRenderItem) continue;
+        _follow(item);
+        item.execute(canvas);
+      }
+      return end;
+    }
+    _wastedCalls += calls;
+    _goBack(before, depth);
+    if (at == start) at++;
+    for (var i = start; i < at; i++) {
+      final item = items[i];
+      if (item is TransformRenderItem) _follow(item);
+      Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
+      item.execute(canvas);
+    }
+    return at;
+  }
+
+  /// How many calls it saves to draw the mesh up to [mark] instead of that
+  /// many [calls].
+  int _gain(int calls, Flut5MeshMark mark) {
+    if (calls == 0) return 0;
+    final cost = _mesh.costOf(mark);
+    return cost == null ? 0 : calls - cost;
+  }
+
+  void _drawMesh(Canvas canvas) {
+    Flut5GlyphGrid.beforeItem(true);
+    _mesh.draw(canvas);
+  }
+
+  void noteFrameEnded() => _mesh.noteFrameEnded();
+
+  int _addItem(Flut5RenderItem item) {
+    _beforeItem.take(_mesh);
+    final saves = item.addToMesh(_mesh);
+    if (saves == 0) {
+      _refusals++;
+      _mesh.goBackTo(_beforeItem);
+      if (_mesh.canvas.takeFailure()) _wastedCalls += _callsPerFailure;
+    }
+    return saves;
+  }
+
+  // ── Following the transforms ──────────────────────────────────────────
+
+  void _follow(TransformRenderItem item) {
+    switch (item.type) {
+      case TransformType.push:
+        _saved.add(_now);
+      case TransformType.pop:
+        if (_saved.isNotEmpty) _now = _saved.removeLast();
+      case TransformType.translate:
+        _now = _Placement(1, 0, 0, 1, item.dx!, item.dy!).after(_now);
+      case TransformType.scale:
+        final x = item.scaleX!, y = item.scaleY ?? item.scaleX!;
+        _now = _Placement(x, 0, 0, y, 0, 0).after(_now);
+      case TransformType.rotate:
+        final cos = math.cos(item.rotation!), sin = math.sin(item.rotation!);
+        _now = _Placement(cos, sin, -sin, cos, 0, 0).after(_now);
+      case TransformType.matrix:
+        final m = item.matrix!;
+        final isFlat =
+            m[2] == 0 &&
+            m[3] == 0 &&
+            m[6] == 0 &&
+            m[7] == 0 &&
+            m[14] == 0 &&
+            m[15] == 1;
+        _now = isFlat
+            ? _Placement(m[0], m[1], m[4], m[5], m[12], m[13]).after(_now)
+            : _Placement.unknown;
+    }
+  }
+
+  /// Undoes what [_follow] did since the canvas was placed as [before], with
+  /// [depth] saved placements. None of those is gone.
+  void _goBack(_Placement before, int depth) {
+    _now = before;
+    _saved.length = depth;
+  }
+
+  /// Has the mesh place shapes as [placement] says. Returns whether it keeps
+  /// circles round and rects rectangular.
+  bool _place(_Placement placement) {
+    final scale = _now.evenScale;
+    if (scale == null) return false;
+    _mesh.place(
+      placement.xx,
+      placement.yx,
+      placement.xy,
+      placement.yy,
+      placement.dx,
+      placement.dy,
+      scale: scale * _pixelRatio,
+    );
+    final onScreen = _now.after(_host);
+    _mesh.canvas.place(
+      onScreen.xx,
+      onScreen.yx,
+      onScreen.xy,
+      onScreen.yy,
+      onScreen.dx,
+      onScreen.dy,
+    );
+    return true;
+  }
+}
+
+/// Where a point goes: `(xx * x + xy * y + dx, yx * x + yy * y + dy)`.
+class const _Placement(
+  final double xx,
+  final double yx,
+  final double xy,
+  final double yy,
+  final double dx,
+  final double dy,
+) {
+  static const _Placement none = _Placement(1, 0, 0, 1, 0, 0);
+
+  /// Stands for one that isn't known, or not flat.
+  static const _Placement unknown = _Placement(
+    double.nan,
+    double.nan,
+    double.nan,
+    double.nan,
+    double.nan,
+    double.nan,
+  );
+
+  /// This one first, and then [outer].
+  _Placement after(_Placement outer) => _Placement(
+    outer.xx * xx + outer.xy * yx,
+    outer.yx * xx + outer.yy * yx,
+    outer.xx * xy + outer.xy * yy,
+    outer.yx * xy + outer.yy * yy,
+    outer.xx * dx + outer.xy * dy + outer.dx,
+    outer.yx * dx + outer.yy * dy + outer.dy,
+  );
+
+  /// The one that takes points back, or `null` if there is none.
+  _Placement? get inverse {
+    if (identical(this, none)) return none;
+    final area = xx * yy - xy * yx;
+    if (!area.isFinite || area == 0) return null;
+    return _Placement(
+      yy / area,
+      -yx / area,
+      -xy / area,
+      xx / area,
+      (xy * dy - yy * dx) / area,
+      (yx * dx - xx * dy) / area,
+    );
+  }
+
+  /// How much larger it makes everything, if that is the same in every
+  /// direction and right angles stay right angles.
+  double? get evenScale {
+    if (identical(this, none)) return 1;
+    final x = xx * xx + yx * yx, y = xy * xy + yy * yy;
+    final skew = xx * xy + yx * yy;
+    final tolerance = 1e-6 * x;
+    if (!(x > 0 && x.isFinite)) return null;
+    if ((x - y).abs() > tolerance || skew.abs() > tolerance) return null;
+    return math.sqrt(x);
+  }
+
+  bool isSameAs(_Placement other) =>
+      identical(this, other) ||
+      (xx == other.xx &&
+          yx == other.yx &&
+          xy == other.xy &&
+          yy == other.yy &&
+          dx == other.dx &&
+          dy == other.dy);
+}

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 
 /// Coalesces consecutive plain `textDynamic` calls — across strings, colours,
 /// sizes, translations, rotations, and uniform scales — into batched
@@ -25,6 +26,9 @@ class TextDynamicBatchRenderItem(final List<Flut5TextDynamicEntry> entries)
 
   @override
   bool get keepsCanvasTransform => true;
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) => mesh.canvas.record(execute);
 
   @override
   void execute(Canvas canvas) {

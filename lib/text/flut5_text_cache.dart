@@ -14,6 +14,7 @@ import 'flut5_text_shaping.dart';
 import '../core/flut5_console.dart';
 import '../core/flut5_shadow.dart';
 import '../core/render/flut5_glyph_grid.dart';
+import '../core/render/flut5_mesh_canvas.dart';
 import '../core/render/flut5_overlap_index.dart';
 import '../core/render/flut5_paint_bounds.dart';
 import '../core/render/flut5_picture_images.dart';

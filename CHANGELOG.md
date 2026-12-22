@@ -7,6 +7,10 @@
   browser also sketches that never clear their canvas, and plain shapes that
   follow each other in one colour, scattered or as the parts of a small
   figure, in native apps also shapes in `SCREEN`.
+* Much faster in the browser: sketches where every shape has a colour, an
+  opacity or an outline of its own, or where shapes, images and text take
+  turns. They share drawing calls now, still in the order they were drawn. The
+  edges of circles, lines and points are smoother than before.
 * Many new letters at once, like words that change their size, no longer
   freeze the browser for a moment. All glyphs that are new in a frame are
   rasterized together.

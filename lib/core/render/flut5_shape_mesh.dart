@@ -1,0 +1,1469 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+
+import 'flut5_mesh_canvas.dart';
+import 'flut5_mesh_paints.dart';
+import 'flut5_shaders.dart';
+
+/// Simple shapes of any colours, in the order they are drawn, as one mesh of
+/// triangles that takes a single canvas call.
+///
+/// For browsers, where a canvas call is dear: each one sets up a paint in
+/// Skia's WebAssembly module, about ten calls into it. A sketch where every
+/// shape has another colour needs a call for each.
+///
+/// The triangles reach half a device pixel past a shape's edges, and
+/// `shaders/flut5_shapes.frag` works out from the texture coordinates how much
+/// of each pixel is covered. That is also how Skia draws such shapes, only that
+/// it has a less exact way for circles and lines in some places. There an edge
+/// is closer to the truth here. A translucent colour may be one of 255 levels
+/// off, because a corner's colour has 8 bits per channel.
+///
+/// The methods that add something return whether that is possible. What a
+/// shape added before it wasn't is still in the mesh: go back to a [mark].
+class Flut5ShapeMesh() {
+  /// Whether this platform draws meshes. Others are quick at canvas calls.
+  static bool get isUsed => debugIsUsed ?? kIsWeb;
+
+  /// Stands in for [kIsWeb] in tests.
+  @visibleForTesting
+  static bool? debugIsUsed;
+
+  /// Corners in one canvas call. WebAssembly has to copy them to its stack.
+  static const int _mostVerticesPerCall = 65535;
+
+  /// Once there are this many, it's time to draw them. It keeps the arrays
+  /// below at 10 MB.
+  static const int _manyVertices = 4 * _mostVerticesPerCall;
+  bool get isFull => _vertexCount >= _manyVertices;
+
+  Float32List _positions = Float32List(2 * _firstCapacity);
+  Float32List _coordinates = Float32List(2 * _firstCapacity);
+  Int32List _colors = Int32List(_firstCapacity);
+  static const int _firstCapacity = 1024;
+
+  int _vertexCount = 0;
+
+  /// The parts that need a canvas call each, of which [_partCount] are in use.
+  final List<_Part> _parts = [_Part()];
+  int _partCount = 1;
+
+  bool get isEmpty => _vertexCount == 0;
+
+  void clear() {
+    _vertexCount = 0;
+    _partCount = 1;
+    _parts[0].start(0);
+  }
+
+  /// Takes what is drawn on it into the mesh, for items with images or text.
+  late final Flut5MeshCanvas canvas = Flut5MeshCanvas(this);
+
+  // ── Where shapes go ───────────────────────────────────────────────────
+
+  double _xx = 1, _yx = 0, _xy = 0, _yy = 1, _dx = 0, _dy = 0;
+
+  /// Device pixels per unit of the shapes' coordinates.
+  double _scale = 1;
+
+  /// Places the shapes to come: their x axis points along ([xx], [yx]) on the
+  /// canvas and their y axis along ([xy], [yy]), which have the same length and
+  /// are at a right angle. A unit is [scale] device pixels long.
+  void place(
+    double xx,
+    double yx,
+    double xy,
+    double yy,
+    double dx,
+    double dy, {
+    required double scale,
+  }) {
+    _xx = xx;
+    _yx = yx;
+    _xy = xy;
+    _yy = yy;
+    _dx = dx;
+    _dy = dy;
+    _scale = scale;
+  }
+
+  _Place? _outerPlace;
+
+  /// Moves on to the coordinates of a shape that is drawn on a canvas turned
+  /// and scaled for it: its x axis points along ([a], [b]), and its origin is
+  /// at ([dx], [dy]). [leave] goes back.
+  void enter(double a, double b, double dx, double dy) {
+    assert(_outerPlace == null);
+    final outer = _outerPlace = _Place(_xx, _yx, _xy, _yy, _dx, _dy, _scale);
+    _xx = outer.xx * a + outer.xy * b;
+    _yx = outer.yx * a + outer.yy * b;
+    _xy = outer.xy * a - outer.xx * b;
+    _yy = outer.yy * a - outer.yx * b;
+    _dx = outer.xx * dx + outer.xy * dy + outer.dx;
+    _dy = outer.yx * dx + outer.yy * dy + outer.dy;
+    _scale = outer.scale * math.sqrt(a * a + b * b);
+  }
+
+  void leave() {
+    final outer = _outerPlace!;
+    _outerPlace = null;
+    place(
+      outer.xx,
+      outer.yx,
+      outer.xy,
+      outer.yy,
+      outer.dx,
+      outer.dy,
+      scale: outer.scale,
+    );
+  }
+
+  // ── Going back ────────────────────────────────────────────────────────
+
+  /// How far the mesh is filled, to [goBackTo] later.
+  Flut5MeshMark get mark => Flut5MeshMark()..take(this);
+
+  void goBackTo(Flut5MeshMark mark) {
+    _vertexCount = mark._vertexCount;
+    _partCount = mark._partCount;
+    _parts[_partCount - 1].images.cutTo(mark._imageCount);
+  }
+
+  // ── Paints ────────────────────────────────────────────────────────────
+
+  Paint? _lastFill;
+  int _lastFillColor = 0;
+  bool _lastFillIsPlain = false;
+  BlendMode _lastFillMode = BlendMode.srcOver;
+  Paint? _lastStroke;
+  int _lastStrokeColor = 0;
+  bool _lastStrokeIsPlain = false;
+  BlendMode _lastStrokeMode = BlendMode.srcOver;
+
+  /// Whether [paint] is nothing but a colour and a blend mode the mesh takes.
+  /// If so, [_lastFillColor] is the colour.
+  bool _takesFill(Paint paint) {
+    // Paints don't change once they are queued.
+    if (!identical(paint, _lastFill)) {
+      _lastFill = paint;
+      _lastFillColor = paint.color.toARGB32();
+      _lastFillIsPlain = _isPlain(paint);
+      _lastFillMode = paint.blendMode;
+    }
+    return _lastFillIsPlain && takesMode(_lastFillMode);
+  }
+
+  bool _takesStroke(Paint paint) {
+    if (!identical(paint, _lastStroke)) {
+      _lastStroke = paint;
+      _lastStrokeColor = paint.color.toARGB32();
+      _lastStrokeIsPlain = _isPlain(paint);
+      _lastStrokeMode = paint.blendMode;
+    }
+    return _lastStrokeIsPlain && takesMode(_lastStrokeMode);
+  }
+
+  /// How the whole mesh is blended with what is below it.
+  BlendMode _mode = BlendMode.srcOver;
+
+  /// Whether the mesh can take something that blends with [mode]: the same as
+  /// what is in it, or if it is empty, one of those the GPU does by itself, one
+  /// triangle after the other. In them a pixel that is half covered changes by
+  /// half as much.
+  bool takesMode(BlendMode mode) {
+    if (mode == _mode) return true;
+    if (!isEmpty) return false;
+    if (mode != BlendMode.srcOver &&
+        mode != BlendMode.plus &&
+        mode != BlendMode.screen) {
+      return false;
+    }
+    _mode = mode;
+    return true;
+  }
+
+  static bool _isPlain(Paint paint) =>
+      paint.isAntiAlias &&
+      paint.shader == null &&
+      paint.maskFilter == null &&
+      paint.colorFilter == null &&
+      paint.imageFilter == null;
+
+  // ── Shapes ────────────────────────────────────────────────────────────
+
+  /// Thinner lines and rects than this, in device pixels, fade in a way of
+  /// their own.
+  static const double _thinnest = 1;
+
+  /// Adds a circle, filled or outlined as [paint] says.
+  bool addCircle(double x, double y, double radius, Paint paint) {
+    if (paint.style == PaintingStyle.fill) {
+      return _takesFill(paint) && _addDisc(x, y, radius, _lastFillColor);
+    }
+    return _takesStroke(paint) &&
+        _addRing(x, y, radius, paint.strokeWidth, _lastStrokeColor);
+  }
+
+  /// Adds circles of one [radius] around the `x, y` pairs in [centers].
+  bool addCircles(Float32List centers, double radius, Paint paint) {
+    if (!_takesFill(paint)) return false;
+    for (var i = 0; i + 1 < centers.length; i += 2) {
+      if (!_addDisc(centers[i], centers[i + 1], radius, _lastFillColor)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Adds upright squares with [side] around the `x, y` pairs in [centers].
+  bool addSquares(Float32List centers, double side, Paint paint) {
+    if (!_takesFill(paint)) return false;
+    final half = side / 2;
+    for (var i = 0; i + 1 < centers.length; i += 2) {
+      final x = centers[i], y = centers[i + 1];
+      if (!_addBox(x, y, half, half, 1, 0, _lastFillColor)) return false;
+    }
+    return true;
+  }
+
+  /// Adds the lines between each two of the `x, y` pairs in [ends], with the
+  /// width and the caps of [paint].
+  bool addLines(Float32List ends, Paint paint) {
+    if (!_takesStroke(paint)) return false;
+    final width = paint.strokeWidth;
+    if (!(width * _scale >= _thinnest)) return false;
+    final cap = paint.strokeCap;
+    for (var i = 0; i + 3 < ends.length; i += 4) {
+      final isAdded = _addLine(
+        ends[i],
+        ends[i + 1],
+        ends[i + 2],
+        ends[i + 3],
+        width / 2,
+        cap,
+        _lastStrokeColor,
+      );
+      if (!isAdded) return false;
+    }
+    return true;
+  }
+
+  /// Adds the line from ([x1], [y1]) to ([x2], [y2]).
+  bool addLine(double x1, double y1, double x2, double y2, Paint paint) {
+    if (!_takesStroke(paint)) return false;
+    final width = paint.strokeWidth;
+    return width * _scale >= _thinnest &&
+        _addLine(x1, y1, x2, y2, width / 2, paint.strokeCap, _lastStrokeColor);
+  }
+
+  /// Adds a rect, filled or outlined as [paint] says.
+  bool addRect(Rect rect, Paint paint) {
+    final x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
+    final halfWidth = (rect.right - rect.left).abs() / 2;
+    final halfHeight = (rect.bottom - rect.top).abs() / 2;
+    if (paint.style == PaintingStyle.fill) {
+      return _takesFill(paint) &&
+          _addBox(x, y, halfWidth, halfHeight, 1, 0, _lastFillColor);
+    }
+    return paint.strokeJoin == StrokeJoin.miter &&
+        _takesStroke(paint) &&
+        _addFrame(
+          x,
+          y,
+          halfWidth,
+          halfHeight,
+          paint.strokeWidth,
+          _lastStrokeColor,
+        );
+  }
+
+  /// Adds a rounded rect whose corners are all quarters of one circle, filled
+  /// or outlined as [paint] says.
+  bool addCard(RRect card, Paint paint) {
+    final radius = card.tlRadiusX;
+    if (radius != card.tlRadiusY ||
+        radius != card.trRadiusX ||
+        radius != card.trRadiusY ||
+        radius != card.blRadiusX ||
+        radius != card.blRadiusY ||
+        radius != card.brRadiusX ||
+        radius != card.brRadiusY) {
+      return false;
+    }
+    final halfWidth = card.width / 2, halfHeight = card.height / 2;
+    if (!(radius <= halfWidth && radius <= halfHeight)) return false;
+    final x = card.left + halfWidth, y = card.top + halfHeight;
+    if (paint.style == PaintingStyle.fill) {
+      return _takesFill(paint) &&
+          _startDisc(radius) &&
+          _addRoundBox(
+            x,
+            y,
+            halfWidth - radius,
+            halfHeight - radius,
+            radius,
+            1,
+            0,
+            _lastFillColor,
+          );
+    }
+    if (!_takesStroke(paint)) return false;
+    final width = paint.strokeWidth, reach = radius + width / 2;
+    if (width * _scale > _widestRing || reach * _scale > _largestRing) {
+      _traceCard(x, y, halfWidth, halfHeight, radius, reach: reach);
+      return _addOutline(width / 2, _lastStrokeColor);
+    }
+    // The middle has to be clear of the outline.
+    if (!((reach - width) * _scale >= 1)) return false;
+    return width * _scale >= _thinnest &&
+        _startRing(reach, width) &&
+        _addRoundBox(
+          x,
+          y,
+          halfWidth - radius,
+          halfHeight - radius,
+          reach,
+          1,
+          0,
+          _lastStrokeColor,
+        );
+  }
+
+  /// Adds the ellipse inside [rect], filled or outlined as [paint] says.
+  bool addEllipse(Rect rect, Paint paint) {
+    final x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
+    final radiusX = (rect.right - rect.left).abs() / 2;
+    final radiusY = (rect.bottom - rect.top).abs() / 2;
+    if ((radiusX - radiusY).abs() * _scale < 1 / 256) {
+      return addCircle(x, y, radiusX, paint);
+    }
+    if (!_isCurve(radiusX, radiusY)) return false;
+    if (paint.style == PaintingStyle.fill) {
+      return _takesFill(paint) &&
+          _addFilledEllipse(x, y, radiusX, radiusY, _lastFillColor);
+    }
+    final half = paint.strokeWidth / 2;
+    if (!(2 * half * _scale >= _thinnest) || !_takesStroke(paint)) return false;
+    return _addEllipseOutline(x, y, radiusX, radiusY, half, _lastStrokeColor);
+  }
+
+  /// Adds the polygon with these [corners], `x, y` pairs, filled or outlined
+  /// as [paint] says. It has to be convex.
+  bool addPolygon(Float32List corners, Paint paint) {
+    if (paint.style == PaintingStyle.fill) {
+      return _takesFill(paint) &&
+          _tracePolygon(corners) &&
+          _addArea(_lastFillColor);
+    }
+    return paint.strokeJoin == StrokeJoin.miter &&
+        _takesStroke(paint) &&
+        _tracePolygon(corners) &&
+        _addOutline(paint.strokeWidth / 2, _lastStrokeColor);
+  }
+
+  // ── Straight edges ────────────────────────────────────────────────────
+
+  /// Adds a rect around ([x], [y]) that is turned by the angle with this
+  /// [cos] and [sin].
+  bool _addBox(
+    double x,
+    double y,
+    double halfWidth,
+    double halfHeight,
+    double cos,
+    double sin,
+    int color,
+  ) {
+    final wide = halfWidth * _scale, high = halfHeight * _scale;
+    if (!(wide >= _thinnest / 2 && high >= _thinnest / 2) ||
+        wide > _longest ||
+        high > _longest) {
+      return false;
+    }
+    final fringe = 0.5 / _scale;
+    final reachX = halfWidth + fringe, reachY = halfHeight + fringe;
+    _turn(x, y, cos, sin);
+    _reserve(16);
+    for (var side = -1.0; side <= 1; side += 2) {
+      _startStrip();
+      _corner(-reachX, side * reachY, -0.5, _high(-0.5), color);
+      _corner(-reachX, 0, -0.5, _high(high), color);
+      _corner(0, side * reachY, wide, _high(-0.5), color);
+      _corner(0, 0, wide, _high(high), color);
+      _corner(reachX, side * reachY, -0.5, _high(-0.5), color);
+      _corner(reachX, 0, -0.5, _high(high), color);
+      _endStrip();
+    }
+    return true;
+  }
+
+  /// Longer sides, in device pixels, leave too little precision.
+  static const double _longest = 16000;
+
+  /// The y coordinate for a distance to the nearest edge above or below.
+  static double _high(double distance) => -distance - 16;
+
+  /// Adds the outline of a rect: a band whose distance to its nearest edge
+  /// grows up to the middle of the line.
+  bool _addFrame(
+    double x,
+    double y,
+    double halfWidth,
+    double halfHeight,
+    double width,
+    int color,
+  ) {
+    final half = width / 2;
+    if (!(width * _scale >= _thinnest)) return false;
+    // The rect inside the outline, which may be gone.
+    if (!(halfWidth > half && halfHeight > half)) return false;
+    final fringe = 0.5 / _scale;
+    if ((halfWidth - half) * _scale < 0.5 ||
+        (halfHeight - half) * _scale < 0.5 ||
+        halfWidth * _scale > _longest ||
+        halfHeight * _scale > _longest) {
+      return false;
+    }
+    _turn(x, y, 1, 0);
+    _reserve(24);
+    final deep = _high(half * _scale), edge = _high(-0.5);
+    for (var side = -1.0; side <= 1; side += 2) {
+      final far = side * (half + fringe);
+      _startStrip();
+      for (var i = 0; i <= 4; i++) {
+        final wayX = i == 1 || i == 2 ? 1.0 : -1.0;
+        final wayY = i == 2 || i == 3 ? 1.0 : -1.0;
+        _corner(
+          wayX * (halfWidth + far),
+          wayY * (halfHeight + far),
+          _far,
+          edge,
+          color,
+        );
+        _corner(wayX * halfWidth, wayY * halfHeight, _far, deep, color);
+      }
+      _endStrip();
+    }
+    return true;
+  }
+
+  /// A distance to an edge that has no say.
+  static const double _far = 32000;
+
+  bool _addLine(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double half,
+    StrokeCap cap,
+    int color,
+  ) {
+    final alongX = x2 - x1, alongY = y2 - y1;
+    final length = math.sqrt(alongX * alongX + alongY * alongY);
+    // A dot, or a line of nothing.
+    if (!(length * _scale >= _thinnest)) return false;
+    final x = (x1 + x2) / 2, y = (y1 + y2) / 2;
+    final cos = alongX / length, sin = alongY / length;
+    return switch (cap) {
+      StrokeCap.butt => _addBox(x, y, length / 2, half, cos, sin, color),
+      StrokeCap.square => _addBox(
+        x,
+        y,
+        length / 2 + half,
+        half,
+        cos,
+        sin,
+        color,
+      ),
+      StrokeCap.round =>
+        _startDisc(half) &&
+            _addRoundBox(x, y, length / 2, 0, half, cos, sin, color),
+    };
+  }
+
+  // ── Round edges ───────────────────────────────────────────────────────
+  //
+  // A cell of the shader's plane stands for a radius. So that few cells do for
+  // all of them, a filled circle is enlarged until its radius is 64 to 128
+  // units, and then a little more or less until it is one there is a cell for.
+  // That makes its edge up to 0.4 % softer or sharper.
+
+  static const double _discCell = 392;
+  static const double _discsEnd = 3920;
+
+  /// The largest and the smallest radius with a cell, in device pixels.
+  static const double _largestDisc = 255;
+  static const double _smallestRadius = 0.5;
+
+  // The middle of the current cell, and units in it per unit of the shape.
+  double _cellX = 0;
+  double _cellY = 0;
+  double _units = 1;
+
+  /// Finds the cell for filled circles with [radius].
+  bool _startDisc(double radius) {
+    final pixels = radius * _scale;
+    if (!(pixels >= _smallestRadius && pixels <= _largestDisc)) return false;
+    // Rows go from the largest circles, enlarged least, to the smallest.
+    var row = 0;
+    var enlarged = pixels / 2;
+    while (enlarged < 64) {
+      enlarged *= 2;
+      row++;
+    }
+    final column = ((enlarged - 64) * 2).round();
+    _cellX = (column + 0.5) * _discCell;
+    _cellY = (row + 0.5) * _discCell;
+    _units = (64 + column / 2) / radius;
+    return true;
+  }
+
+  // Outlines around circles have cells of their own, a column for a radius and
+  // a row for a width. They aren't enlarged, but fitted too: by up to 0.8 %,
+  // and the width with it, which is then up to a 128th of a pixel off.
+
+  static const double _ringCell = 136;
+  static const double _largestRing = 64;
+  static const int _thinnestRing = 60;
+  static const double _widestRing = 4;
+
+  /// Finds the cell for outlines of [width] inside a circle with [radius].
+  bool _startRing(double radius, double width) {
+    final pixels = radius * _scale;
+    if (!(pixels >= 1 && pixels <= _largestRing)) return false;
+    var octave = 0;
+    var size = 1.0;
+    while (pixels >= 2 * size) {
+      size *= 2;
+      octave++;
+    }
+    final step = ((pixels / size - 1) * 64).round();
+    final fitted = (1 + step / 64) * size;
+    // A step of 64 is the first one of the next octave.
+    final column = 64 * octave + step;
+    final row = (width * _scale * fitted / pixels * 64).round() - _thinnestRing;
+    _cellX = (column + 0.5) * _ringCell;
+    _cellY = _discsEnd + (row + 0.5) * _ringCell;
+    _units = fitted / radius;
+    return true;
+  }
+
+  bool _addDisc(double x, double y, double radius, int color) {
+    if (_startDisc(radius)) {
+      _addDiscQuad(x, y, radius, color);
+      return true;
+    }
+    return _isCurve(radius, radius) &&
+        _addFilledEllipse(x, y, radius, radius, color);
+  }
+
+  void _addDiscQuad(double x, double y, double radius, int color) {
+    final reach = radius + 0.5 / _scale;
+    final units = reach * _units;
+    final left = _cellX - units, right = _cellX + units;
+    final top = _cellY - units, bottom = _cellY + units;
+    _turn(x, y, 1, 0);
+    _reserve(6);
+    _startStrip();
+    _corner(-reach, -reach, left, top, color);
+    _corner(reach, -reach, right, top, color);
+    _corner(-reach, reach, left, bottom, color);
+    _corner(reach, reach, right, bottom, color);
+    _endStrip();
+  }
+
+  bool _addRing(double x, double y, double radius, double width, int color) {
+    final pixels = width * _scale;
+    if (!(pixels >= _thinnest)) return false;
+    final outer = radius + width / 2, inner = radius - width / 2;
+    if (inner * _scale < _smallestRadius) return false;
+    if (pixels <= _widestRing && _startRing(outer, width)) {
+      _addDiscQuad(x, y, outer, color);
+      return true;
+    }
+    if (pixels > _widestRing && outer * _scale <= _largestDisc) {
+      return _addWideRing(x, y, outer, inner, color);
+    }
+    return _isCurve(radius, radius) &&
+        _addEllipseOutline(x, y, radius, radius, width / 2, color);
+  }
+
+  /// Adds an outline as a band between two polygons in it, which is covered,
+  /// with the outer edge around it and the inner edge inside.
+  bool _addWideRing(double x, double y, double outer, double inner, int color) {
+    const clearance = 0.55;
+    if (inner * _scale < 1 || !_startDisc(inner)) return false;
+    final innerX = -_cellX, innerY = _cellY, innerUnits = _units;
+    // The corners of the inner polygon must not leave the cell, nor its sides
+    // touch the edge.
+    final far = outer - clearance / _scale;
+    final near = math.min(far, (_discCell / 2 - 1) / innerUnits);
+    final sides = inner + clearance / _scale;
+    final count = math.max(5, (math.pi / math.acos(sides / near)).ceil());
+    if (count > _mostRingCorners || !_startDisc(outer)) return false;
+    _turn(x, y, 1, 0);
+    _reserve(5 * count + 10);
+    // A polygon around the circle, with its sides at the end of the fringe.
+    final reach = (outer + 0.5 / _scale) / math.cos(math.pi / count);
+    final circle = _circleOf(count);
+    _startStrip();
+    for (var i = 0; i <= count; i++) {
+      final at = 2 * (i % count), cos = circle[at], sin = circle[at + 1];
+      _roundCorner(reach * cos, reach * sin, _cellX, _cellY, _units, color);
+      _roundCorner(far * cos, far * sin, _cellX, _cellY, _units, color);
+    }
+    _endStrip();
+    _startStrip();
+    for (var i = 0; i <= count; i++) {
+      final at = 2 * (i % count), cos = circle[at], sin = circle[at + 1];
+      _corner(far * cos, far * sin, _far, _high(_far), color);
+      _corner(near * cos, near * sin, _far, _high(_far), color);
+    }
+    _endStrip();
+    _startStrip();
+    for (var i = 0; i < count; i++) {
+      final at = 2 * _acrossFrom(i, count);
+      final x = near * circle[at], y = near * circle[at + 1];
+      _roundCorner(x, y, innerX, innerY, innerUnits, color);
+    }
+    _endStrip();
+    return true;
+  }
+
+  /// A corner at ([x], [y]) of a shape around the middle of the cell at
+  /// ([cellX], [cellY]).
+  void _roundCorner(
+    double x,
+    double y,
+    double cellX,
+    double cellY,
+    double units,
+    int color,
+  ) => _corner(x, y, cellX + x * units, cellY + y * units, color);
+
+  static const int _mostRingCorners = 40;
+
+  /// Adds a box with round corners in the current cell. The middles of their
+  /// circles lie [halfWidth] and [halfHeight] from ([x], [y]).
+  bool _addRoundBox(
+    double x,
+    double y,
+    double halfWidth,
+    double halfHeight,
+    double radius,
+    double cos,
+    double sin,
+    int color,
+  ) {
+    if (halfWidth * _scale > _longest || halfHeight * _scale > _longest) {
+      return false;
+    }
+    final reach = radius + 0.5 / _scale;
+    final units = reach * _units;
+    _turn(x, y, cos, sin);
+    if (halfHeight == 0) {
+      // A line: its ends, and one strip between them.
+      _reserve(10);
+      _startStrip();
+      for (var side = -1.0; side <= 1; side += 2) {
+        final far = side * (halfWidth + reach), near = side * halfWidth;
+        final outside = side < 0;
+        final x1 = outside ? far : near, x2 = outside ? near : far;
+        final u1 = outside ? _cellX - units : _cellX;
+        final u2 = outside ? _cellX : _cellX + units;
+        _corner(x1, -reach, u1, _cellY - units, color);
+        _corner(x1, reach, u1, _cellY + units, color);
+        _corner(x2, -reach, u2, _cellY - units, color);
+        _corner(x2, reach, u2, _cellY + units, color);
+      }
+      _endStrip();
+      return true;
+    }
+    _reserve(30);
+    final farX = halfWidth + reach, farY = halfHeight + reach;
+    final top = _cellY - units, bottom = _cellY + units;
+    _addRoundRow(
+      halfWidth,
+      farX,
+      units,
+      -farY,
+      top,
+      -halfHeight,
+      _cellY,
+      color,
+    );
+    _addRoundRow(
+      halfWidth,
+      farX,
+      units,
+      -halfHeight,
+      _cellY,
+      halfHeight,
+      _cellY,
+      color,
+    );
+    _addRoundRow(
+      halfWidth,
+      farX,
+      units,
+      halfHeight,
+      _cellY,
+      farY,
+      bottom,
+      color,
+    );
+    return true;
+  }
+
+  /// Adds the row of a box with round corners from [y1] to [y2], where the
+  /// cell has [v1] and [v2].
+  void _addRoundRow(
+    double nearX,
+    double farX,
+    double units,
+    double y1,
+    double v1,
+    double y2,
+    double v2,
+    int color,
+  ) {
+    _startStrip();
+    _corner(-farX, y1, _cellX - units, v1, color);
+    _corner(-farX, y2, _cellX - units, v2, color);
+    _corner(-nearX, y1, _cellX, v1, color);
+    _corner(-nearX, y2, _cellX, v2, color);
+    _corner(nearX, y1, _cellX, v1, color);
+    _corner(nearX, y2, _cellX, v2, color);
+    _corner(farX, y1, _cellX + units, v1, color);
+    _corner(farX, y2, _cellX + units, v2, color);
+    _endStrip();
+  }
+
+  // ── Any convex shape ──────────────────────────────────────────────────
+  //
+  // Its contour as points, each with the way it moves when the shape grows by
+  // one. Rings of these points, moved in and out, make the edge.
+
+  static const int mostCorners = 64;
+  static const int _mostContourPoints = 512;
+
+  /// Per point: where it is, and where it goes.
+  Float64List _contour = Float64List(4 * _mostContourPoints);
+  int _contourLength = 0;
+
+  /// Another contour with as many points, for what lies between two.
+  Float64List _otherContour = Float64List(4 * _mostContourPoints);
+
+  void _swapContours() {
+    final contour = _contour;
+    _contour = _otherContour;
+    _otherContour = contour;
+  }
+
+  /// The cosine and the sine of every step of a turn in [pieces] steps.
+  static Float64List _circleOf(int pieces) {
+    final known = _circles[pieces];
+    if (known != null) return known;
+    final circle = Float64List(2 * pieces);
+    for (var i = 0; i < pieces; i++) {
+      final turn = 2 * math.pi * i / pieces;
+      circle[2 * i] = math.cos(turn);
+      circle[2 * i + 1] = math.sin(turn);
+    }
+    return _circles[pieces] = circle;
+  }
+
+  static final List<Float64List?> _circles = List.filled(
+    _mostContourPoints,
+    null,
+  );
+
+  void _tracePoint(double x, double y, double growX, double growY) {
+    final at = 4 * _contourLength++;
+    _contour[at] = x;
+    _contour[at + 1] = y;
+    _contour[at + 2] = growX;
+    _contour[at + 3] = growY;
+  }
+
+  /// How many straight pieces a full turn with [radius] takes for them to stay
+  /// within a 48th of a device pixel of it, on either side. The same for every
+  /// quarter.
+  int _piecesFor(double radius) =>
+      4 *
+      (math.pi / 2 * math.sqrt(3 * radius * _scale)).ceil().clamp(
+        3,
+        _mostContourPoints ~/ 4 - 2,
+      );
+
+  /// How much larger than its curve to make a contour of so many [pieces] for
+  /// half of every piece to be outside.
+  static double _bulgeOf(int pieces) {
+    final step = 2 * math.pi / pieces;
+    return 1 + step * step / 16;
+  }
+
+  void _traceEllipse(
+    double x,
+    double y,
+    double radiusX,
+    double radiusY, {
+    int? pieces,
+  }) {
+    _traced = null;
+    pieces ??= _piecesFor(math.max(radiusX, radiusY));
+    final contour = _contour, circle = _circleOf(pieces);
+    final bulge = _bulgeOf(pieces);
+    final wide = radiusX * bulge, high = radiusY * bulge;
+    for (var i = 0, at = 0; i < 2 * pieces; i += 2, at += 4) {
+      final cos = circle[i], sin = circle[i + 1];
+      final growX = cos * radiusY, growY = sin * radiusX;
+      final unit = 1 / math.sqrt(growX * growX + growY * growY);
+      contour[at] = x + wide * cos;
+      contour[at + 1] = y + high * sin;
+      contour[at + 2] = growX * unit;
+      contour[at + 3] = growY * unit;
+    }
+    _contourLength = pieces;
+  }
+
+  /// Whether a contour can follow an ellipse. The ends of a thin one bend too
+  /// sharply, and a very large one takes too many points.
+  bool _isCurve(double radiusX, double radiusY) {
+    final long = math.max(radiusX, radiusY), short = math.min(radiusX, radiusY);
+    return short * short / long * _scale >= 1 && long * _scale <= _largestCurve;
+  }
+
+  static const double _largestCurve = 2000;
+
+  bool _addFilledEllipse(
+    double x,
+    double y,
+    double radiusX,
+    double radiusY,
+    int color,
+  ) {
+    _traceEllipse(x, y, radiusX, radiusY);
+    return _addArea(color);
+  }
+
+  /// Adds what is between two ellipses, one larger and one smaller by [half]
+  /// each way: that is what Skia takes for the outline.
+  bool _addEllipseOutline(
+    double x,
+    double y,
+    double radiusX,
+    double radiusY,
+    double half,
+    int color,
+  ) {
+    final fringe = 0.5 / _scale;
+    final innerX = radiusX - half, innerY = radiusY - half;
+    final long = math.max(innerX, innerY), short = math.min(innerX, innerY);
+    if (!(short > 0 && short * short / long * _scale >= 1)) return false;
+    // Between its ends, what is between two ellipses is thinner than there.
+    final thinnest =
+        4 * half * _scale * math.sqrt(radiusX * radiusY) / (radiusX + radiusY);
+    if (thinnest < 0.9) return false;
+    final hasMiddle = thinnest >= 1.05;
+    final pieces = _piecesFor(math.max(radiusX, radiusY) + half);
+    _turn(0, 0, 1, 0);
+    _reserve((hasMiddle ? 3 : 2) * (2 * pieces + 4));
+    _traceEllipse(x, y, radiusX + half, radiusY + half, pieces: pieces);
+    _swapContours();
+    _traceEllipse(x, y, innerX, innerY, pieces: pieces);
+    final inner = _contour, outer = _otherContour;
+    if (hasMiddle) {
+      _addBand(outer, fringe, -0.5, outer, -fringe, 0.5, color);
+      _addBand(outer, -fringe, 0.5, inner, fringe, 0.5, color);
+      _addBand(inner, fringe, 0.5, inner, -fringe, -0.5, color);
+    } else {
+      // The edges are too close for a covered band to fit between them.
+      _addThinBand(outer, fringe, x, y, radiusX, radiusY, half, color);
+      _addThinBand(inner, -fringe, x, y, radiusX, radiusY, half, color);
+    }
+    return true;
+  }
+
+  /// Adds half of a thin outline between two ellipses: from its edge, which is
+  /// [outwards] from [contour], to the ellipse in its middle. That is [half] of
+  /// the width away at the ends of the axes and less in between.
+  void _addThinBand(
+    Float64List contour,
+    double outwards,
+    double x,
+    double y,
+    double radiusX,
+    double radiusY,
+    double half,
+    int color,
+  ) {
+    final pieces = _contourLength, circle = _circleOf(pieces);
+    final bulge = _bulgeOf(pieces);
+    _startStrip();
+    for (var i = 0; i <= pieces; i++) {
+      final point = i % pieces, at = 4 * point;
+      final cos = circle[2 * point], sin = circle[2 * point + 1];
+      final growX = cos * radiusY, growY = sin * radiusX;
+      final share =
+          (cos * growX + sin * growY) /
+          math.sqrt(growX * growX + growY * growY);
+      _corner(
+        contour[at] + outwards * contour[at + 2],
+        contour[at + 1] + outwards * contour[at + 3],
+        _far,
+        _high(-0.5),
+        color,
+      );
+      _corner(
+        x + radiusX * bulge * cos,
+        y + radiusY * bulge * sin,
+        _far,
+        _high(half * _scale * share),
+        color,
+      );
+    }
+    _endStrip();
+  }
+
+  void _traceCard(
+    double x,
+    double y,
+    double halfWidth,
+    double halfHeight,
+    double radius, {
+    required double reach,
+  }) {
+    _traced = null;
+    _contourLength = 0;
+    // Twice as close to the curve: Skia is exact about these.
+    final quarter = (_piecesFor(2 * reach) / 4).ceil();
+    final circle = _circleOf(4 * quarter);
+    final bulge = _bulgeOf(4 * quarter);
+    // Clockwise: bottom right, bottom left, top left, top right.
+    for (var corner = 0; corner < 4; corner++) {
+      final wayX = corner == 0 || corner == 3 ? 1 : -1;
+      final wayY = corner < 2 ? 1 : -1;
+      final centerX = x + (halfWidth - radius) * wayX;
+      final centerY = y + (halfHeight - radius) * wayY;
+      for (var i = 0; i <= quarter; i++) {
+        final at = 2 * ((corner * quarter + i) % (4 * quarter));
+        // The ends belong to the straight sides as well.
+        final size = i == 0 || i == quarter ? 1.0 : bulge;
+        final cos = size * circle[at], sin = size * circle[at + 1];
+        _tracePoint(centerX + radius * cos, centerY + radius * sin, cos, sin);
+      }
+    }
+  }
+
+  /// The corners whose contour is the current one, and whether that is one the
+  /// mesh can draw. A shape with an outline comes twice.
+  Float32List? _traced;
+  bool _tracedIsConvex = false;
+
+  bool _tracePolygon(Float32List corners) {
+    if (!identical(corners, _traced)) {
+      _tracedIsConvex = _traceCorners(corners);
+      _traced = corners;
+    }
+    return _tracedIsConvex;
+  }
+
+  /// Returns whether the polygon is convex and none of its corners is so sharp
+  /// that it would be cut off.
+  bool _traceCorners(Float32List corners) {
+    final count = corners.length ~/ 2;
+    if (count < 3 || count > mostCorners) return false;
+    var area = 0.0;
+    var lastX = corners[2 * count - 2], lastY = corners[2 * count - 1];
+    for (var i = 0; i < 2 * count; i += 2) {
+      final x = corners[i], y = corners[i + 1];
+      area += lastX * y - x * lastY;
+      lastX = x;
+      lastY = y;
+    }
+    if (area == 0 || !area.isFinite) return false;
+    final way = area > 0 ? 1.0 : -1.0;
+    _contourLength = 0;
+    // The side before the first corner, as a unit vector.
+    var beforeX = corners[0] - lastX, beforeY = corners[1] - lastY;
+    var length = math.sqrt(beforeX * beforeX + beforeY * beforeY);
+    if (!(length > 0)) return false;
+    beforeX /= length;
+    beforeY /= length;
+    var turns = 0.0;
+    for (var i = 0; i < count; i++) {
+      final x = corners[2 * i], y = corners[2 * i + 1];
+      final next = 2 * ((i + 1) % count);
+      var afterX = corners[next] - x, afterY = corners[next + 1] - y;
+      length = math.sqrt(afterX * afterX + afterY * afterY);
+      if (!(length > 0)) return false;
+      afterX /= length;
+      afterY /= length;
+      final turn = way * (beforeX * afterY - beforeY * afterX);
+      if (turn < -1e-6) return false;
+      final along = beforeX * afterX + beforeY * afterY;
+      turns += math.atan2(turn, along);
+      final open = 1 + along;
+      if (open < _sharpest) return false;
+      _tracePoint(
+        x,
+        y,
+        way * (beforeY + afterY) / open,
+        -way * (beforeX + afterX) / open,
+      );
+      beforeX = afterX;
+      beforeY = afterY;
+    }
+    // Otherwise it goes around more than once, as a pentagram does.
+    return turns < 2 * math.pi + 0.01;
+  }
+
+  /// Where a mitered corner reaches four times as far out as the sides, the
+  /// limit past which a canvas cuts it off.
+  static const double _sharpest = 0.125;
+
+  /// Whether the contour, moved in by [by], still goes the same way around.
+  bool _canShrink(double by) {
+    final contour = _contour, end = 4 * _contourLength;
+    var last = end - 4;
+    for (var at = 0; at < end; at += 4) {
+      final alongX = contour[at] - contour[last];
+      final alongY = contour[at + 1] - contour[last + 1];
+      // Two points in one place, as where a side has no length.
+      if (alongX * alongX + alongY * alongY < 1e-12) {
+        last = at;
+        continue;
+      }
+      final innerX = alongX - by * (contour[at + 2] - contour[last + 2]);
+      final innerY = alongY - by * (contour[at + 3] - contour[last + 3]);
+      if (alongX * innerX + alongY * innerY <= 0) return false;
+      last = at;
+    }
+    return true;
+  }
+
+  /// Adds what is between two contours, moved outwards by [moveA] and [moveB]
+  /// to where the edge is [distanceA] and [distanceB] pixels away.
+  void _addBand(
+    Float64List a,
+    double moveA,
+    double distanceA,
+    Float64List b,
+    double moveB,
+    double distanceB,
+    int color,
+  ) {
+    final end = 4 * _contourLength;
+    final highA = _high(distanceA), highB = _high(distanceB);
+    final positions = _positions, coordinates = _coordinates, colors = _colors;
+    final xx = _shapeXx, xy = _shapeXy, dx = _shapeX;
+    final yx = _shapeYx, yy = _shapeYy, dy = _shapeY;
+    _startStrip();
+    var vertex = _vertexCount;
+    for (var i = 0; i <= end; i += 4) {
+      final from = i == end ? 0 : i, at = 2 * vertex;
+      final ax = a[from] + moveA * a[from + 2];
+      final ay = a[from + 1] + moveA * a[from + 3];
+      final bx = b[from] + moveB * b[from + 2];
+      final by = b[from + 1] + moveB * b[from + 3];
+      positions[at] = xx * ax + xy * ay + dx;
+      positions[at + 1] = yx * ax + yy * ay + dy;
+      positions[at + 2] = xx * bx + xy * by + dx;
+      positions[at + 3] = yx * bx + yy * by + dy;
+      coordinates[at] = _far;
+      coordinates[at + 1] = highA;
+      coordinates[at + 2] = _far;
+      coordinates[at + 3] = highB;
+      colors[vertex] = color;
+      colors[vertex + 1] = color;
+      vertex += 2;
+    }
+    _vertexCount = vertex;
+    _endStrip();
+  }
+
+  /// The corner that comes [i]th when a strip goes from one side of a polygon
+  /// with [count] corners to the other.
+  static int _acrossFrom(int i, int count) =>
+      i.isOdd ? (i + 1) >> 1 : (count - (i >> 1)) % count;
+
+  /// Adds the inside of the contour.
+  bool _addArea(int color) {
+    final fringe = 0.5 / _scale;
+    if (!_canShrink(fringe)) return false;
+    final count = _contourLength, contour = _contour;
+    _turn(0, 0, 1, 0);
+    _reserve(3 * count + 6);
+    _addBand(contour, fringe, -0.5, contour, -fringe, 0.5, color);
+    _startStrip();
+    for (var i = 0; i < count; i++) {
+      final at = 4 * _acrossFrom(i, count);
+      _corner(
+        contour[at] - fringe * contour[at + 2],
+        contour[at + 1] - fringe * contour[at + 3],
+        _far,
+        _high(0.5),
+        color,
+      );
+    }
+    _endStrip();
+    return true;
+  }
+
+  /// Adds a line along the contour that reaches [half] to either side.
+  bool _addOutline(double half, int color) {
+    final fringe = 0.5 / _scale;
+    if (!(2 * half * _scale >= _thinnest) || !_canShrink(half + fringe)) {
+      return false;
+    }
+    final contour = _contour, reach = half + fringe, deep = half * _scale;
+    _turn(0, 0, 1, 0);
+    _reserve(4 * _contourLength + 8);
+    _addBand(contour, reach, -0.5, contour, 0, deep, color);
+    _addBand(contour, 0, deep, contour, -reach, -0.5, color);
+    return true;
+  }
+
+  // ── Images and glyphs ─────────────────────────────────────────────────
+  //
+  // The shader looks up their pixels in several images. Which one, and where,
+  // is in the coordinates, far from those of any shape.
+
+  static const double _spriteX = 1024;
+  static const double _spriteY = 64;
+  static const double _field = 8192;
+  static const int _fieldsPerRow = 3;
+  static const int _largestImage = 8064;
+
+  /// How many pixels of an image may lie under one of the screen for its edge
+  /// to stay within the room around it.
+  static const double _smallestScale = 1 / 64;
+
+  // Where the pixels of the current image begin.
+  double _imageLeft = 0;
+  double _imageTop = 0;
+
+  /// Makes [image] the one that sprites are from.
+  bool _startImage(Image image, FilterQuality quality) {
+    if (image.width > _largestImage ||
+        image.height > _largestImage ||
+        quality == FilterQuality.high ||
+        Flut5Shaders.sprites == null) {
+      return false;
+    }
+    var place = _parts[_partCount - 1].images.placeOf(image, quality);
+    if (place == Flut5MeshImages.most) {
+      place = _openPart().images.placeOf(image, quality);
+    }
+    _imageLeft = _spriteX + place % _fieldsPerRow * _field;
+    _imageTop = _spriteY + place ~/ _fieldsPerRow * _field;
+    return true;
+  }
+
+  /// Adds the sprites that `Canvas.drawRawAtlas` would draw from the same
+  /// lists, with the edges it gives them: whole pixels.
+  bool addSprites(
+    Image image,
+    Float32List transforms,
+    Float32List rects,
+    Int32List? colors,
+    FilterQuality quality,
+  ) {
+    if (!_startImage(image, quality)) return false;
+    _turn(0, 0, 1, 0);
+    for (var at = 0; at + 3 < transforms.length; at += 4) {
+      _addSprite(
+        transforms[at],
+        transforms[at + 1],
+        transforms[at + 2],
+        transforms[at + 3],
+        rects[at],
+        rects[at + 1],
+        rects[at + 2],
+        rects[at + 3],
+        colors == null ? 0xFFFFFFFF : colors[at >> 2],
+      );
+    }
+    return true;
+  }
+
+  void _addSprite(
+    double cos,
+    double sin,
+    double x,
+    double y,
+    double left,
+    double top,
+    double right,
+    double bottom,
+    int color,
+  ) {
+    _reserve(6);
+    final wide = right - left, high = bottom - top;
+    final u1 = -left - _imageLeft, u2 = -right - _imageLeft;
+    final v1 = -top - _imageTop, v2 = -bottom - _imageTop;
+    final alongX = cos * wide, alongY = sin * wide;
+    final downX = -sin * high, downY = cos * high;
+    _startStrip();
+    _corner(x, y, u1, v1, color);
+    _corner(x + alongX, y + alongY, u2, v1, color);
+    _corner(x + downX, y + downY, u1, v2, color);
+    _corner(x + alongX + downX, y + alongY + downY, u2, v2, color);
+    _endStrip();
+  }
+
+  /// Adds the part [source] of [image], a raster with empty edges, stretched
+  /// to fill [target] and multiplied by [color].
+  bool addRaster(
+    Image image,
+    Rect source,
+    Rect target,
+    int color,
+    FilterQuality quality,
+  ) {
+    if (!_startImage(image, quality)) return false;
+    _turn(0, 0, 1, 0);
+    _reserve(6);
+    final u1 = -source.left - _imageLeft, u2 = -source.right - _imageLeft;
+    final v1 = -source.top - _imageTop, v2 = -source.bottom - _imageTop;
+    _startStrip();
+    _corner(target.left, target.top, u1, v1, color);
+    _corner(target.right, target.top, u2, v1, color);
+    _corner(target.left, target.bottom, u1, v2, color);
+    _corner(target.right, target.bottom, u2, v2, color);
+    _endStrip();
+    return true;
+  }
+
+  /// Adds the part [source] of [image], stretched to fill [target] and
+  /// multiplied by [color], with the smooth edges of `Canvas.drawImageRect`.
+  bool addImage(
+    Image image,
+    Rect source,
+    Rect target,
+    int color,
+    FilterQuality quality,
+  ) {
+    // Next to the edge of a part, the pixels beside it would show.
+    if (source.left != 0 ||
+        source.top != 0 ||
+        source.right != image.width ||
+        source.bottom != image.height) {
+      return false;
+    }
+    final wide = target.width, high = target.height, fringe = 0.5 / _scale;
+    if (!(wide > 2 * fringe && high > 2 * fringe) ||
+        !(wide * _scale > source.width * _smallestScale) ||
+        !(high * _scale > source.height * _smallestScale) ||
+        !_startImage(image, quality)) {
+      return false;
+    }
+    _turn(0, 0, 1, 0);
+    _reserve(18);
+    final perUnitX = source.width / wide, perUnitY = source.height / high;
+    // One corner of the image, [by] outside of it.
+    void addCorner(int corner, double by, int color) {
+      final isRight = corner == 1 || corner == 2, isLow = corner >= 2;
+      _corner(
+        isRight ? target.right + by : target.left - by,
+        isLow ? target.bottom + by : target.top - by,
+        (isRight ? -source.width - by * perUnitX : by * perUnitX) - _imageLeft,
+        (isLow ? -source.height - by * perUnitY : by * perUnitY) - _imageTop,
+        color,
+      );
+    }
+
+    // Nothing of the outer ring shows, and all of the inner one.
+    _startStrip();
+    for (var i = 0; i <= 4; i++) {
+      addCorner(i % 4, fringe, color & 0xFFFFFF);
+      addCorner(i % 4, -fringe, color);
+    }
+    _endStrip();
+    _startStrip();
+    for (final corner in const [0, 1, 3, 2]) {
+      addCorner(corner, -fringe, color);
+    }
+    _endStrip();
+    return true;
+  }
+
+  // ── Corners and triangles ─────────────────────────────────────────────
+
+  double _shapeXx = 1, _shapeYx = 0, _shapeXy = 0, _shapeYy = 1;
+  double _shapeX = 0, _shapeY = 0;
+
+  /// Has [_corner] count from ([x], [y]), along axes turned by the angle with
+  /// this [cos] and [sin].
+  void _turn(double x, double y, double cos, double sin) {
+    _shapeXx = _xx * cos + _xy * sin;
+    _shapeYx = _yx * cos + _yy * sin;
+    _shapeXy = _xy * cos - _xx * sin;
+    _shapeYy = _yy * cos - _yx * sin;
+    _shapeX = _xx * x + _xy * y + _dx;
+    _shapeY = _yx * x + _yy * y + _dy;
+  }
+
+  void _corner(double x, double y, double u, double v, int color) {
+    final vertex = _vertexCount++, at = 2 * vertex;
+    _positions[at] = _shapeXx * x + _shapeXy * y + _shapeX;
+    _positions[at + 1] = _shapeYx * x + _shapeYy * y + _shapeY;
+    _coordinates[at] = u;
+    _coordinates[at + 1] = v;
+    _colors[vertex] = color;
+  }
+
+  // The shapes are strips of triangles: every corner makes one with the two
+  // before it. Between two strips the last corner and the first are repeated,
+  // for triangles without an area. That way the corners need no numbers, which
+  // Flutter would check one by one.
+
+  /// Where the first corner of the strip is to be repeated, if it is.
+  int _repeatAt = -1;
+
+  void _startStrip() {
+    final vertex = _vertexCount;
+    if (vertex == _parts[_partCount - 1].firstVertex) {
+      _repeatAt = -1;
+      return;
+    }
+    _copyCorner(vertex - 1, vertex);
+    _repeatAt = vertex + 1;
+    _vertexCount = vertex + 2;
+  }
+
+  void _endStrip() {
+    if (_repeatAt >= 0) _copyCorner(_repeatAt + 1, _repeatAt);
+  }
+
+  void _copyCorner(int from, int to) {
+    final positions = _positions, coordinates = _coordinates;
+    positions[2 * to] = positions[2 * from];
+    positions[2 * to + 1] = positions[2 * from + 1];
+    coordinates[2 * to] = coordinates[2 * from];
+    coordinates[2 * to + 1] = coordinates[2 * from + 1];
+    _colors[to] = _colors[from];
+  }
+
+  /// Makes room for a shape with so many [vertices], two more per strip than
+  /// that has corners.
+  void _reserve(int vertices) {
+    final part = _parts[_partCount - 1];
+    if (_vertexCount + vertices - part.firstVertex > _mostVerticesPerCall) {
+      _openPart().images.take(part.images);
+    }
+    if (_vertexCount + vertices > _colors.length) {
+      final capacity = math.max(2 * _colors.length, _vertexCount + vertices);
+      _positions = Float32List(2 * capacity)..setAll(0, _positions);
+      _coordinates = Float32List(2 * capacity)..setAll(0, _coordinates);
+      _colors = Int32List(capacity)..setAll(0, _colors);
+    }
+  }
+
+  _Part _openPart() {
+    if (_partCount == _parts.length) _parts.add(_Part());
+    return _parts[_partCount++]..start(_vertexCount);
+  }
+
+  // ── Drawing ───────────────────────────────────────────────────────────
+
+  final Flut5MeshPaints _paints = Flut5MeshPaints();
+
+  /// Whether the shader is there: it takes a moment to load.
+  static bool get canDraw => Flut5Shaders.shapes != null;
+
+  /// How many canvas calls one with a mesh takes as long as, and how many more
+  /// if its paint has to be made. That takes longer, but later frames use the
+  /// paint as well.
+  static const int _callsPerPart = 8;
+  static const int _callsPerNewPaint = 2;
+
+  /// How many canvas calls of single shapes it takes as long as to draw the
+  /// mesh up to [mark], or `null` if it can't be drawn.
+  int? costOf(Flut5MeshMark mark) {
+    final unpainted = _unpainted..clear();
+    for (var i = 0; i < mark._partCount; i++) {
+      final images = _parts[i].images;
+      if (_paints.has(images) || unpainted.any(images.isSameAs)) continue;
+      unpainted.add(images);
+      if (!_paints.canMake(unpainted.length)) return null;
+    }
+    return _callsPerPart * mark._partCount +
+        _callsPerNewPaint * unpainted.length;
+  }
+
+  final List<Flut5MeshImages> _unpainted = [];
+
+  /// Draws the shapes on [canvas] and [clear]s the mesh.
+  void draw(Canvas canvas) {
+    for (var i = 0; i < _partCount; i++) {
+      final part = _parts[i];
+      final isLast = i == _partCount - 1;
+      final vertexEnd = isLast ? _vertexCount : _parts[i + 1].firstVertex;
+      if (vertexEnd == part.firstVertex) continue;
+      final vertices = Vertices.raw(
+        VertexMode.triangleStrip,
+        Float32List.sublistView(
+          _positions,
+          2 * part.firstVertex,
+          2 * vertexEnd,
+        ),
+        textureCoordinates: Float32List.sublistView(
+          _coordinates,
+          2 * part.firstVertex,
+          2 * vertexEnd,
+        ),
+        colors: Int32List.sublistView(_colors, part.firstVertex, vertexEnd),
+      );
+      canvas.drawVertices(
+        vertices,
+        BlendMode.modulate,
+        _paints.of(part.images)..blendMode = _mode,
+      );
+      vertices.dispose();
+    }
+    clear();
+  }
+
+  void noteFrameEnded() => _paints.noteFrameEnded();
+}
+
+/// Where shapes go, see [Flut5ShapeMesh.place].
+class _Place(
+  final double xx,
+  final double yx,
+  final double xy,
+  final double yy,
+  final double dx,
+  final double dy,
+  final double scale,
+);
+
+/// How far a [Flut5ShapeMesh] was filled at some point.
+class Flut5MeshMark() {
+  int _vertexCount = 0;
+  int _partCount = 1;
+  int _imageCount = 0;
+
+  void take(Flut5ShapeMesh mesh) {
+    _vertexCount = mesh._vertexCount;
+    _partCount = mesh._partCount;
+    _imageCount = mesh._parts[_partCount - 1].images.count;
+  }
+}
+
+/// What goes into one canvas call.
+class _Part() {
+  int firstVertex = 0;
+  final Flut5MeshImages images = Flut5MeshImages();
+
+  void start(int vertex) {
+    firstVertex = vertex;
+    images.cutTo(0);
+  }
+}

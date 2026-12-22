@@ -731,6 +731,7 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
       oriented: oriented,
       corners: v._coords,
       cornerCount: plain ? v.count : 0,
+      isClosed: close,
     );
   }
 

@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'flut5_shape_mesh.dart';
+
 /// Base class for all drawing commands stored in the Flut5 render queue.
 ///
 /// Contains the data and state necessary to correctly draw the object
@@ -28,4 +30,10 @@ abstract class Flut5RenderItem() {
   /// returns, so what a replay read from it still holds for the next item.
   /// Off by default: an item that says nothing is assumed to move it.
   bool get keepsCanvasTransform => false;
+
+  /// Adds everything this item draws to [mesh], where the browser draws it
+  /// together with its neighbours, and returns how many canvas calls that
+  /// saves. `0` if [mesh] can't take all of it; it is then put back to what
+  /// it was before.
+  int addToMesh(Flut5ShapeMesh mesh) => 0;
 }

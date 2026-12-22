@@ -20,9 +20,11 @@ import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_join_tally.dart';
+import 'flut5_mesh_replay.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
+import 'flut5_shape_mesh.dart';
 import 'flut5_soft_fill.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
@@ -497,6 +499,48 @@ class Flut5RenderQueue() {
   Paint? _stacksFill;
   Paint? _stacksStroke;
   bool _stacksResult = false;
+
+  // ── Shape meshes (web only) ───────────────────────────────────────────
+  //
+  // Shapes that share no paint need a canvas call each, however they are
+  // batched, and that is what most frames in a browser spend their time on.
+  // So when the queue is drawn there, neighbouring items that are simple
+  // shapes go out as one mesh, still in their order — see [Flut5ShapeMesh].
+
+  late final Flut5MeshReplay _meshReplay = Flut5MeshReplay();
+
+  /// The first [n] poly scratch points, moved by the fold, for a mesh.
+  Float32List? _polyForMesh(int n) {
+    if (!Flut5ShapeMesh.isUsed || n > Flut5ShapeMesh.mostCorners) return null;
+    final corners = Float32List(2 * n);
+    for (var i = 0; i < n; i++) {
+      corners[2 * i] = _polyXs[i] + _foldDx;
+      corners[2 * i + 1] = _polyYs[i] + _foldDy;
+    }
+    return corners;
+  }
+
+  /// The first [count] corners of [corners], moved by [off], for a mesh.
+  Float32List? _cornersForMesh(List<double> corners, int count, Offset off) {
+    if (!Flut5ShapeMesh.isUsed ||
+        count < 3 ||
+        count > Flut5ShapeMesh.mostCorners) {
+      return null;
+    }
+    final moved = Float32List(2 * count);
+    for (var i = 0; i < moved.length; i += 2) {
+      moved[i] = corners[i] + off.dx;
+      moved[i + 1] = corners[i + 1] + off.dy;
+    }
+    return moved;
+  }
+
+  /// Whether the frame can be drawn with meshes. Their edges are made for the
+  /// pixels of the screen, so it must not be shown on others.
+  bool get _drawsMeshes =>
+      Flut5ShapeMesh.isUsed &&
+      Flut5ShapeMesh.canDraw &&
+      _showsOnScreenPixelsOnly;
 
   // ── Fill runs (web only) ──────────────────────────────────────────────
   //
@@ -2768,7 +2812,8 @@ class Flut5RenderQueue() {
   /// [mergesShapePath] before handing over one that will be reused.
   ///
   /// [corners] are those of a [path] that is a polygon, as [cornerCount] pairs
-  /// of `x, y`. A blur is faster for knowing them.
+  /// of `x, y`. A blur is faster for knowing them, and so is a mesh, which also
+  /// has to know whether the outline [isClosed].
   void appendShapePath(
     Path path,
     Paint? fill,
@@ -2776,6 +2821,7 @@ class Flut5RenderQueue() {
     bool oriented = false,
     List<double> corners = const [],
     int cornerCount = 0,
+    bool isClosed = false,
   }) {
     final alone = _drawnAlone(fill, stroke);
     _prepareGeometry(fill, stroke, alone: alone);
@@ -2807,6 +2853,9 @@ class Flut5RenderQueue() {
           shadow: _activeShadow,
           soft: _softOutline(path, corners, cornerCount, fill, off),
           fillBlur: masked == null ? 0 : _blurSigma,
+          corners: isClosed || stroke == null
+              ? _cornersForMesh(corners, cornerCount, off)
+              : null,
         ),
         blurred: masked != null,
       );
@@ -3688,6 +3737,7 @@ class Flut5RenderQueue() {
           shadow: _activeShadow,
           soft: _softPoly(n, fill),
           fillBlur: masked == null ? 0 : _blurSigma,
+          corners: _polyForMesh(n),
         ),
         blurred: masked != null,
       );
@@ -4797,6 +4847,8 @@ class Flut5RenderQueue() {
     Flut5GlyphGrid.beginReplay(canvas);
     if (_hasPixelate) {
       _replayPixelated(canvas, skipBackgrounds: false);
+    } else if (_drawsMeshes) {
+      _meshReplay.draw(canvas, _items, pixelRatio: pixelRatio);
     } else {
       for (final item in _items) {
         Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
@@ -4840,6 +4892,13 @@ class Flut5RenderQueue() {
     Flut5GlyphGrid.beginReplay(canvas);
     if (_hasPixelate) {
       _replayPixelated(canvas, skipBackgrounds: true);
+    } else if (_drawsMeshes) {
+      _meshReplay.draw(
+        canvas,
+        _items,
+        pixelRatio: pixelRatio,
+        skips: (item) => item is BackgroundRenderItem,
+      );
     } else {
       for (final item in _items) {
         if (item is BackgroundRenderItem) continue;
@@ -4956,6 +5015,7 @@ class Flut5RenderQueue() {
     _usedBlendModes = Flut5BlendModes.bitOf(_blendMode);
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
+    if (Flut5ShapeMesh.isUsed) _meshReplay.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
       for (final image in _heldImages) {
         Flut5ImageHandles.release(image);
@@ -6922,6 +6982,14 @@ class _TransformedImageRenderItem(
     canvas.transform(_matrix);
     item.execute(canvas);
     canvas.restore();
+  }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    mesh.enter(fold.a, fold.b, fold.dx, fold.dy);
+    final saves = item.addToMesh(mesh);
+    mesh.leave();
+    return saves == 0 ? 0 : saves + 1;
   }
 }
 

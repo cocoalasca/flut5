@@ -7,8 +7,10 @@ import 'package:flut5/text/flut5_text_shaping.dart';
 
 import '../../flut5_shadow.dart';
 import '../flut5_glyph_grid.dart';
+import '../flut5_mesh_canvas.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 import '../flut5_wide_gamut.dart';
 
 class TextRenderItem({
@@ -228,6 +230,10 @@ class TextRenderItem({
   bool get keepsCanvasTransform => true;
 
   @override
+  int addToMesh(Flut5ShapeMesh mesh) =>
+      _mayDrawNatively && _hasPlainPaints ? mesh.canvas.record(execute) : 0;
+
+  @override
   void execute(Canvas canvas) {
     final cache = Flut5TextCache.instance;
     final FilterQuality glyphQuality = cache.textBlitQuality;
@@ -251,7 +257,7 @@ class TextRenderItem({
             requestedScale,
           );
       if (fillGoesNative || strokeGoesNative || flut5HasColorEmoji(text)) {
-        _paintNatively(canvas);
+        canvas is Flut5MeshCanvas ? canvas.fail() : _paintNatively(canvas);
         return;
       }
     }

@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'flut5_edge_index.dart';
 import 'flut5_render_item.dart';
+import 'flut5_shape_mesh.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_arc_render_item.dart';
 import 'items/flut5_circle_render_item.dart';
@@ -846,6 +847,16 @@ class Flut5FillRun() {
     }
   }
 
+  Float32List? _cornersForMesh(int polygon) => Flut5ShapeMesh.isUsed
+      ? Float32List.fromList(
+          Float64List.sublistView(
+            _corners,
+            _startOf(polygon),
+            _cornerEnds[polygon],
+          ),
+        )
+      : null;
+
   void _addPolygonTo(Path path, int polygon) {
     final corners = _corners;
     final end = _cornerEnds[polygon];
@@ -934,7 +945,9 @@ class Flut5FillRun() {
         if (_mergingPolygons > 0 && _merges[first + i] != 0) continue;
         final path = newPath();
         _addPolygonTo(path, i);
-        items.add(PathRenderItem(path, fill, null));
+        items.add(
+          PathRenderItem(path, fill, null, corners: _cornersForMesh(i)),
+        );
       }
     }
     clear();

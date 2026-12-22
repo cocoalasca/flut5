@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../flut5_shadow.dart';
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 import '../flut5_soft_fill.dart';
 
 /// A shape with a fill, an outline and a shadow, each of them optional.
@@ -22,6 +23,19 @@ abstract class ShapeRenderItem(
 
   /// The shape as a path, or `null` if Impeller has a blur of its own for it.
   Path? get outline => null;
+
+  /// Adds the shape to [mesh] the way [draw] draws it, and returns whether it
+  /// could.
+  bool addShapeTo(Flut5ShapeMesh mesh, Paint paint) => false;
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    if (shadow != null || soft != null) return 0;
+    final fill = fillPaint, stroke = strokePaint;
+    if (fill != null && !addShapeTo(mesh, fill)) return 0;
+    if (stroke != null && !addShapeTo(mesh, stroke)) return 0;
+    return (fill == null ? 0 : 1) + (stroke == null ? 0 : 1);
+  }
 
   @override
   bool get keepsCanvasTransform => true;

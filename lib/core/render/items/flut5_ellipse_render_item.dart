@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_shape_mesh.dart';
 import 'flut5_shape_render_item.dart';
 
 class EllipseRenderItem(
@@ -18,4 +19,8 @@ class EllipseRenderItem(
 
   @override
   void draw(Canvas canvas, Paint paint) => canvas.drawOval(rect, paint);
+
+  @override
+  bool addShapeTo(Flut5ShapeMesh mesh, Paint paint) =>
+      mesh.addEllipse(rect, paint);
 }

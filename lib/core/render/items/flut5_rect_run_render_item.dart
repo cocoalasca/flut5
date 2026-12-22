@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 
 /// A batch of filled rects that share one width, drawn in a single
 /// [Canvas.drawRawPoints] call: as thick lines, or squares as square points.
@@ -43,5 +44,13 @@ class RectRunRenderItem(
       return;
     }
     canvas.drawRawPoints(mode, points, strokePaint);
+  }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    final isAdded = mode == PointMode.points
+        ? mesh.addSquares(points, strokePaint.strokeWidth, strokePaint)
+        : mesh.addLines(points, strokePaint);
+    return isAdded ? 1 : 0;
   }
 }

@@ -7,6 +7,7 @@ import 'package:flut5/text/flut5_text_cache.dart';
 import '../../flut5_shadow.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 import '../flut5_wide_gamut.dart';
 
 /// Dynamic text in an item of its own: a label with no other text around it,
@@ -140,6 +141,10 @@ class TextDynamicRenderItem.of(
 
   @override
   bool get keepsCanvasTransform => true;
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) =>
+      _isPlain && text.isNotEmpty ? mesh.canvas.record(execute) : 0;
 
   @override
   void execute(Canvas canvas) {

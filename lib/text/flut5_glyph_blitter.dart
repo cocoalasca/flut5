@@ -956,6 +956,7 @@ final class Flut5GlyphAtlasBlitter._() {
   /// Draws [entry] through the platform's text renderer, each line's outline
   /// beneath its letters.
   void _paintNatively(Canvas canvas, Flut5TextDynamicEntry entry) {
+    if (canvas is Flut5MeshCanvas) return canvas.fail();
     final stroke = entry._strokePaint, fill = entry._fillPaint;
     if (stroke != null) {
       _nativeStroke

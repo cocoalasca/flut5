@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 
 /// A filled shape on a canvas that is scaled and turned for it alone.
 ///
@@ -59,5 +60,14 @@ class TurnedRenderItem(
     canvas.transform(matrix);
     shape.execute(canvas);
     canvas.restore();
+  }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    // Besides the shape, it saves turning the canvas and back.
+    mesh.enter(a, b, dx, dy);
+    final saves = shape.addToMesh(mesh);
+    mesh.leave();
+    return saves == 0 ? 0 : saves + 1;
   }
 }

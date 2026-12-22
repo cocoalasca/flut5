@@ -1,5 +1,7 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+
 import '../flut5_console.dart';
 
 /// The package's fragment shaders, loaded once per process.
@@ -13,6 +15,8 @@ abstract final class Flut5Shaders() {
   static Future<void>? _loading;
   static bool _loaded = false;
   static ui.FragmentProgram? _palette;
+  static ui.FragmentProgram? _shapes;
+  static ui.FragmentProgram? _sprites;
 
   /// Whether [load] has started and not finished yet.
   static bool get isLoading => _loading != null && !_loaded;
@@ -22,12 +26,30 @@ abstract final class Flut5Shaders() {
   /// the shader could not be loaded.
   static ui.FragmentProgram? get palette => _palette;
 
+  /// Draws the meshes of `Flut5ShapeMesh` — see `shaders/flut5_shapes.frag`.
+  /// Only loaded in browsers, and `null` until [load] completes.
+  static ui.FragmentProgram? get shapes => _shapes;
+
+  /// Like [shapes], for meshes with images and text in them — see
+  /// `shaders/flut5_sprites.frag`.
+  static ui.FragmentProgram? get sprites => _sprites;
+
+  /// Whether to load [shapes] and [sprites], or `null` to go by the platform.
+  /// Test seam, to be set before the first [load].
+  @visibleForTesting
+  static bool? debugLoadsShapes;
+
   /// Loads every shader. Safe to call any number of times; never throws — a
   /// shader that fails to load stays `null`, with a console warning.
   static Future<void> load() => _loading ??= _load();
 
   static Future<void> _load() async {
+    final drawsMeshes = debugLoadsShapes ?? kIsWeb;
+    final shapes = drawsMeshes ? _program('flut5_shapes.frag') : null;
+    final sprites = drawsMeshes ? _program('flut5_sprites.frag') : null;
     _palette = await _program('flut5_palette.frag');
+    _shapes = await shapes;
+    _sprites = await sprites;
     _loaded = true;
   }
 

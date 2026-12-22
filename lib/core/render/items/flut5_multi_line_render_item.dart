@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 import '../../flut5_shadow.dart';
 
 /// Renders multiple disconnected line segments in a single GPU call via
@@ -28,6 +29,10 @@ class MultiLineRenderItem(
     shadow?.paintLines(canvas, coords, linePaint);
     canvas.drawRawPoints(PointMode.lines, coords, linePaint);
   }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) =>
+      shadow == null && mesh.addLines(coords, linePaint) ? 1 : 0;
 }
 
 /// Axis-aligned bounds over a flat `(x, y)` [Float32List], or `null` when empty.

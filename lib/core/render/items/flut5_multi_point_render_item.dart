@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 import '../../flut5_shadow.dart';
 
 /// Renders multiple points in a single GPU call via [Canvas.drawRawPoints].
@@ -25,6 +26,16 @@ class MultiPointRenderItem(
     if (coords.isEmpty) return;
     shadow?.paintPoints(canvas, coords, pointPaint);
     canvas.drawRawPoints(PointMode.points, coords, pointPaint);
+  }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    if (shadow != null) return 0;
+    final width = pointPaint.strokeWidth;
+    final isAdded = pointPaint.strokeCap == StrokeCap.round
+        ? mesh.addCircles(coords, width / 2, pointPaint)
+        : mesh.addSquares(coords, width, pointPaint);
+    return isAdded ? 1 : 0;
   }
 }
 

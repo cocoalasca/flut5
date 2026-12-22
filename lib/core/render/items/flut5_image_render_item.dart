@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 import '../../flut5_shadow.dart';
 
 /// Blits [src] out of a decoded bitmap into [dst].
@@ -59,6 +60,13 @@ class ImageRenderItem({
 
   @override
   bool get keepsCanvasTransform => true;
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) {
+    if (shadow != null || !mesh.takesMode(blendMode)) return 0;
+    final color = tint?.toARGB32() ?? 0xFFFFFFFF;
+    return mesh.addImage(image, src, dst, color, filterQuality) ? 1 : 0;
+  }
 
   @override
   void execute(Canvas canvas) {

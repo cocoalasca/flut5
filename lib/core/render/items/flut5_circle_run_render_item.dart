@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
 
 /// A batch of filled circles that share one radius, drawn as round points in
 /// a single [Canvas.drawRawPoints] call.
@@ -41,6 +42,10 @@ class CircleRunRenderItem(
   void execute(Canvas canvas) {
     canvas.drawRawPoints(PointMode.points, centres, pointPaint);
   }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) =>
+      mesh.addCircles(centres, radius, pointPaint) ? 1 : 0;
 }
 
 /// The box of every circle in the run: the centres' box grown by [radius].
