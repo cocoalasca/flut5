@@ -69,6 +69,7 @@ const WORKLOAD_SCENARIOS = [
   'polylines_8000',
   'gradient_shapes_600',
   'counter_texts_500',
+  'trail_texts_400',
   'noise_grid_9000',
   'tinted_sprites_1500',
   'tile_map_2560',
@@ -88,11 +89,21 @@ const COMBINED_SCENARIOS = [
   'pixel_plasma_360',
   'varied_shapes_3000',
   'glow_particles_6000',
+  'trail_glow_2000',
+];
+
+// Sketches that have the library calculate a lot: vectors, rays, the outlines
+// of letters.
+const CALCULATION_SCENARIOS = [
+  'flock_300',
+  'ray_lights_5',
+  'letter_contours_120',
 ];
 
 // Seeded random sketches, only ever compared pixel by pixel.
 const FIDELITY_SCENARIOS = [
   'shape_kinds',
+  'trail_ghosts',
   ...['shapes', 'text', 'images', 'everything', 'containers']
     .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`)),
 ];
@@ -117,6 +128,7 @@ function parseArgs(argv) {
     diffDir: null,
     againstExact: false,
     displayHz: null,
+    vsync: false,
     pixelRatio: 2,
     params: {},
   };
@@ -133,6 +145,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--min-measured=')) opts.minMeasured = Number(arg.slice('--min-measured='.length));
     else if (arg === '--no-coi') opts.noCoi = true;
     else if (arg === '--headless') opts.headless = true;
+    else if (arg === '--vsync') opts.vsync = true;
     else if (arg.startsWith('--display-hz=')) opts.displayHz = Number(arg.slice('--display-hz='.length));
     // The browser's device pixel ratio. 2 is what every stored result uses.
     else if (arg.startsWith('--pixel-ratio=')) opts.pixelRatio = Number(arg.slice('--pixel-ratio='.length));
@@ -353,15 +366,17 @@ class CdpClient {
   }
 }
 
-async function launchChrome(cdpPort, { headless = false, pixelRatio = 2 } = {}) {
+async function launchChrome(cdpPort, { headless = false, pixelRatio = 2, vsync = false } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flut5-bench-chrome-'));
   const args = [
     `--user-data-dir=${userDataDir}`,
     `--remote-debugging-port=${cdpPort}`,
     '--window-size=1280,800',
     `--force-device-scale-factor=${pixelRatio}`,
-    '--disable-frame-rate-limit',
-    '--disable-gpu-vsync',
+    // Without a cap in the sketch, frames follow one another as fast as they
+    // can. A sketch held at 60 fps has to be timed on a display's clock: the
+    // browser would fill the gaps with frames of its own and hold it up.
+    ...(vsync ? [] : ['--disable-frame-rate-limit', '--disable-gpu-vsync']),
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-timer-throttling',
@@ -894,7 +909,7 @@ function medianRun(runs) {
 
 function scenariosFor(opts) {
   if (opts.scenarios) return opts.scenarios;
-  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS, ...COMBINED_SCENARIOS];
+  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS, ...COMBINED_SCENARIOS, ...CALCULATION_SCENARIOS];
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
   return comparesPixels ? [...scenes, ...FIDELITY_SCENARIOS] : scenes;
 }
@@ -935,7 +950,7 @@ async function runWebMode(mode, opts) {
     };
     const openBrowser = async () => {
       await closeBrowser();
-      chrome = await launchChrome(await getFreePort(), { headless: opts.headless, pixelRatio: opts.pixelRatio });
+      chrome = await launchChrome(await getFreePort(), { headless: opts.headless, pixelRatio: opts.pixelRatio, vsync: opts.vsync });
       cdp = new CdpClient(chrome.wsUrl);
       await cdp.connect();
       await cdp.send('Page.enable');

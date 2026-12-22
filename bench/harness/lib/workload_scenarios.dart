@@ -76,6 +76,16 @@ final List<BenchScenarioSpec> workloadScenarioCatalog = [
     create: () => GradientShapesBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'trail_texts_400',
+    title: 'Trail of 400 texts whose words and sizes change every frame',
+    category: 'workload',
+    seed: 37,
+    elementCount: 400,
+    isTrail: true,
+    captureSteps: _movingCaptureSteps,
+    create: () => TrailTextsBenchScenario(),
+  ),
+  BenchScenarioSpec(
     id: 'counter_texts_500',
     title: 'Counters: 500 numbers that change every frame, in 3 sizes',
     category: 'workload',
@@ -535,6 +545,48 @@ class CounterTextsBenchScenario({super.flut5}) extends BenchScenario {
       textSize(_sizes[i % _sizes.length]);
       text(
         '${(step * 7 + i * 131) % 100000}',
+        (i % columns) * columnWidth + 4,
+        24 + (i ~/ columns) * 26.0,
+      );
+    }
+  }
+}
+
+/// Text that never comes back: new words in new sizes and colours each frame,
+/// over a background that leaves a trail. Whatever is kept for a text is of no
+/// use a frame later, so this scene shows whether caches let go of it.
+class TrailTextsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _textCount = 400;
+
+  @override
+  String get id => 'trail_texts_400';
+
+  @override
+  int get seed => 37;
+
+  @override
+  int get elementCount => _textCount;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0x30101820));
+    noStroke();
+    textAlign(TextAlign.left);
+    const columns = 16;
+    final columnWidth = width / columns;
+    for (var i = 0; i < _textCount; i++) {
+      final turn = step * 0.61 + i * 2.7;
+      fill(
+        Color.fromARGB(
+          120 + (turn * 5).toInt() % 136,
+          90 + (turn * 3).toInt() % 166,
+          90 + (turn * 11).toInt() % 166,
+          90 + (turn * 7).toInt() % 166,
+        ),
+      );
+      textSize(10 + turn % 14);
+      text(
+        '${(step * 7919 + i * 131) % 1000000}',
         (i % columns) * columnWidth + 4,
         24 + (i ~/ columns) * 26.0,
       );

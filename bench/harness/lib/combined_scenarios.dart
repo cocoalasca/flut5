@@ -75,6 +75,26 @@ final List<BenchScenarioSpec> combinedScenarioCatalog = [
     create: () => GlowParticlesBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'trail_glow_2000',
+    title: 'Glow: 2,000 particles in ADD that fade away over black',
+    category: 'combined',
+    seed: 61,
+    elementCount: 2000,
+    isTrail: true,
+    captureSteps: const [30, 80, 130, 200],
+    create: () => TrailGlowBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'trail_ghosts',
+    title: 'What is left of a trail once nothing moves any more',
+    category: 'combined',
+    seed: 60,
+    elementCount: 40,
+    isTrail: true,
+    captureSteps: const [12, 40, 90, 180],
+    create: () => TrailGhostsBenchScenario(),
+  ),
+  BenchScenarioSpec(
     id: 'shape_kinds',
     title: 'Every kind of simple shape in many sizes, clear of each other',
     category: 'combined',
@@ -624,6 +644,101 @@ class GlowParticlesBenchScenario({super.flut5}) extends BenchScenario {
       );
     }
     blendMode(BlendMode.srcOver);
+  }
+}
+
+/// Particles that orbit and add up to light, with a line behind each fourth,
+/// over a black background that lets the last frames shine through: how most
+/// sketches with glowing trails are written.
+class TrailGlowBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _particleCount = 2000;
+
+  final List<double> _radii = [];
+  final List<double> _angles = [];
+  final List<double> _sizes = [];
+  final List<Color> _colours = [];
+
+  @override
+  String get id => 'trail_glow_2000';
+  @override
+  int get seed => 61;
+  @override
+  int get elementCount => _particleCount;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    for (final list in [_radii, _angles, _sizes, _colours]) {
+      list.clear();
+    }
+    for (var i = 0; i < _particleCount; i++) {
+      _radii.add(30 + math.sqrt(rng.nextDouble()) * 360);
+      _angles.add(rng.nextDouble() * math.pi * 2);
+      _sizes.add(2 + rng.nextDouble() * 9);
+      _colours.add(
+        HSVColor.fromAHSV(
+          0.15 + rng.nextDouble() * 0.4,
+          180 + rng.nextDouble() * 140,
+          0.8,
+          1,
+        ).toColor(),
+      );
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    blendMode(BLEND);
+    background(const Color(0x14000000));
+    blendMode(ADD);
+    for (var i = 0; i < _particleCount; i++) {
+      final angle = _angles[i] + step * 1.2 / _radii[i];
+      final x = width / 2 + math.cos(angle) * _radii[i] * 1.5;
+      final y = height / 2 + math.sin(angle) * _radii[i];
+      if (i % 4 == 0) {
+        stroke(_colours[i]);
+        strokeWeight(1.5);
+        line(x, y, x - math.sin(angle) * -14, y - math.cos(angle) * 14);
+      }
+      noStroke();
+      fill(_colours[i]);
+      circle(x, y, _sizes[i]);
+    }
+    blendMode(BLEND);
+  }
+}
+
+/// Dark and bright shapes that cross the canvas and are gone after 12 frames.
+/// From then on there is only the see-through background, which should cover
+/// them completely. A trail with too few bits per colour stops short of that
+/// and leaves ghosts.
+class TrailGhostsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _lastStep = 12;
+  static const List<Color> _colours = [
+    Color(0xFFFFFFFF),
+    Color(0xFF000000),
+    Color(0xFFE63946),
+    Color(0xFF2A9D8F),
+  ];
+
+  @override
+  String get id => 'trail_ghosts';
+  @override
+  int get seed => 60;
+  @override
+  int get elementCount => 40;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0x1AFAACDB));
+    if (step > _lastStep) return;
+    noStroke();
+    for (var i = 0; i < elementCount; i++) {
+      fill(_colours[i % _colours.length]);
+      final x = (i % 10 + 0.5) * width / 10 + step * 4;
+      final y = (i ~/ 10 + 0.5) * height / 4;
+      i.isEven ? circle(x, y, 70) : rect(x - 30, y - 30, 60, 60);
+    }
   }
 }
 

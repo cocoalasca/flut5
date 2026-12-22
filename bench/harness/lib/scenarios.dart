@@ -5,6 +5,7 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 
+import 'calculation_scenarios.dart';
 import 'combined_scenarios.dart';
 import 'feature_scenarios.dart';
 import 'fidelity_scenarios.dart';
@@ -219,6 +220,7 @@ BenchScenarioSpec? findBenchScenario(String id) {
       .followedBy(featureScenarioCatalog)
       .followedBy(workloadScenarioCatalog)
       .followedBy(combinedScenarioCatalog)
+      .followedBy(calculationScenarioCatalog)
       .followedBy(fidelityScenarioCatalog);
   for (final spec in catalog) {
     if (spec.id == id) return spec;
