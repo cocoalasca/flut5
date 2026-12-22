@@ -128,6 +128,37 @@ final List<BenchScenarioSpec> combinedScenarioCatalog = [
     create: () => ShapeKindsBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'still_shapes',
+    title: 'The same standing still, while other things come and go',
+    category: 'combined',
+    seed: 59,
+    elementCount: 760,
+    isTrail: false,
+    captureSteps: ShapesOverTimeBenchScenario.steps,
+    create: () => ShapesOverTimeBenchScenario(id: 'still_shapes'),
+  ),
+  BenchScenarioSpec(
+    id: 'still_shapes_trail',
+    title: 'The same standing still in a trail that has to change renderers',
+    category: 'combined',
+    seed: 59,
+    elementCount: 700,
+    isTrail: true,
+    captureSteps: StillTrailBenchScenario.steps,
+    create: () => StillTrailBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'drifting_shapes',
+    title: 'The same drifting by a fraction of a pixel per frame',
+    category: 'combined',
+    seed: 59,
+    elementCount: 700,
+    isTrail: false,
+    captureSteps: ShapesOverTimeBenchScenario.steps,
+    create: () =>
+        ShapesOverTimeBenchScenario(id: 'drifting_shapes', drift: 0.07),
+  ),
+  BenchScenarioSpec(
     id: 'constellation_450',
     title: 'Constellation: 450 dots, a line between any two that are close',
     category: 'combined',
@@ -790,6 +821,9 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
   static const int pages = 5;
   static const double _zoom = 8;
 
+  /// Runs before each shape, of which this is the [place]th.
+  void beforeShape(int place) {}
+
   void _drawPage(int page) {
     const cell = 36.0;
     final columns = width ~/ cell, rows = height ~/ cell;
@@ -800,6 +834,7 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
         final column = place % columns;
         place++;
         if (row < 0 || row >= rows) continue;
+        beforeShape(place);
         drawAt(
           i,
           (column + 0.5) * cell + i * 0.0137,
@@ -808,8 +843,8 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
       }
     }
 
-    noStroke();
     kind(60, (i, x, y) {
+      noStroke();
       fill(_colorOf(i));
       circle(x, y, 0.6 + i * 0.55);
     });
@@ -819,14 +854,14 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
       strokeWeight(const [0.5, 1.0, 1.5, 2.0][i % 4]);
       circle(x, y, 6 + i * 0.4);
     });
-    noFill();
     kind(60, (i, x, y) {
+      noFill();
       stroke(_colorOf(i));
       strokeWeight(2.5 + i * 0.1);
       circle(x, y, 12 + i * 0.22);
     });
-    noStroke();
     kind(60, (i, x, y) {
+      noStroke();
       fill(_colorOf(i));
       rect(x - 14, y - 14, 1 + i * 0.45, 28.4 - i * 0.44);
     });
@@ -923,5 +958,68 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
       fill(_colorOf(i, 0.5));
       circle(80.3 + i * 90, 310.6, 60.0 + i * 20);
     }
+  }
+}
+
+/// Every kind of simple shape for a few frames per page, to look for flicker:
+/// what stands still has to look the same in all of them.
+///
+/// Without a [drift], arcs in the lower right corner come and go between the
+/// shapes. They change which of them share a canvas call.
+class ShapesOverTimeBenchScenario({
+  super.flut5,
+  @override required final String id,
+
+  /// Units per frame.
+  final double drift = 0,
+}) extends ShapeKindsBenchScenario {
+  static const int framesPerPage = 12;
+  static final List<int> steps = [
+    for (var i = 0; i < ShapeKindsBenchScenario.pages * framesPerPage; i++) i,
+  ];
+
+  int _step = 0;
+
+  @override
+  void drawScenario(int step) {
+    _step = step;
+    background(const Color(0xFFFFFFFF));
+    push();
+    translate(step % framesPerPage * drift, step % framesPerPage * drift * 0.6);
+    _drawPage(step ~/ framesPerPage % ShapeKindsBenchScenario.pages);
+    pop();
+  }
+
+  @override
+  void beforeShape(int place) {
+    if (drift > 0 || (place * 37 + _step * 53) % 11 > 0) return;
+    noStroke();
+    fill(_colorOf(place));
+    arc(width - 9, height - 9, 12, 12, 0, 2 + _step % 3);
+  }
+}
+
+/// Every kind of simple shape standing still over a see-through background, to
+/// look for flicker. For three frames out of 40 an arc is drawn as well, which
+/// WebGL can't take, so the trail goes back and forth between its renderers.
+class StillTrailBenchScenario({super.flut5}) extends ShapeKindsBenchScenario {
+  static const int _framesPerPage = 160;
+  static final List<int> steps = [
+    for (var page = 0; page < ShapeKindsBenchScenario.pages; page++)
+      for (var frame = 76; frame < _framesPerPage; frame += 4)
+        page * _framesPerPage + frame,
+  ];
+
+  @override
+  String get id => 'still_shapes_trail';
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0x40FFFFFF));
+    _drawPage(step ~/ _framesPerPage % ShapeKindsBenchScenario.pages);
+    if (step % 40 >= 3) return;
+    noStroke();
+    fill(_colorOf(step));
+    arc(width - 9, height - 9, 12, 12, 0, 2);
   }
 }
