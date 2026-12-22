@@ -1,8 +1,11 @@
 import 'dart:math' as math;
 import 'dart:ui' show Canvas;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'flut5_blend_canvas.dart';
 import 'flut5_glyph_grid.dart';
+import 'flut5_mesh_balance.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shape_mesh.dart';
 import 'items/flut5_background_render_item.dart';
@@ -63,13 +66,50 @@ class Flut5MeshReplay() {
     bool Function(Flut5RenderItem item)? skips,
   }) {
     if (_isResting && --_framesToCount > 0) {
-      for (final item in items) {
-        if (skips != null && skips(item)) continue;
-        Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
-        item.execute(canvas);
-      }
+      _drawEach(canvas, items, skips);
       return;
     }
+    final balance = _balance;
+    if (balance == null || _isResting) {
+      _drawMeshes(canvas, items, pixelRatio, skips);
+      return;
+    }
+    _stopwatch
+      ..reset()
+      ..start();
+    if (balance.usesMeshes) {
+      _drawMeshes(canvas, items, pixelRatio, skips);
+    } else {
+      _drawEach(canvas, items, skips);
+    }
+    balance.addReplay((_stopwatch..stop()).elapsedMicroseconds / 1000);
+  }
+
+  final Flut5MeshBalance? _balance = debugBalance ?? Flut5MeshBalance.ofPage;
+  final Stopwatch _stopwatch = Stopwatch();
+
+  /// Stands in for the page's in tests.
+  @visibleForTesting
+  static Flut5MeshBalance? debugBalance;
+
+  void _drawEach(
+    Canvas canvas,
+    List<Flut5RenderItem> items,
+    bool Function(Flut5RenderItem item)? skips,
+  ) {
+    for (final item in items) {
+      if (skips != null && skips(item)) continue;
+      Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
+      item.execute(canvas);
+    }
+  }
+
+  void _drawMeshes(
+    Canvas canvas,
+    List<Flut5RenderItem> items,
+    double pixelRatio,
+    bool Function(Flut5RenderItem item)? skips,
+  ) {
     _savedCalls = 0;
     _wastedCalls = 0;
     _refusals = 0;

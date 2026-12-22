@@ -12,6 +12,8 @@
   turns. They share drawing calls now, still in the order they were drawn. That
   goes for `BLEND`, `ADD` and `SCREEN`, and for `MULTIPLY` over an opaque
   background. The edges of circles, lines and points are smoother than before.
+  With `--wasm`, a sketch that is busy computing goes without that where it
+  would take the app's thread longer.
 * Trails are much faster in the browser and look better. Sketches of simple
   shapes, images and text over a see-through background keep their trail on the
   GPU, at the full resolution of the screen and with 16 bits per colour, so
