@@ -65,6 +65,16 @@ final List<BenchScenarioSpec> combinedScenarioCatalog = [
     create: () => VariedShapesBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'varied_multiply_3000',
+    title: 'Overprint: the 3,000 varied shapes in MULTIPLY',
+    category: 'combined',
+    seed: 58,
+    elementCount: 3000,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => VariedShapesBenchScenario(mode: BlendMode.multiply),
+  ),
+  BenchScenarioSpec(
     id: 'glow_particles_6000',
     title: 'Glow (6,000 see-through circles that add up)',
     category: 'combined',
@@ -549,9 +559,14 @@ class PixelPlasmaBenchScenario({super.flut5}) extends BenchScenario {
 
 /// Shapes with nothing in common: colour, opacity, size, turn and outline are
 /// all their own.
-class VariedShapesBenchScenario({super.flut5}) extends BenchScenario {
+class VariedShapesBenchScenario({
+  final BlendMode mode = BlendMode.srcOver,
+  super.flut5,
+}) extends BenchScenario {
   @override
-  String get id => 'varied_shapes_3000';
+  String get id => mode == BlendMode.multiply
+      ? 'varied_multiply_3000'
+      : 'varied_shapes_3000';
   @override
   int get seed => 58;
   @override
@@ -576,6 +591,7 @@ class VariedShapesBenchScenario({super.flut5}) extends BenchScenario {
   @override
   void drawScenario(int step) {
     background(const Color(0xFFF4F1EA));
+    blendMode(mode);
     for (var i = 0; i < _count; i++) {
       final at = i * 5;
       final x = _numbers[at] * width, y = _numbers[at + 1] * height;

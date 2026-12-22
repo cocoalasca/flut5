@@ -88,6 +88,7 @@ const COMBINED_SCENARIOS = [
   'clipped_cards_300',
   'pixel_plasma_360',
   'varied_shapes_3000',
+  'varied_multiply_3000',
   'glow_particles_6000',
   'trail_glow_2000',
 ];

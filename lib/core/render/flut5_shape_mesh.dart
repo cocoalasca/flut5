@@ -181,15 +181,22 @@ class Flut5ShapeMesh({
     return _lastStrokeIsPlain && takesMode(_lastStrokeMode);
   }
 
+  /// Whether the canvas multiplies by one triangle after the other, see
+  /// [Flut5BlendCanvas.multipliesInOneCall].
+  bool canMultiply = false;
+
   /// Whether the mesh can take something that blends with [mode]: the same as
   /// what is in it, or if it is empty, one of those the GPU does by itself, one
   /// triangle after the other. In them a pixel that is half covered changes by
   /// half as much.
+  ///
+  /// [BlendMode.multiply] is one of them only if [canMultiply].
   bool takesMode(BlendMode mode) {
     if (mode == _part.mode && !_part.isClosed) return true;
     if (mode != BlendMode.srcOver &&
         mode != BlendMode.plus &&
-        mode != BlendMode.screen) {
+        mode != BlendMode.screen &&
+        !(mode == BlendMode.multiply && canMultiply)) {
       return false;
     }
     if (isEmpty) {

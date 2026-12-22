@@ -9,8 +9,9 @@
   figure, in native apps also shapes in `SCREEN`.
 * Much faster in the browser: sketches where every shape has a colour, an
   opacity or an outline of its own, or where shapes, images and text take
-  turns. They share drawing calls now, still in the order they were drawn. The
-  edges of circles, lines and points are smoother than before.
+  turns. They share drawing calls now, still in the order they were drawn. That
+  goes for `BLEND`, `ADD` and `SCREEN`, and for `MULTIPLY` over an opaque
+  background. The edges of circles, lines and points are smoother than before.
 * Trails are much faster in the browser and look better. Sketches of simple
   shapes, images and text over a see-through background keep their trail on the
   GPU, at the full resolution of the screen and with 16 bits per colour, so

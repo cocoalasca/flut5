@@ -192,6 +192,10 @@ class Flut5BlendCanvas._(
     return true;
   }
 
+  /// Whether [_multiply] takes one call, in which the GPU multiplies by one
+  /// thing after the other.
+  bool get multipliesInOneCall => !_isImpeller && _backdrop.isCovered;
+
   /// `s + d - sd` is `d(1 - s) + s`. Skia has the GPU do that by itself. On a
   /// canvas that isn't opaque the opacity would come out wrong, and Impeller
   /// would draw the [_complement] of an image with rough edges and a line
@@ -491,8 +495,12 @@ class Flut5BlendCanvas._(
       _canvas.drawParagraph(paragraph, offset);
 
   @override
-  void drawVertices(ui.Vertices vertices, BlendMode blendMode, Paint paint) =>
-      _canvas.drawVertices(vertices, blendMode, paint);
+  void drawVertices(ui.Vertices vertices, BlendMode blendMode, Paint paint) {
+    void draw(Paint paint) => _canvas.drawVertices(vertices, blendMode, paint);
+    // Impeller filters the shader's colours before it blends those of the
+    // corners with them.
+    _isImpeller ? draw(paint) : _draw(paint, draw);
+  }
 
   @override
   void drawAtlas(

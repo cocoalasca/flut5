@@ -521,6 +521,31 @@ void main() {
       await _expectSamePicture(scene);
     });
 
+    test('MULTIPLY takes one call on what is known to be opaque', () async {
+      _Scene scene({required bool hasHole}) => (e) {
+        e.background(const Color(0xFFE8E0D0));
+        if (hasHole) {
+          e.blendMode(BlendMode.dstOut);
+          e.circle(100, 100, 60);
+        }
+        e.blendMode(BlendMode.multiply);
+        for (var i = 0; i < 60; i++) {
+          e.fill(_colorOf(i, alpha: 0.2 + i % 5 * 0.2));
+          e.stroke(_colorOf(i + 7, alpha: 0.4));
+          e.strokeWeight(1 + i % 4);
+          e.circle(40 + i * 37 % 240 + 0.3, 40 + i * 53 % 160 + 0.6, 38);
+        }
+      };
+
+      final calls = _calls(scene(hasHole: false));
+      expect(calls.where((call) => call != #drawColor), [#drawVertices]);
+      await _expectSamePicture(scene(hasHole: false));
+
+      // Elsewhere it takes two calls for each shape.
+      expect(_calls(scene(hasHole: true)), isNot(contains(#drawVertices)));
+      await _expectSamePicture(scene(hasHole: true));
+    });
+
     test('shapes between others with a slow blend mode are taken', () async {
       void scene(Flut5Engine e) {
         circles(e, 40);
@@ -536,7 +561,7 @@ void main() {
 
     test('other blend modes, gradients and blurs are left out', () {
       final special = <String, _Scene>{
-        'blend mode': (e) => e.blendMode(BlendMode.multiply),
+        'blend mode': (e) => e.blendMode(BlendMode.darken),
         'blur': (e) => e.blur(3),
         'shadow': (e) => e.shadow(2, 2, 4, const Color(0xFF000000)),
       };

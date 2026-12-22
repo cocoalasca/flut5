@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show Canvas;
 
+import 'flut5_blend_canvas.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shape_mesh.dart';
@@ -149,7 +150,9 @@ class Flut5MeshReplay() {
     var restEnd = start;
     var restCalls = 0;
     var isPlaced = false;
-    _mesh.clear();
+    _mesh
+      ..clear()
+      ..canMultiply = canvas is Flut5BlendCanvas && canvas.multipliesInOneCall;
     var at = start;
     for (; toStart != null && at < items.length; at++) {
       final item = items[at];
