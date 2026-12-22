@@ -289,11 +289,11 @@ void main() {
     }
 
     test('has the sketch wait while two questions are open', () async {
-      add(5);
+      add(3);
       expect(answers, isEmpty);
       add(1);
       expect(answers, hasLength(1));
-      add(5);
+      add(3);
       expect(fence.wait(afterNext: false), Duration.zero);
       // The next snapshot brings the second question.
       expect(fence.wait(afterNext: true), longest);
@@ -301,7 +301,8 @@ void main() {
       add(1);
       expect(answers, hasLength(2));
       expect(fence.wait(afterNext: false), longest);
-      expect(fence.isFull, isTrue);
+      // Twelve in a row overflow the worker's stack while a page starts.
+      expect(fence.isFull, isTrue, reason: 'Eight are enough.');
 
       answers.first.complete();
       await pumpEventQueue();
@@ -311,7 +312,7 @@ void main() {
     });
 
     test('goes on without a worker that stays silent', () {
-      add(12);
+      add(8);
       now = 1500;
       expect(fence.wait(afterNext: false), const Duration(milliseconds: 500));
       now = 2100;
@@ -321,7 +322,7 @@ void main() {
     });
 
     test('takes a failure for an answer', () async {
-      add(12);
+      add(8);
       answers.first.completeError(StateError('lost'));
       await pumpEventQueue();
       expect(wakes, 1);
@@ -329,7 +330,7 @@ void main() {
     });
 
     test('leaves out the questions about a trail that is over', () async {
-      add(12);
+      add(8);
       fence.reset();
       expect(fence.wait(afterNext: false), Duration.zero);
       expect(fence.isFull, isFalse);
@@ -339,7 +340,7 @@ void main() {
       await pumpEventQueue();
       expect(wakes, 0);
 
-      add(12);
+      add(8);
       expect(answers, hasLength(4));
       expect(fence.isFull, isTrue);
     });

@@ -27,13 +27,15 @@ class Flut5TrailFence(
 }) {
   /// Snapshots per question. To answer, the worker waits for the GPU and
   /// resizes the canvas it draws on.
-  static const int _snapshotsPerQuestion = 6;
+  static const int _snapshotsPerQuestion = 4;
 
   /// Questions that may be open before the sketch has to wait.
   static const int _mostOpen = 2;
 
-  /// Snapshots that may be drawn one inside the other. The stack of the worker
-  /// is full at about twenty.
+  /// Snapshots that may be drawn one inside the other. More overflow the stack
+  /// of the worker: about twenty, but only twelve while a page starts, when the
+  /// GPU's programs are still being compiled on top of them. What lies next to
+  /// the stack is overwritten then, and the page freezes or stays empty.
   static const int _mostUndrawn = _snapshotsPerQuestion * _mostOpen;
 
   /// Milliseconds a sketch waits for a worker that doesn't answer.

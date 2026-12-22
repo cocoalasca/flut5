@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart'
 /// Other engines turn the picture into pixels once. skwasm keeps it, with
 /// everything it draws, for as long as the image lives. An image drawn into a
 /// picture that becomes the next image then makes a chain, and replaying a
-/// chain of about twenty overflows the 64 KB stack of skwasm's render worker:
+/// chain of twelve to twenty overflows the 64 KB stack of skwasm's render worker:
 /// it dies, and nothing is drawn from then on. So never let a chain grow.
 bool get pictureImagesReplay => debugPictureImagesReplay ?? kIsWasm;
 
