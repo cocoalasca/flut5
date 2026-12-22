@@ -270,6 +270,10 @@ Future<void> _show(
   ),
 );
 
+/// Impeller doesn't hand out the pixels of a snapshot during a widget test, for
+/// a trail to go on from. It never has to: only browsers have a surface.
+final bool _readsNoSnapshots = ui.ImageFilter.isShaderFilterSupported;
+
 /// Lets what was asked for in the last frame arrive.
 Future<void> _wait(WidgetTester tester) => tester.runAsync(
   () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -485,7 +489,7 @@ void main() {
     await frames([second], 60);
     expect(surface.frameCount, greaterThan(drawnForOne));
     await tester.pumpWidget(const SizedBox());
-  });
+  }, skip: _readsNoSnapshots);
 
   testWidgets('A sketch it could not draw never asks for it', (tester) async {
     setView(tester);
