@@ -392,6 +392,16 @@ void main() {
       expect(chained.pixels, plain.pixels);
     });
 
+    test('does so on a clock too coarse to time a frame', () async {
+      final size = _sizeAt(1);
+      final chained = await _store(
+        300,
+        size: size,
+        chain: Flut5TrailChain(onCaughtUp: () {}, clock: () => 0),
+      );
+      expect(chained.restarts, 1);
+    });
+
     test('does so earlier when the frames draw a lot of new images', () async {
       final size = _sizeAt(1);
       final plain = await _store(60, size: size);

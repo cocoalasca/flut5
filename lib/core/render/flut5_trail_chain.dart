@@ -13,7 +13,12 @@ import 'flut5_trail_fence.dart';
 /// draw it link by link, so the sketch may have to [wait]. And the chain holds
 /// on to everything the sketch has drawn, so from time to time it starts over
 /// from a copy in plain pixels.
-class Flut5TrailChain({required final void Function() _onCaughtUp}) {
+class Flut5TrailChain({
+  required final void Function() _onCaughtUp,
+
+  /// The time in milliseconds, for tests.
+  final double Function()? _clock,
+}) {
   /// Links after which the chain starts over. Letting go of about a thousand
   /// at once overflows the stack.
   static const int _mostLinks = 256;
@@ -32,7 +37,10 @@ class Flut5TrailChain({required final void Function() _onCaughtUp}) {
   /// the trail was copied.
   static const double _catchUpBudget = 30;
 
-  late final Flut5TrailFence _fence = Flut5TrailFence(_onCaughtUp);
+  late final Flut5TrailFence _fence = Flut5TrailFence(
+    _onCaughtUp,
+    clock: _clock,
+  );
   Flut5TrailCopy? _copy;
   int _links = 0;
 
@@ -125,7 +133,8 @@ class Flut5TrailChain({required final void Function() _onCaughtUp}) {
   int _stripsFor(int pixels) {
     final most = math.max(1, pixels ~/ _pixelsPerStrip);
     final frameMs = _fence.frameMs;
-    if (frameMs == null) return most;
+    // Some browsers only count whole milliseconds, so it can be 0.
+    if (frameMs == null || frameMs <= _catchUpBudget / most) return most;
     return (_catchUpBudget / frameMs).floor().clamp(1, most);
   }
 }
