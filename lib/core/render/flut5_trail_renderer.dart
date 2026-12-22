@@ -87,9 +87,26 @@ class Flut5TrailRenderer(
   /// The [Flut5Engine.frameSnapshotEpoch] the kept frames belong to.
   int _epoch = -1;
 
-  /// Whether nothing behind the canvas shines through the trail: `setup()`
-  /// covered it, and nothing has been taken away since.
+  /// Whether nothing behind the canvas shines through the trail: `setup()` or
+  /// enough see-through backgrounds covered it, and nothing has been taken away
+  /// since.
   bool _isOpaque = false;
+
+  /// Whether it is once the frame before this one is part of it.
+  bool _becomesOpaque = false;
+
+  /// How much the backgrounds so far let through, were their colours exact.
+  double _transparency = 1;
+
+  /// Less than this doesn't change any colour.
+  static const double _leastTransparency = 1 / 512;
+
+  /// Stored with 8 bits per colour, a trail never gets quite opaque: at some
+  /// point a background adds less than half a step. What is missing is filled
+  /// in over this many frames, a part of it in each, so that nothing jumps.
+  static const int _framesToFill = 32;
+  static const int _firstShare = 8;
+  int _filledFrames = 0;
 
   /// How many frames share a snapshot on CanvasKit, and whether it is being
   /// told how long they take.
@@ -134,6 +151,7 @@ class Flut5TrailRenderer(
     );
     picture.dispose();
     _followEpoch();
+    _forgetCover();
     _isOpaque = queue.hasOpaqueFullCanvasBackground && !_clearsPixels;
   }
 
@@ -173,7 +191,10 @@ class Flut5TrailRenderer(
     _framesWithoutTrail = 0;
     _engine.noteFrameSnapshotShown(false);
     if (_clearsPixels || _engine.frameSnapshotLogicalSize != size) {
-      _isOpaque = false;
+      _forgetCover();
+    } else if (_becomesOpaque) {
+      _becomesOpaque = false;
+      _isOpaque = true;
     }
     if (queue.hasOpaqueFullCanvasBackground) _dropKeptFrames();
     if (_engine.useLayeredTrails) {
@@ -184,13 +205,15 @@ class Flut5TrailRenderer(
 
     // Recorded once, in logical pixels, for the screen and for the snapshot.
     // Text then lands on the same pixel grid in both.
-    final frame = _record(
-      size,
-      (canvas) => queue.execute(canvas, isOpaque: _isOpaque),
-    );
+    final filling = _fillingFor(queue);
+    final frame = _record(size, (canvas) {
+      queue.execute(canvas, isOpaque: _isOpaque);
+      if (filling != null) canvas.drawRect(Offset.zero & size, filling);
+    });
     final showsTrail = !queue.hasOpaqueFullCanvasBackground;
     if (_canShowSnapshot(size, fit)) {
       _unstoredFrames.add(frame);
+      _noteCover(queue, isFilled: filling != null);
       _engine.noteFramesPerSnapshot(1);
       if (_storeSnapshot(size, keepsOldOne: showsTrail, isShown: true)) {
         _showSnapshot(canvas, size, frame: fit == .full ? null : frame);
@@ -213,6 +236,7 @@ class Flut5TrailRenderer(
       return;
     }
     _unstoredFrames.add(frame);
+    _noteCover(queue, isFilled: filling != null);
     if (isStoring || _unstoredFrames.length < framesPerSnapshot) {
       _engine.noteTrailBatchPending(true);
       return;
@@ -228,6 +252,49 @@ class Flut5TrailRenderer(
     final pixelRatio = _engine.devicePixelRatio;
     return Flut5SnapshotSize.current(_engine, size).matches(size, pixelRatio) &&
         Flut5SnapshotSize.best(_engine, size).matches(size, pixelRatio);
+  }
+
+  // ── What shines through ───────────────────────────────────────────────
+
+  /// Takes into account that a frame has become part of the trail.
+  void _noteCover(Flut5RenderQueue queue, {required bool isFilled}) {
+    if (_isOpaque || _clearsPixels) return;
+    if (queue.hasOpaqueFullCanvasBackground) {
+      _becomesOpaque = true;
+      return;
+    }
+    _transparency *= 1 - (queue.trailFadeColor?.a ?? 0);
+    // WebGL keeps enough bits for it to get there by itself.
+    if (isOnGpu && _transparency <= _leastTransparency ||
+        isFilled && ++_filledFrames == _framesToFill) {
+      _becomesOpaque = true;
+    }
+  }
+
+  void _forgetCover() {
+    _isOpaque = _becomesOpaque = false;
+    _transparency = 1;
+    _filledFrames = 0;
+  }
+
+  /// What to put behind the trail and the frame of [queue], to make up for what
+  /// its 8 bits have left out: the colour of the background.
+  ///
+  /// Only for blend modes that would mix with what is behind the canvas. They
+  /// would have every frame drawn twice, on the screen and for the trail.
+  Paint? _fillingFor(Flut5RenderQueue queue) {
+    if (!_mixesWithPage ||
+        _clearsPixels ||
+        _transparency > _leastTransparency) {
+      return null;
+    }
+    final color = queue.trailFadeColor;
+    if (color == null) return null;
+    // An eighth of what is missing at first, then a seventh and so on.
+    final framesLeft = _framesToFill - _filledFrames;
+    return Paint()
+      ..color = color.withValues(alpha: 1 / math.min(framesLeft, _firstShare))
+      ..blendMode = BlendMode.dstOver;
   }
 
   // ── On the GPU ────────────────────────────────────────────────────────
@@ -251,6 +318,7 @@ class Flut5TrailRenderer(
       trail.noteFrameEnded();
       return false;
     }
+    _noteCover(queue, isFilled: false);
 
     // What a frame draws past the edges of its canvas isn't in the trail.
     final reachesOut = fit != .full && trail.newFrameReachesOut;
@@ -728,7 +796,7 @@ class Flut5TrailRenderer(
     final epoch = _engine.frameSnapshotEpoch;
     if (_epoch == epoch) return;
     _epoch = epoch;
-    _isOpaque = false;
+    _forgetCover();
     _dropKeptFrames();
     _chain?.restart();
     _gpuTrail?.end();

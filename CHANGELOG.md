@@ -15,6 +15,8 @@
   shapes, images and text over a see-through background keep their trail on the
   GPU, at the full resolution of the screen and with 16 bits per colour, so
   hardly anything of it stays behind for good.
+* Glowing trails, drawn in `ADD`, `SCREEN` or `MULTIPLY` over a see-through
+  background, are drawn once per frame instead of twice, on every platform.
 * Many new letters at once, like words that change their size, no longer
   freeze the browser for a moment. All glyphs that are new in a frame are
   rasterized together.

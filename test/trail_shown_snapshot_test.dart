@@ -54,6 +54,9 @@ class _TrailSketch({
   }
 }
 
+Widget _onWhite(Widget canvas) =>
+    ColoredBox(color: const Color(0xFFFFFFFF), child: canvas);
+
 Widget _app(
   Flut5Sketch sketch,
   GlobalKey key, {
@@ -88,6 +91,14 @@ Future<GlobalKey> _run(
   }
   expect(sketch.flut5.frameCount, frames);
   return key;
+}
+
+/// The colour values of [screen] at [position], in logical pixels.
+Uint8List _pixelAt(Uint8List screen, Offset position) {
+  final column = (position.dx * _pixelRatio).toInt();
+  final row = (position.dy * _pixelRatio).toInt();
+  final start = (row * (_view.width * _pixelRatio).toInt() + column) * 4;
+  return screen.sublist(start, start + 4);
 }
 
 Future<Uint8List> _screen(WidgetTester tester, GlobalKey key) async {
@@ -254,6 +265,52 @@ void main() {
         expect(
           _largestDifference(await _screen(tester, key), reference),
           lessThanOrEqualTo(1),
+          reason: '$blend',
+        );
+      }
+    });
+
+    testWidgets('mixes colours once backgrounds have covered the page', (
+      tester,
+    ) async {
+      setView(tester);
+      const frames = 120;
+      // Left of everything that is drawn.
+      const besideShapes = Offset(1, 50);
+      for (final blend in const [
+        BlendMode.plus,
+        BlendMode.multiply,
+        BlendMode.screen,
+      ]) {
+        final covered = _TrailSketch(blend: blend, opaqueSetup: true);
+        final reference = await _screen(
+          tester,
+          await _run(tester, covered, frames: frames, place: _onWhite),
+        );
+
+        final sketch = _TrailSketch(blend: blend);
+        final key = await _run(tester, sketch, frames: 40, place: _onWhite);
+        expect(sketch.flut5.isFrameSnapshotShown, isFalse, reason: '$blend');
+        var before = _pixelAt(await _screen(tester, key), besideShapes);
+        for (var frame = 40; frame < frames; frame++) {
+          sketch.redraw();
+          await tester.pump(const Duration(milliseconds: 16));
+          final pixel = _pixelAt(await _screen(tester, key), besideShapes);
+          for (var channel = 0; channel < 4; channel++) {
+            expect(
+              (pixel[channel] - before[channel]).abs(),
+              lessThanOrEqualTo(1),
+              reason: '$blend jumps in frame $frame',
+            );
+          }
+          before = pixel;
+        }
+        expect(sketch.flut5.isFrameSnapshotShown, isTrue, reason: '$blend');
+        // With 8 bits a colour stops up to 4 short of the background, here from
+        // below and in the reference from above.
+        expect(
+          _largestDifference(await _screen(tester, key), reference),
+          lessThanOrEqualTo(8 + _oneSample),
           reason: '$blend',
         );
       }
