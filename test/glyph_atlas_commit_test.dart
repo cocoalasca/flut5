@@ -2,6 +2,8 @@
 // * all that come in together are made in one image, and drawn from there;
 // * once it is worth it they move to a page of the atlas, between two frames
 //   and without their empty margins;
+// * the image they were made in is freed then, and comes back as it was if it
+//   is needed again;
 // * rasters that queued sprites still need outlive their eviction;
 // * on engines whose images replay their pictures, a page never holds the one
 //   before it;
@@ -550,8 +552,150 @@ void main() {
     });
   });
 
+  group('The image glyphs were made in', () {
+    Future<Uint8List> bytesOf(ui.Image image) async =>
+        (await image.toByteData())!.buffer.asUint8List();
+
+    /// Goes on drawing [sketch] for [frames] frames.
+    void drawFor(int frames, void Function(Flut5Engine e) sketch) {
+      for (var i = 0; i < frames; i++) {
+        paint(sketch);
+        cache.finishFrame();
+      }
+    }
+
+    /// Draws the letters a to h until only their page is left.
+    Future<void> leaveOnlyThePage() async {
+      paint(drawPagesFull);
+      await moveToPages();
+      drawFor(120, drawPagesFull);
+      expect(cache.atlasSheetCount, 0);
+    }
+
+    void sketch(Flut5Engine e) => e
+      ..textDynamic('abcdefgh', 12, 12)
+      ..push()
+      ..translate(200, 60)
+      ..rotate(0.4)
+      ..textDynamic('hgfedcba', 0, 0)
+      ..pop();
+
+    test('goes once all of them are on a page', () async {
+      paint(drawPagesFull);
+      final image = glyph('a', 20).image;
+      await moveToPages();
+      expect(image.debugDisposed, isFalse);
+      final before = await pixelsOf(sketch);
+
+      drawFor(120, drawPagesFull);
+      expect(image.debugDisposed, isTrue);
+      expect(cache.atlasSheetCount, 0);
+      final after = await pixelsOf(sketch);
+      expect(before.any((byte) => byte != 255), isTrue);
+      expect(worstDifference(before, after), 0);
+      expect(cache.atlasSheetCount, 0);
+    });
+
+    test('stays while one of them is on no page', () async {
+      const small = 10.0, tooBig = 172.0;
+      void drawSmall(Flut5Engine e) {
+        e.textSize(small);
+        drawPagesFull(e);
+      }
+
+      paint((e) {
+        drawSmall(e);
+        e
+          ..textSize(tooBig)
+          ..textDynamic('Z', 10, 10);
+      });
+      final image = glyph('a', small).image;
+      expect(glyph('Z', tooBig).image, same(image));
+      await moveToPages();
+      drawFor(120, drawSmall);
+      expect(cache.atlasSlotFor(glyph('Z', tooBig)), isNull);
+      expect(pageOf('a', small), isNotNull);
+      expect(image.debugDisposed, isFalse);
+    });
+
+    test('is made again as it was when it is needed', () async {
+      paint(drawPagesFull);
+      final before = await bytesOf(glyph('a', 20).image);
+      await moveToPages();
+      drawFor(120, drawPagesFull);
+      expect(cache.atlasSheetCount, 0);
+
+      final again = glyph('a', 20).image;
+      expect(cache.atlasSheetCount, 1);
+      final after = await bytesOf(again);
+      expect(before.any((byte) => byte != 0), isTrue);
+      expect(after, before);
+    });
+
+    test('is kept longer after it was needed again', () async {
+      await leaveOnlyThePage();
+      final again = glyph('a', 20).image;
+      drawFor(90, drawPagesFull);
+      expect(again.debugDisposed, isFalse);
+      drawFor(90, drawPagesFull);
+      expect(again.debugDisposed, isTrue);
+    });
+
+    test('is there for a shadow that comes later', () async {
+      void shadowed(Flut5Engine e) => e
+        ..shadow(3, 3, 4, const Color(0xFF000000))
+        ..textDynamic('abcdefgh', 12, 12);
+
+      final expected = await pixelsOf(shadowed);
+      cache.clear();
+      await leaveOnlyThePage();
+      final late = await pixelsOf(shadowed);
+      expect(expected.any((byte) => byte != 255), isTrue);
+      expect(worstDifference(expected, late), lessThanOrEqualTo(2));
+    });
+
+    test('is not needed to start a page over', () async {
+      await leaveOnlyThePage();
+      void few(Flut5Engine e) => drawOften(e, 'ab');
+      final before = await pixelsOf((e) => e.textDynamic('ab', 12, 12));
+      final slot = cache.atlasSlotFor(glyph('a', 20))!;
+
+      final timeout = cache.timeoutFrames;
+      addTearDown(() => cache.timeoutFrames = timeout);
+      cache.timeoutFrames = 2;
+      drawFor(4, few);
+      expect(slot.isValid, isFalse);
+      expect(pageOf('a', 20), isNotNull);
+      expect(cache.atlasSheetCount, 0);
+      final after = await pixelsOf((e) => e.textDynamic('ab', 12, 12));
+      expect(before.any((byte) => byte != 255), isTrue);
+      expect(worstDifference(before, after), lessThanOrEqualTo(2));
+    });
+  });
+
   group('Where images replay their pictures', () {
     setUp(() => debugPictureImagesReplay = true);
+
+    test('sheets stay with their glyphs, and go with them', () async {
+      paint(drawPagesFull);
+      final image = glyph('a', 20).image;
+      await moveToPages();
+      for (var i = 0; i < 120; i++) {
+        paint(drawPagesFull);
+        cache.finishFrame();
+      }
+      expect(image.debugDisposed, isFalse);
+      expect(cache.atlasSheetCount, 1);
+
+      final timeout = cache.timeoutFrames;
+      addTearDown(() => cache.timeoutFrames = timeout);
+      cache.timeoutFrames = 2;
+      for (var i = 0; i < 40; i++) {
+        cache.finishFrame();
+      }
+      expect(image.debugDisposed, isTrue);
+      expect(cache.atlasSheetCount, 0);
+    });
 
     /// Whether any pixel of [slot] is set on its page.
     Future<bool> isInkAt(Flut5GlyphAtlasSlot slot) async {

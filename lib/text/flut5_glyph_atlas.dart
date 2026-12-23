@@ -78,6 +78,20 @@ abstract class _Raster(
     _sheet._lose();
   }
 
+  /// The part that isn't empty, on its sheet.
+  Rect get _inkRect => Rect.fromLTWH(
+    (_sheetX + _inkLeft).toDouble(),
+    (_sheetY + _inkTop).toDouble(),
+    _inkWidth.toDouble(),
+    _inkHeight.toDouble(),
+  );
+
+  /// Whether a page has been drawn with it.
+  bool get _isOnPage {
+    final slot = _pageSlot;
+    return slot != null && identical(slot, _atlasSlot) && slot.isValid;
+  }
+
   /// Finds the part that isn't empty in [bytes], the pixels of its sheet,
   /// [stride] of them in a row.
   void _findInk(Uint8List bytes, int stride) {
@@ -141,13 +155,30 @@ abstract class _SpriteImage() {
 /// on CanvasKit, which waits for the GPU and copies the pixels back each time,
 /// 0.65 ms. So a raster is only given its place here, and the sheet is drawn
 /// when the first one on it is needed, with all that were added by then.
+///
+/// Once all of them are on pages of the atlas, its image is only a copy that
+/// takes memory, and most of it is empty. So [_letGoIfIdle] lets go of it, and
+/// it is made from the pages if it is needed again.
 final class _RasterSheet({required final bool _isShared}) extends _SpriteImage {
   static const int _side = 1024;
   static const int _gutter = Flut5GlyphAtlasPage.gutter;
 
-  /// The rasters on it, until their ink has been looked for.
-  List<_Raster> _rasters = [];
+  /// The rasters on it. Those that are disposed of go now and then.
+  final List<_Raster> _rasters = [];
   int _living = 0;
+
+  /// Whether the pages hold what was on [image].
+  bool _isOnPages = false;
+
+  /// Whether nothing has asked for [image] since the last look at it.
+  bool _isIdle = false;
+
+  /// The last frame that asked for [image], and how many have to go by without
+  /// that until it is let go.
+  int _usedFrame = 0;
+  int _framesToKeep = _firstFramesToKeep;
+  static const int _firstFramesToKeep = 60;
+  static const int _mostFramesToKeep = 3840;
   int _cursorX = 0;
   int _cursorY = 0;
   int _rowHeight = 0;
@@ -156,7 +187,7 @@ final class _RasterSheet({required final bool _isShared}) extends _SpriteImage {
   /// Gives [raster] a place. Whether there was one: the first gets it however
   /// big it is.
   bool _add(_Raster raster) {
-    if (image != null) return false;
+    if (image != null || _isOnPages) return false;
     final w = raster._pixelWidth, h = raster._pixelHeight;
     if (_rasters.isNotEmpty) {
       if (_cursorX + w > _side) {
@@ -180,7 +211,65 @@ final class _RasterSheet({required final bool _isShared}) extends _SpriteImage {
   }
 
   @override
-  ui.Image _made() => image ??= _draw();
+  ui.Image _made() {
+    final cache = Flut5TextCache.instance;
+    _usedFrame = cache._frame;
+    if (_isIdle) {
+      _isIdle = false;
+      _framesToKeep = math.min(_framesToKeep * 2, _mostFramesToKeep);
+    }
+    final made = image;
+    if (made != null) return made;
+    cache._atlas._sheets.add(this);
+    return image = _isOnPages ? _drawFromPages() : _draw();
+  }
+
+  /// Whether it has no image, or only one that is disposed of.
+  bool get _isGone => image == null || _living == 0;
+
+  /// Lets go of the image if nobody needs it: it hasn't been asked for in a
+  /// while, and all that is on it is on pages too.
+  ///
+  /// Not where a page goes on drawing from it, see [pictureImagesReplay].
+  void _letGoIfIdle(int frame) {
+    if (_isGone || _isIdle || frame - _usedFrame < _framesToKeep) return;
+    _rasters.removeWhere((raster) => raster._isDisposed);
+    if (!_rasters.every((raster) => raster._isOnPage)) return;
+    _isIdle = true;
+    if (pictureImagesReplay) return;
+    image?.dispose();
+    image = null;
+    _isOnPages = true;
+  }
+
+  /// Makes the image again if it was let go, before the pages that have its
+  /// pixels go.
+  void _restore() {
+    if (_isOnPages) _made();
+  }
+
+  /// The image as it was. Around the ink, which the pages have, it was empty.
+  ui.Image _drawFromPages() {
+    _isOnPages = false;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    for (final raster in _rasters) {
+      if (raster._isDisposed) continue;
+      final slot = raster._pageSlot!;
+      canvas.drawImageRect(
+        slot.page!.image!,
+        slot._rect,
+        raster._inkRect,
+        _GlyphAtlas._copyPaint,
+      );
+    }
+    final picture = recorder.endRecording();
+    try {
+      return Flut5PictureImages.make(picture, width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
 
   ui.Image _draw() {
     final recorder = ui.PictureRecorder();
@@ -253,8 +342,7 @@ class Flut5GlyphAtlasPage() extends _SpriteImage {
   /// The slots whose pixels [image] doesn't hold yet.
   final List<Flut5GlyphAtlasSlot> _waitingSlots = [];
 
-  /// The slots whose pixels it does hold. Kept only where a page is drawn
-  /// from scratch each time — see [pictureImagesReplay].
+  /// The slots whose pixels it does hold.
   final List<Flut5GlyphAtlasSlot> _drawnSlots = [];
 
   // Sprites only come from a page once it has been drawn.
@@ -387,6 +475,8 @@ class Flut5GlyphAtlasSlot._(
     return source is Flut5GlyphAtlasPage ? source : null;
   }
 
+  Rect get _rect => Rect.fromLTRB(_left, _top, _right, _bottom);
+
   double get left => _left;
   double get top => _top;
   double get right => _right;
@@ -400,6 +490,10 @@ class Flut5GlyphAtlasSlot._(
 
   /// Set when its raster is gone: there is nothing left to put on the page.
   bool _isDead = false;
+
+  /// The slot on an older page that has its pixels, until this one's page is
+  /// drawn.
+  Flut5GlyphAtlasSlot? _movedFrom;
 }
 
 /// Keeps rasters in few images, so that text takes few calls to draw.
@@ -446,6 +540,12 @@ final class _GlyphAtlas() {
   bool _limitWarned = false;
   bool _needsCompaction = false;
   int _lastRebuildFrame = 0;
+
+  /// The sheets that have an image, and some that had one.
+  final List<_RasterSheet> _sheets = [];
+
+  /// How many frames go by from one look for sheets nobody needs to the next.
+  static const int _framesBetweenLooks = 30;
 
   /// The sheets new rasters go on. A shadow's silhouette is drawn from the
   /// image of its glyph, so it can't be in the same one.
@@ -511,8 +611,10 @@ final class _GlyphAtlas() {
 
   /// Takes care of the pages once a frame has been drawn.
   void endFrame() {
-    if (_cache._cache.isEmpty && _pages.isNotEmpty || _needsCompaction) {
+    if (_cache._cache.isEmpty && _pages.isNotEmpty) {
       clear();
+    } else if (_needsCompaction) {
+      _compact();
     }
     if (_newcomers.isNotEmpty) {
       _reserveRoom();
@@ -521,6 +623,15 @@ final class _GlyphAtlas() {
     _drawPagesIfWorthIt();
     _growIfFilled();
     _runsFromSheets = 0;
+    if (_cache._frame % _framesBetweenLooks == 0) _letGoOfSheets();
+  }
+
+  /// Frees the images of sheets nobody needs.
+  void _letGoOfSheets() {
+    for (final sheet in _sheets) {
+      sheet._letGoIfIdle(_cache._frame);
+    }
+    _sheets.removeWhere((sheet) => sheet._isGone);
   }
 
   /// Reserves room on the pages for the newcomers whose ink is known.
@@ -574,7 +685,6 @@ final class _GlyphAtlas() {
         raster._inkIsKnown = true;
       }
     }
-    sheet._rasters = const [];
   }
 
   /// Draws the pages that rasters are waiting for, if that costs no more than
@@ -610,14 +720,14 @@ final class _GlyphAtlas() {
       Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
     );
     final previous = page.image;
+    page._drawnSlots.removeWhere((slot) => slot._isDead);
     if (pictureImagesReplay) {
-      page._drawnSlots.removeWhere((slot) => slot._isDead);
       _drawSlots(canvas, page._drawnSlots);
-      page._drawnSlots.addAll(page._waitingSlots);
     } else if (previous != null) {
       canvas.drawImage(previous, Offset.zero, _copyPaint);
     }
     _drawSlots(canvas, page._waitingSlots);
+    page._drawnSlots.addAll(page._waitingSlots);
     final picture = recorder.endRecording();
     page.image = Flut5PictureImages.make(picture, width, height);
     picture.dispose();
@@ -632,17 +742,23 @@ final class _GlyphAtlas() {
     for (final slot in slots) {
       if (slot._isDead) continue;
       final raster = slot._raster;
-      canvas.drawImageRect(
-        raster.image,
-        Rect.fromLTWH(
-          (raster._sheetX + raster._inkLeft).toDouble(),
-          (raster._sheetY + raster._inkTop).toDouble(),
-          raster._inkWidth.toDouble(),
-          raster._inkHeight.toDouble(),
-        ),
-        Rect.fromLTRB(slot._left, slot._top, slot._right, slot._bottom),
-        _copyPaint,
-      );
+      final from = slot._movedFrom;
+      if (from == null) {
+        canvas.drawImageRect(
+          raster.image,
+          raster._inkRect,
+          slot._rect,
+          _copyPaint,
+        );
+      } else {
+        canvas.drawImageRect(
+          from.page!.image!,
+          from._rect,
+          slot._rect,
+          _copyPaint,
+        );
+        slot._movedFrom = null;
+      }
       raster._atlasSlot = slot;
     }
   }
@@ -741,24 +857,66 @@ final class _GlyphAtlas() {
     }
   }
 
-  /// Drops every page; glyphs are packed again as they are next drawn.
-  /// Pictures already recorded hold on to the images they draw.
-  void clear() {
-    for (final page in _pages) {
-      page.image?.dispose();
-      page.image = null;
-      page._waitingSlots.clear();
-      page._drawnSlots.clear();
-    }
+  /// Moves the glyphs there still are to new pages, without the room of those
+  /// that are gone.
+  void _compact() {
+    // There a page would go on holding the one it was drawn from.
+    if (pictureImagesReplay) return clear();
+    final old = _pages.toList();
     _pages.clear();
     _needsCompaction = false;
     _generation++;
+    final withoutRoom = <_Raster>[];
+    for (final page in old) {
+      for (final slot in page._drawnSlots) {
+        if (slot._isDead) continue;
+        final raster = slot._raster;
+        if (_reserve(raster)) {
+          raster._pageSlot!._movedFrom = slot;
+        } else {
+          withoutRoom.add(raster);
+        }
+      }
+    }
+    for (final page in _pages) {
+      _drawPage(page);
+    }
+    for (final raster in withoutRoom) {
+      raster._sheet._restore();
+    }
+    // Those still waiting are on their sheets, and go on a page as they are
+    // next drawn.
+    old.forEach(_dropPage);
+  }
+
+  /// Drops every page; glyphs are packed again as they are next drawn.
+  /// Pictures already recorded hold on to the images they draw.
+  void clear() {
+    // Their sheets have to be there again for that.
+    for (final page in _pages) {
+      for (final slot in page._drawnSlots) {
+        if (!slot._isDead) slot._raster._sheet._restore();
+      }
+    }
+    _pages
+      ..forEach(_dropPage)
+      ..clear();
+    _needsCompaction = false;
+    _generation++;
+  }
+
+  static void _dropPage(Flut5GlyphAtlasPage page) {
+    page.image?.dispose();
+    page.image = null;
+    page._waitingSlots.clear();
+    page._drawnSlots.clear();
   }
 
   /// Forgets about every raster: they have all been disposed of.
   void reset() {
     clear();
     _newcomers.clear();
+    _sheets.clear();
     _glyphSheet = _RasterSheet(isShared: true);
     _shadowSheet = _RasterSheet(isShared: true);
     _spritesFromSheets = 0;

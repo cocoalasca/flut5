@@ -783,6 +783,10 @@ class Flut5TextCache._() {
   /// Number of live pages currently allocated in the glyph atlas.
   int get atlasPageCount => _atlas._pages.length;
 
+  /// Number of images that new glyphs were made in and that are still there.
+  int get atlasSheetCount =>
+      _atlas._sheets.where((sheet) => !sheet._isGone).length;
+
   /// Where sprites of [glyph] come from: its place on a page of the atlas or,
   /// until it has one, on the sheet it was made on. `null` when it is too big
   /// for a page, and draws on its own.
