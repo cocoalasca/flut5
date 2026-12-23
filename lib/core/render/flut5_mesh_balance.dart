@@ -45,8 +45,10 @@ class Flut5MeshBalance() {
   static const double _leastMs = 0.5;
   static const double _leastShare = 0.1;
 
-  /// Comparisons to decide by, one per window: each makes its frame longer.
+  /// Comparisons to decide by, and frames from one to the next: each makes its
+  /// frame longer. More apart, a busy sketch would start slower than it has to.
   static const int _comparisonsNeeded = 3;
+  static const int _framesBetweenComparisons = 4;
 
   /// Windows between two decisions, at first and at most.
   static const int _firstRest = 20;
@@ -64,6 +66,11 @@ class Flut5MeshBalance() {
   /// nobody sees it, for [addComparison].
   bool get wantsComparison => _wantsComparison;
   bool _wantsComparison = false;
+
+  /// Frames until it compares again, or 0 if it doesn't.
+  int _framesToComparison = 0;
+
+  bool get _isComparing => _wantsComparison || _framesToComparison > 0;
 
   /// Milliseconds that the same queue took with meshes and without.
   final List<double> _meshMs = [];
@@ -100,6 +107,9 @@ class Flut5MeshBalance() {
   /// go into meshes.
   void addReplay(double ms) {
     if (_replayMs.length < framesPerWindow) _replayMs.add(ms);
+    if (_framesToComparison > 0 && --_framesToComparison == 0) {
+      _wantsComparison = true;
+    }
   }
 
   /// Notes how long the same queue took both ways.
@@ -107,6 +117,11 @@ class Flut5MeshBalance() {
     _wantsComparison = false;
     _meshMs.add(meshMs);
     _callsMs.add(callsMs);
+    if (_meshMs.length < _comparisonsNeeded) {
+      _framesToComparison = _framesBetweenComparisons;
+    } else {
+      _decide();
+    }
   }
 
   /// Notes how long each thread worked on a frame.
@@ -144,18 +159,16 @@ class Flut5MeshBalance() {
         isDrawingSlower ||
         replay <= _leastMs) {
       _forgetComparisons();
-    } else if (_meshMs.length < _comparisonsNeeded) {
+    } else if (!_isComparing) {
+      _drawingBefore = drawing;
       _wantsComparison = true;
-    } else {
-      _decide(drawing);
     }
   }
 
-  void _decide(double drawing) {
+  void _decide() {
     final mesh = _middleOf(_meshMs);
     if (_middleOf(_callsMs) < mesh * (1 - _leastShare)) {
       _replayBefore = mesh;
-      _drawingBefore = drawing;
       _goTo(usesMeshes: false);
     } else {
       _rest();
@@ -178,10 +191,13 @@ class Flut5MeshBalance() {
   void _goTo({required bool usesMeshes}) {
     _usesMeshes = usesMeshes;
     _leftOut = _framesToLeaveOut;
+    _appMs.clear();
+    _drawingMs.clear();
   }
 
   void _forgetComparisons() {
     _wantsComparison = false;
+    _framesToComparison = 0;
     _meshMs.clear();
     _callsMs.clear();
   }

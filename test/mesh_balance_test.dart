@@ -35,11 +35,11 @@ class _Load({
           appMs: sketchMs + replayMs,
           drawingMs: usesMeshes ? drawingWithMeshes : drawingWithCalls,
         );
-      if (balance.usesMeshes != usesMeshes) changes++;
       if (balance.wantsComparison) {
         comparisons++;
         balance.addComparison(meshMs: meshMs, callsMs: callsMs);
       }
+      if (balance.usesMeshes != usesMeshes) changes++;
     }
     return changes;
   }
@@ -59,7 +59,8 @@ void main() {
       drawingWithCalls: 8,
     );
     expect(balance.usesMeshes, isTrue);
-    expect(busy.run(balance, windows: 6), 1);
+    // Soon: until then the sketch runs slower than it has to.
+    expect(busy.run(balance, windows: 2), 1);
     expect(balance.usesMeshes, isFalse);
     expect(busy.run(balance, windows: 100), 0, reason: 'It stays that way.');
   });
