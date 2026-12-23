@@ -30,7 +30,29 @@ abstract final class Flut5ImageHandles() {
   /// Records that a render queue is about to paint [image]. Every hold is
   /// matched by one [release] when that queue is cleared.
   static void hold(ui.Image image) {
-    _holdCounts[image] = (_holdCounts[image] ?? 0) + 1;
+    final count = _holdCounts[image];
+    if (count == null) {
+      _holdCounts[image] = 1;
+      _watched?[image] = image.width * image.height * 4;
+    } else {
+      _holdCounts[image] = count + 1;
+    }
+  }
+
+  /// The bytes of each image held since [startWatching], while it watches.
+  static Map<ui.Image, int>? _watched;
+
+  /// Starts to look at which images are drawn.
+  static void startWatching() => _watched = Map.identity();
+
+  /// Stops that, and returns the bytes of those that are still there.
+  static int stopWatching() {
+    var bytes = 0;
+    for (final imageBytes in _watched?.values ?? const <int>[]) {
+      bytes += imageBytes;
+    }
+    _watched = null;
+    return bytes;
   }
 
   /// Drops one hold on [image], disposing it if its owner already let it go
@@ -50,6 +72,7 @@ abstract final class Flut5ImageHandles() {
   static void _disposeWithCopies(ui.Image image) {
     ImageAtlasRenderItem.evictPadded(image);
     Flut5ImageShadows.evict(image);
+    _watched?.remove(image);
     image.dispose();
   }
 

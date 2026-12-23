@@ -37,25 +37,54 @@ abstract final class Flut5PictureImages() {
   static int get bytesMade => _bytesMade;
   static int _bytesMade = 0;
 
-  /// An image of [width] × [height] pixels of what [picture] draws.
-  static ui.Image make(ui.Picture picture, int width, int height) {
+  /// An image of [width] × [height] pixels of what [picture] draws. Pass the
+  /// image it draws [from] if that may be one of these too.
+  static ui.Image make(
+    ui.Picture picture,
+    int width,
+    int height, {
+    ui.Image? from,
+  }) {
     if (pictureImagesReplay) {
       _bytesMade += picture.approximateBytesUsed + width * height * 4;
     }
-    return noteMade(picture.toImageSync(width, height));
+    return noteMade(picture.toImageSync(width, height), from: from);
   }
 
   /// Remembers that [image] was made from a picture, and returns it.
-  static ui.Image noteMade(ui.Image image) {
-    if (kIsWeb) _made[image] = true;
+  static ui.Image noteMade(ui.Image image, {ui.Image? from}) {
+    if (kIsWeb || pictureImagesReplay) {
+      final links = 1 + (from == null ? 0 : _made[from] ?? 0);
+      _made[image] = links;
+      if (links > _safeLinks) _mayHaveLongChains = true;
+    }
     return image;
   }
 
-  static final Expando<bool> _made = Expando();
+  /// How many pictures are replayed for an image: its own, that of an image it
+  /// draws, and so on.
+  static final Expando<int> _made = Expando();
+
+  /// Links up to which a chain can be replayed on the stack there is, with a
+  /// lot to spare.
+  static const int _safeLinks = 4;
+
+  /// Whether there has been an image that may be at the end of a long chain.
+  ///
+  /// Such an image can only be drawn while the GPU still has its pixels, or
+  /// those of the one before. So nothing may free them then.
+  static bool get mayHaveLongChains => _mayHaveLongChains;
+  static bool _mayHaveLongChains = false;
+
+  /// Notes that an image has come from outside. It may be made in any way.
+  static void noteForeign() => _mayHaveLongChains = true;
+
+  @visibleForTesting
+  static void debugForgetChains() => _mayHaveLongChains = false;
 
   /// Whether [image] is one of these. In a browser, the pixels of others may
   /// not be premultiplied when they are read: it has decoded those itself.
-  static bool isMade(ui.Image image) => _made[image] ?? false;
+  static bool isMade(ui.Image image) => _made[image] != null;
 
   /// Images up to this many pixels take about as long to make as tiny ones.
   static const int _smallImage = 1 << 14;

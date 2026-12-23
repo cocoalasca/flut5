@@ -143,6 +143,7 @@ abstract class _SpriteImage() {
   ui.Image? image;
   int width = 0;
   int height = 0;
+  int get _bytes => width * height * 4;
 
   /// [image], made first if it hasn't been.
   ui.Image _made();
@@ -230,12 +231,14 @@ final class _RasterSheet({required final bool _isShared}) extends _SpriteImage {
   /// Lets go of the image if nobody needs it: it hasn't been asked for in a
   /// while, and all that is on it is on pages too.
   ///
-  /// Not where a page goes on drawing from it, see [pictureImagesReplay].
+  /// Not where a page goes on drawing from it, see [pictureImagesReplay]. There
+  /// only the GPU can do without its pixels.
   void _letGoIfIdle(int frame) {
     if (_isGone || _isIdle || frame - _usedFrame < _framesToKeep) return;
     _rasters.removeWhere((raster) => raster._isDisposed);
     if (!_rasters.every((raster) => raster._isOnPage)) return;
     _isIdle = true;
+    Flut5SkiaCache.noteUnused(_bytes);
     if (pictureImagesReplay) return;
     image?.dispose();
     image = null;
@@ -303,7 +306,9 @@ final class _RasterSheet({required final bool _isShared}) extends _SpriteImage {
 
   /// Takes a raster off it, and frees the image with the last.
   void _lose() {
-    if (--_living == 0) image?.dispose();
+    if (--_living > 0) return;
+    if (image != null && !_isIdle) Flut5SkiaCache.noteUnused(_bytes);
+    image?.dispose();
   }
 }
 
@@ -732,7 +737,10 @@ final class _GlyphAtlas() {
     page.image = Flut5PictureImages.make(picture, width, height);
     picture.dispose();
     // Pictures already recorded hold on to the image they draw.
-    previous?.dispose();
+    if (previous != null) {
+      previous.dispose();
+      Flut5SkiaCache.noteUnused(page._bytes);
+    }
     page.width = width;
     page.height = height;
     page._waitingSlots.clear();
@@ -906,7 +914,10 @@ final class _GlyphAtlas() {
   }
 
   static void _dropPage(Flut5GlyphAtlasPage page) {
-    page.image?.dispose();
+    if (page.image case final image?) {
+      image.dispose();
+      Flut5SkiaCache.noteUnused(page._bytes);
+    }
     page.image = null;
     page._waitingSlots.clear();
     page._drawnSlots.clear();

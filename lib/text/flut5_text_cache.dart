@@ -18,6 +18,7 @@ import '../core/render/flut5_mesh_canvas.dart';
 import '../core/render/flut5_overlap_index.dart';
 import '../core/render/flut5_paint_bounds.dart';
 import '../core/render/flut5_picture_images.dart';
+import '../core/render/flut5_skia_cache.dart';
 
 part 'flut5_glyph_atlas.dart';
 part 'flut5_glyph_blitter.dart';
@@ -782,6 +783,21 @@ class Flut5TextCache._() {
 
   /// Number of live pages currently allocated in the glyph atlas.
   int get atlasPageCount => _atlas._pages.length;
+
+  /// The bytes of the images text is drawn from: those of new glyphs and of
+  /// text that stays the same and, [withPages], the pages of the atlas.
+  int gpuBytesInUse({required bool withPages}) {
+    var bytes = 0;
+    for (final sheet in _atlas._sheets) {
+      if (!sheet._isGone && !sheet._isIdle) bytes += sheet._bytes;
+    }
+    if (withPages) {
+      for (final page in _atlas._pages) {
+        bytes += page._bytes;
+      }
+    }
+    return bytes;
+  }
 
   /// Number of images that new glyphs were made in and that are still there.
   int get atlasSheetCount =>

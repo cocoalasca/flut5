@@ -44,6 +44,13 @@ class Flut5TrailChain({
   Flut5TrailCopy? _copy;
   int _links = 0;
 
+  /// The chains of all sketches that have links.
+  static final Set<Flut5TrailChain> _going = Set.identity();
+
+  /// Whether there is one. Its last image can only be drawn while the GPU still
+  /// has its pixels: there are too many links to replay at once.
+  static bool get isAnyGoing => _going.isNotEmpty;
+
   /// What the chain holds on to, and how much of it a copy replaces.
   int _bytes = 0;
   int _copiedBytes = 0;
@@ -61,6 +68,7 @@ class Flut5TrailChain({
   /// Starts over: the next snapshot draws none of those before it.
   void restart() {
     _dropCopy();
+    _going.remove(this);
     _links = 0;
     _bytes = 0;
     _imageBytesMade = Flut5PictureImages.bytesMade;
@@ -92,6 +100,7 @@ class Flut5TrailChain({
   /// whether it keeps the frames, to dispose of them later.
   bool add(ui.Image snapshot, List<ui.Picture> frames) {
     _links++;
+    _going.add(this);
     for (final frame in frames) {
       _bytes += frame.approximateBytesUsed;
     }
@@ -113,7 +122,10 @@ class Flut5TrailChain({
     return true;
   }
 
-  void dispose() => _dropCopy();
+  void dispose() {
+    _dropCopy();
+    _going.remove(this);
+  }
 
   void _startCopy(ui.Image snapshot) {
     _copiedBytes = _bytes;

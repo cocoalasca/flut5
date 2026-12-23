@@ -89,7 +89,16 @@ class Flut5Image._(
     ui.Image image, {
     String source = '<ui.Image>',
     bool transparentBorder = false,
-  }) : this._(image, source, hasTransparentBorder: transparentBorder);
+  }) : this._(
+         _fromOutside(image),
+         source,
+         hasTransparentBorder: transparentBorder,
+       );
+
+  static ui.Image _fromOutside(ui.Image image) {
+    Flut5PictureImages.noteForeign();
+    return image;
+  }
 
   /// A blank, fully transparent [width]×[height] image whose [pixels] are
   /// ready to edit straight away. The engine's `createImage()` forwards here.
@@ -121,13 +130,14 @@ class Flut5Image._(
   static ui.Image _paintBitmap(
     int width,
     int height,
-    void Function(Canvas canvas)? paint,
-  ) {
+    void Function(Canvas canvas)? paint, {
+    ui.Image? from,
+  }) {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     paint?.call(canvas);
     final picture = recorder.endRecording();
-    final bitmap = Flut5PictureImages.make(picture, width, height);
+    final bitmap = Flut5PictureImages.make(picture, width, height, from: from);
     picture.dispose();
     return bitmap;
   }
@@ -687,7 +697,12 @@ class Flut5Image._(
       _resamplePaint,
     );
     final picture = recorder.endRecording();
-    final resized = Flut5PictureImages.make(picture, targetW, targetH);
+    final resized = Flut5PictureImages.make(
+      picture,
+      targetW,
+      targetH,
+      from: _image,
+    );
     picture.dispose();
     // The CPU copy was the old size and can't be resampled to match the GPU
     // result exactly — drop it; `loadPixels()` reads the new bitmap.
@@ -777,6 +792,7 @@ class Flut5Image._(
               inside.shift(Offset(-region.left, -region.top)),
               _copyPaint,
             ),
+      from: original,
     );
     final regionImage = Flut5Image._(bitmap, label);
     if (inside.width <= 0 || inside.height <= 0) {

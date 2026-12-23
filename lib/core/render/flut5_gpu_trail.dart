@@ -36,8 +36,11 @@ class Flut5GpuTrail({
   Flut5TrailSurface? _surface;
 
   /// Whether the surface holds the trail, but for frames that wait.
-  bool get isRunning => _isRunning;
-  bool _isRunning = false;
+  bool get isRunning => _running.contains(this);
+
+  /// Those of all sketches that are.
+  static final Set<Flut5GpuTrail> _running = Set.identity();
+  static bool get isAnyRunning => _running.isNotEmpty;
 
   // ── Starting and stopping ─────────────────────────────────────────────
 
@@ -110,7 +113,7 @@ class Flut5GpuTrail({
     required Flut5SnapshotSize pixels,
   }) {
     _dropFrames();
-    _isRunning = true;
+    _running.add(this);
     _isHeavy = false;
     _framesOfOtherWeight = 0;
     _delays = 0;
@@ -130,16 +133,16 @@ class Flut5GpuTrail({
 
   /// Whether the canvas has become another one, which ends the trail here.
   bool isOfOtherSize(ui.Size size, Flut5SnapshotSize pixels) =>
-      _isRunning &&
+      isRunning &&
       (size != _size || pixels.width != _width || pixels.height != _height);
 
   /// Leaves the surface. The trail has to go on from the last picture, with the
   /// frames that came after it. The next try is after a while, or as soon as
   /// everything is there that it [isMissing].
   void stop({bool isMissing = false}) {
-    if (!_isRunning) return;
+    if (!isRunning) return;
     if (_drawnFrames > _steadyFrames) _pause = _firstPause;
-    _isRunning = false;
+    _running.remove(this);
     _dropFrames();
     if (!isMissing) _rest();
   }
@@ -151,14 +154,14 @@ class Flut5GpuTrail({
 
   /// Ends the trail. The next one may [start] right away.
   void end() {
-    if (!_isRunning) return;
-    _isRunning = false;
+    if (!isRunning) return;
+    _running.remove(this);
     _dropFrames();
   }
 
   /// Gives the surface back, for another sketch.
   void dispose() {
-    _isRunning = false;
+    _running.remove(this);
     _dropFrames();
     _images.clear();
     _bytes = 0;
