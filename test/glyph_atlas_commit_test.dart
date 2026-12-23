@@ -92,6 +92,10 @@ void main() {
     return worst;
   }
 
+  /// How far upright text from images of different sizes may differ. The
+  /// software GPU of `flutter test --enable-impeller` is the least exact.
+  final mostRounding = ui.ImageFilter.isShaderFilterSupported ? 6 : 2;
+
   /// Draws [text] often enough to have its page redrawn.
   void drawOften(Flut5Engine e, String text) {
     for (var i = 0; i < 300 ~/ text.length; i++) {
@@ -274,7 +278,7 @@ void main() {
       expect(pageOf('X', 20), isNotNull);
       expect(
         worstDifference(mixed, await pixelsOf(sketch)),
-        lessThanOrEqualTo(2),
+        lessThanOrEqualTo(mostRounding),
       );
     });
 
@@ -305,6 +309,45 @@ void main() {
         image = now;
       }
       expect(redraws, inInclusiveRange(1, 2));
+    });
+
+    test('leave little of their page empty', () async {
+      const letters = 'abcdefghijklmnopqrstuvwxyz';
+      const sizes = [44.0, 12.0, 36.0, 20.0, 28.0];
+      // Large and small ones take turns.
+      void sketch(Flut5Engine e) {
+        for (var i = 0; i < 1000; i++) {
+          e
+            ..textSize(sizes[i % sizes.length])
+            ..textDynamic(letters[i % letters.length], 10, 10);
+        }
+      }
+
+      for (var i = 0; i < 20; i++) {
+        paint(sketch);
+        await endFrame();
+      }
+      var ink = 0.0;
+      final pages = <Flut5GlyphAtlasPage>{};
+      final places = <Rect>[];
+      for (final size in sizes) {
+        for (final letter in letters.split('')) {
+          final slot = cache.atlasSlotFor(glyph(letter, size))!;
+          final place = Rect.fromLTRB(
+            slot.left,
+            slot.top,
+            slot.right,
+            slot.bottom,
+          );
+          expect(slot.page, isNotNull, reason: '$letter $size');
+          expect(places.any(place.overlaps), isFalse);
+          places.add(place);
+          pages.add(slot.page!);
+          ink += place.width * place.height;
+        }
+      }
+      final page = pages.single;
+      expect(ink / (page.width * page.height), greaterThan(0.6));
     });
 
     test('take the place of those no longer in use', () async {
@@ -551,6 +594,63 @@ void main() {
       expect(coverOf(squeezed), rectMoreOrLessEquals(whole, epsilon: 0.001));
     });
   });
+
+  for (final replays in [false, true]) {
+    test('Text looks the same whatever happens to its pages'
+        '${replays ? ', where images replay their pictures' : ''}', () async {
+      debugPictureImagesReplay = replays;
+      const letters = 'abcdefghijklmnopqrstuvwxyz';
+      // Some share letters and sizes, so parts of a page stay in use.
+      void drawSketch(Flut5Engine e, int number) {
+        final random = math.Random(number);
+        if (number % 3 == 0) e.shadow(2, 2, 3, const Color(0xFF884400));
+        for (var i = 0; i < 24; i++) {
+          final first = random.nextInt(20);
+          e
+            ..textSize(const [12.0, 18.0, 26.0, 40.0][random.nextInt(4)])
+            ..textDynamic(
+              letters.substring(first, first + 1 + random.nextInt(5)),
+              280 * random.nextDouble(),
+              90 * random.nextDouble(),
+            );
+        }
+      }
+
+      const sketchCount = 12;
+      final expected = <Uint8List>[];
+      for (var number = 0; number < sketchCount; number++) {
+        cache.clear();
+        expected.add(await pixelsOf((e) => drawSketch(e, number)));
+        expect(expected.last.any((byte) => byte != 255), isTrue);
+      }
+
+      cache.clear();
+      final timeout = cache.timeoutFrames;
+      addTearDown(() => cache.timeoutFrames = timeout);
+      cache.timeoutFrames = 40;
+      final random = math.Random(5);
+      final pages = <ui.Image>{};
+      for (var round = 0; round < 40; round++) {
+        final number = random.nextInt(sketchCount);
+        final frames = 5 + random.nextInt(60);
+        for (var frame = 0; frame < frames; frame++) {
+          paint((e) => drawSketch(e, number));
+          cache.finishFrame();
+          if (frame % 8 == 0) await endFrame();
+        }
+        final now = await pixelsOf((e) => drawSketch(e, number));
+        expect(
+          worstDifference(now, expected[number]),
+          lessThanOrEqualTo(mostRounding),
+          reason: 'round $round, sketch $number',
+        );
+        final page = cache.atlasPage(0)?.image;
+        if (page != null) pages.add(page);
+      }
+      // They have been drawn again and again meanwhile.
+      expect(pages.length, greaterThan(5));
+    });
+  }
 
   group('The image glyphs were made in', () {
     Future<Uint8List> bytesOf(ui.Image image) async =>

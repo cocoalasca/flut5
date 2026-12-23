@@ -784,6 +784,10 @@ class Flut5TextCache._() {
   /// Number of live pages currently allocated in the glyph atlas.
   int get atlasPageCount => _atlas._pages.length;
 
+  /// Page [index] of the atlas, or `null` if there are fewer.
+  Flut5GlyphAtlasPage? atlasPage(int index) =>
+      index < _atlas._pages.length ? _atlas._pages[index] : null;
+
   /// The bytes of the images text is drawn from: those of new glyphs and of
   /// text that stays the same and, [withPages], the pages of the atlas.
   int gpuBytesInUse({required bool withPages}) {

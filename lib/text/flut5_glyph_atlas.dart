@@ -89,7 +89,7 @@ abstract class _Raster(
   /// Whether a page has been drawn with it.
   bool get _isOnPage {
     final slot = _pageSlot;
-    return slot != null && identical(slot, _atlasSlot) && slot.isValid;
+    return slot != null && slot._isDrawn && slot.isValid;
   }
 
   /// Finds the part that isn't empty in [bytes], the pixels of its sheet,
@@ -337,6 +337,10 @@ class Flut5GlyphAtlasPage() extends _SpriteImage {
   bool _expanded = false;
   final List<_AtlasShelf> _shelves = [];
   int _rightStripY = gutter;
+
+  /// The part filled in rows, before there are shelves next to it and below.
+  int _rowsWidth = compactExtent;
+  int _rowsHeight = compactExtent;
   int _compactDoneY = compactExtent;
   int _bottomStripY = compactExtent + gutter;
   int _maxUsedX = gutter;
@@ -360,31 +364,44 @@ class Flut5GlyphAtlasPage() extends _SpriteImage {
     _extentFor(math.max(_maxUsedY, height)),
   );
 
-  static int _extentFor(int minSize) {
-    int size = 256;
-    while (size < minSize && size < maxExtent) {
-      size <<= 1;
-    }
-    return size;
+  static const int _extentStep = 128;
+  static const int _minExtent = 256;
+  static const int _leastPixels = _minExtent * _minExtent;
+
+  static int _extentFor(int minSize) =>
+      ((minSize + _extentStep - 1) ~/ _extentStep * _extentStep).clamp(
+        _minExtent,
+        maxExtent,
+      );
+
+  /// Has the rows be [width] pixels wide, and as many as fit on a page.
+  void _startRows(int width) {
+    _rowsWidth = width;
+    _rowsHeight = maxExtent;
   }
 
-  /// Finds room for [w] × [h] pixels in rows from the top left corner, within
-  /// [maxX] × [maxY]. `null` once there is none.
-  (int, int)? _placeInRows(int w, int h, int maxX, int maxY) {
-    if (_cursorX + w + gutter > maxX) {
+  /// Ends the rows with the last one there is.
+  void _endRows() => _rowsHeight = _extent.$2;
+
+  /// Finds room for [w] × [h] pixels in rows from the top left corner. `null`
+  /// once there is none.
+  (int, int)? _placeInRows(int w, int h) {
+    if (_cursorX + w + gutter > _rowsWidth) {
       _cursorX = gutter;
       _cursorY += _shelfHeight + gutter;
       _shelfHeight = 0;
     }
-    if (_cursorY + h + gutter > maxY) return null;
+    if (_cursorY + h + gutter > _rowsHeight ||
+        _cursorX + w + gutter > _rowsWidth) {
+      return null;
+    }
     final place = (_cursorX, _cursorY);
     _cursorX += w + gutter;
     if (h > _shelfHeight) _shelfHeight = h;
     return place;
   }
 
-  /// Finds room for [w] × [h] pixels on a page that has outgrown
-  /// [compactExtent].
+  /// Finds room for [w] × [h] pixels on a page that has outgrown its rows.
   (int, int)? _placeOnShelf(int w, int h) {
     final shelves = _shelves;
     final maxBand = h + 16;
@@ -408,8 +425,8 @@ class Flut5GlyphAtlasPage() extends _SpriteImage {
     // one shelf without letting shorter glyphs hijack tall shelves.
     final shelfH = (h + 7) & ~7;
     if (_rightStripY + shelfH + gutter <= _compactDoneY &&
-        compactExtent + gutter + w + gutter <= maxExtent) {
-      const left = compactExtent + gutter;
+        _rowsWidth + gutter + w + gutter <= maxExtent) {
+      final left = _rowsWidth + gutter;
       final top = _rightStripY;
       shelves.add(_AtlasShelf(left + w + gutter, top, shelfH, maxExtent));
       _rightStripY = top + shelfH + gutter;
@@ -443,10 +460,10 @@ class Flut5GlyphAtlasPage() extends _SpriteImage {
     return null;
   }
 
-  /// Opens the room past [compactExtent] for [_placeOnShelf].
+  /// Opens the room past the rows for [_placeOnShelf].
   void _expand() {
     final compactDoneY = _cursorY + _shelfHeight + gutter;
-    _compactDoneY = math.min(compactDoneY, compactExtent);
+    _compactDoneY = math.min(compactDoneY, _rowsHeight);
     _bottomStripY = _compactDoneY;
     _expanded = true;
   }
@@ -495,6 +512,9 @@ class Flut5GlyphAtlasSlot._(
 
   /// Set when its raster is gone: there is nothing left to put on the page.
   bool _isDead = false;
+
+  /// Whether its page has been drawn with it.
+  bool _isDrawn = false;
 
   /// The slot on an older page that has its pixels, until this one's page is
   /// drawn.
@@ -616,10 +636,11 @@ final class _GlyphAtlas() {
 
   /// Takes care of the pages once a frame has been drawn.
   void endFrame() {
-    if (_cache._cache.isEmpty && _pages.isNotEmpty) {
+    if (_needsCompaction && !pictureImagesReplay) {
+      _repack();
+    } else if (_needsCompaction || _cache._cache.isEmpty && _pages.isNotEmpty) {
+      // Every glyph has its sheet then, and goes on a page if it is drawn again.
       clear();
-    } else if (_needsCompaction) {
-      _compact();
     }
     if (_newcomers.isNotEmpty) {
       _reserveRoom();
@@ -699,21 +720,104 @@ final class _GlyphAtlas() {
   /// keeps bringing in a few new glyphs then doesn't redraw whole pages in
   /// every frame.
   void _drawPagesIfWorthIt() {
-    var pixels = 0;
+    var pixels = 0, allPixels = 0, usedPixels = 0, drawnSlots = 0;
     for (final page in _pages) {
-      if (page._waitingSlots.isEmpty) continue;
       final (width, height) = page._extent;
-      pixels += width * height;
+      allPixels += width * height;
+      usedPixels += page._usedPixels - page._deadPixels;
+      drawnSlots += page._drawnSlots.length;
+      if (page._waitingSlots.isNotEmpty) pixels += width * height;
     }
-    if (pixels == 0 || _spritesFromSheets * _pagePixelsPerSprite < pixels) {
-      return;
-    }
+    if (pixels == 0) return;
+    final enoughPixels = math.max(
+      Flut5GlyphAtlasPage._leastPixels,
+      _mostPixelsPerUsed * usedPixels,
+    );
+    final repacks = allPixels > enoughPixels && drawnSlots <= _mostSlotsToMove;
+    if (repacks) pixels = math.min(pixels, enoughPixels);
+    if (_spritesFromSheets * _pagePixelsPerSprite < pixels) return;
     if (_newcomers.isNotEmpty && ++_framesWaited < _framesToWait) return;
-    for (final page in _pages) {
-      if (page._waitingSlots.isNotEmpty) _drawPage(page);
+    if (repacks || drawnSlots == 0) {
+      _repack();
+    } else {
+      for (final page in _pages) {
+        if (page._waitingSlots.isNotEmpty) _drawPage(page);
+      }
     }
     _spritesFromSheets = 0;
     _framesWaited = 0;
+  }
+
+  /// How many pixels pages may have for each that is used, before they are
+  /// packed again when one of them is drawn.
+  static const int _mostPixelsPerUsed = 2;
+
+  /// Rasters that are copied one by one for that at most. A thousand take
+  /// around a millisecond.
+  static const int _mostSlotsToMove = 2000;
+
+  /// The tallest are placed first, so that those in a row are of about the same
+  /// height, in steps of so many pixels. Within a step they stay in the order
+  /// they came in: letters drawn one after the other are drawn faster when they
+  /// are close to each other.
+  static const int _heightStep = 8;
+
+  /// Puts all rasters there are on new pages, next to each other, and without
+  /// the room of those that are gone.
+  void _repack() {
+    final old = _pages.toList();
+    final byHeight = <List<_Raster>>[];
+    var pixels = 0, widest = 0;
+    const gutter = Flut5GlyphAtlasPage.gutter;
+    for (final page in old) {
+      for (final slot in page._drawnSlots.followedBy(page._waitingSlots)) {
+        if (slot._isDead) continue;
+        final raster = slot._raster;
+        final step = raster._inkHeight ~/ _heightStep;
+        while (byHeight.length <= step) {
+          byHeight.add([]);
+        }
+        byHeight[step].add(raster);
+        pixels += (raster._inkWidth + gutter) * (raster._inkHeight + gutter);
+        widest = math.max(widest, raster._inkWidth);
+      }
+    }
+    _pages.clear();
+    _needsCompaction = false;
+    _generation++;
+    if (byHeight.isEmpty) return old.forEach(_dropPage);
+
+    // About as wide as high. Rows don't end quite at the edge.
+    final width = math.max(
+      math.sqrt(pixels * 1.05).ceil(),
+      widest + 2 * gutter,
+    );
+    _pages.add(
+      Flut5GlyphAtlasPage().._startRows(Flut5GlyphAtlasPage._extentFor(width)),
+    );
+    final withoutRoom = <_Raster>[];
+    for (final raster in byHeight.reversed.expand((step) => step)) {
+      final slot = raster._pageSlot!;
+      if (!_reserve(raster)) {
+        withoutRoom.add(raster);
+      } else if (slot._isDrawn && !pictureImagesReplay) {
+        // Where images replay their pictures, a page would go on holding the
+        // one it is drawn from. There it is drawn from the sheets.
+        raster._pageSlot!._movedFrom = slot;
+      }
+    }
+    _pages.first._endRows();
+    for (final page in _pages) {
+      _drawPage(page);
+    }
+    // Before any of them loses its old place, which others are made from too.
+    for (final raster in withoutRoom) {
+      raster._sheet._restore();
+    }
+    for (final raster in withoutRoom) {
+      raster._pageSlot = null;
+    }
+    old.forEach(_dropPage);
   }
 
   /// Draws [page]'s image again with its waiting slots added.
@@ -767,7 +871,7 @@ final class _GlyphAtlas() {
         );
         slot._movedFrom = null;
       }
-      raster._atlasSlot = slot;
+      raster._atlasSlot = slot.._isDrawn = true;
     }
   }
 
@@ -805,11 +909,10 @@ final class _GlyphAtlas() {
   /// Room for [w] × [h] pixels: on the last page while that is compact, then
   /// on any of those past it, oldest first, then on a page of its own.
   (Flut5GlyphAtlasPage, int, int)? _findRoom(int w, int h) {
-    const compactExtent = Flut5GlyphAtlasPage.compactExtent;
     if (_pages.isEmpty) _pages.add(Flut5GlyphAtlasPage());
     final last = _pages.last;
     if (!last._expanded) {
-      final place = last._placeInRows(w, h, compactExtent, compactExtent);
+      final place = last._placeInRows(w, h);
       if (place != null) return (last, place.$1, place.$2);
       last._expand();
     }
@@ -863,38 +966,6 @@ final class _GlyphAtlas() {
       _lastRebuildFrame = frame;
       clear();
     }
-  }
-
-  /// Moves the glyphs there still are to new pages, without the room of those
-  /// that are gone.
-  void _compact() {
-    // There a page would go on holding the one it was drawn from.
-    if (pictureImagesReplay) return clear();
-    final old = _pages.toList();
-    _pages.clear();
-    _needsCompaction = false;
-    _generation++;
-    final withoutRoom = <_Raster>[];
-    for (final page in old) {
-      for (final slot in page._drawnSlots) {
-        if (slot._isDead) continue;
-        final raster = slot._raster;
-        if (_reserve(raster)) {
-          raster._pageSlot!._movedFrom = slot;
-        } else {
-          withoutRoom.add(raster);
-        }
-      }
-    }
-    for (final page in _pages) {
-      _drawPage(page);
-    }
-    for (final raster in withoutRoom) {
-      raster._sheet._restore();
-    }
-    // Those still waiting are on their sheets, and go on a page as they are
-    // next drawn.
-    old.forEach(_dropPage);
   }
 
   /// Drops every page; glyphs are packed again as they are next drawn.
