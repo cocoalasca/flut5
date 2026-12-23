@@ -410,5 +410,7 @@ node bench/run.mjs --mode=web_profile_canvaskit --repeat=3 --out=bench/after.jso
 Modes: `web_debug`, `web_profile_canvaskit`, `web_profile_skwasm`,
 `macos_profile`. `--action=reference` and `--action=diff` store and compare
 frames. `--pixel-ratio=<n>` runs the browser at another pixel ratio.
-`bench/baseline.json` is `bec6cd8`, `bench/after.json` this version. The
-results of the earlier passes are in `bench/history/`.
+The results of this pass and the earlier ones are in `bench/history/`. This one
+is `2026-12-14_third-pass_before.json` (`bec6cd8`) and
+`2026-12-14_third-pass_after.json` (this version). The next pass is described in
+`bench/REPORT.md`.
