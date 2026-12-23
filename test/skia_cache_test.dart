@@ -97,6 +97,22 @@ void main() {
     expect(limits, [withoutImages + 40 * _megabyte, _usualLimit]);
   });
 
+  testLimits('keeps images that two canvases draw in turns', (tester) async {
+    Flut5SkiaCache.noteUnused(20 * _megabyte);
+    await drawFrames(tester, 100);
+    final withoutImages = limits.first;
+    await drawFrames(tester, 600);
+    limits.clear();
+
+    // One canvas always still holds it when the other lets go.
+    final shared = _FakeImage(2048, 2560);
+    Flut5ImageHandles.hold(shared);
+    Flut5SkiaCache.noteUnused(20 * _megabyte);
+    await drawFrames(tester, 80, images: [shared]);
+    Flut5ImageHandles.release(shared);
+    expect(limits, [withoutImages + 20 * _megabyte, _usualLimit]);
+  });
+
   testLimits('does not count images that are gone', (tester) async {
     Flut5SkiaCache.noteUnused(20 * _megabyte);
     await drawFrames(tester, 100);

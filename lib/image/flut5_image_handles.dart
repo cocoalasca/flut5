@@ -30,13 +30,8 @@ abstract final class Flut5ImageHandles() {
   /// Records that a render queue is about to paint [image]. Every hold is
   /// matched by one [release] when that queue is cleared.
   static void hold(ui.Image image) {
-    final count = _holdCounts[image];
-    if (count == null) {
-      _holdCounts[image] = 1;
-      _watched?[image] = image.width * image.height * 4;
-    } else {
-      _holdCounts[image] = count + 1;
-    }
+    _holdCounts[image] = (_holdCounts[image] ?? 0) + 1;
+    _watched?[image] ??= image.width * image.height * 4;
   }
 
   /// The bytes of each image held since [startWatching], while it watches.
