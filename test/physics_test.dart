@@ -1,6 +1,8 @@
+import 'dart:developer' show reachabilityBarrier;
 import 'dart:math' as math;
 import 'dart:ui' show Size;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flut5/flut5.dart';
 
@@ -17,6 +19,17 @@ import 'package:flut5/flut5.dart';
 Flut5Engine windowed() =>
     Flut5Engine()
       ..environment = const SketchEnvironment().withSize(const Size(200, 100));
+
+/// Waits until what nothing refers to any more has been freed.
+Future<void> collectGarbage() async {
+  final enough = reachabilityBarrier + 3;
+  final waste = <List<int>>[];
+  while (reachabilityBarrier < enough) {
+    await Future<void>.delayed(Duration.zero);
+    waste.add(List.filled(30000, 0));
+    if (waste.length > 100) waste.clear();
+  }
+}
 
 void main() {
   group('Flut5PhysicsParticle', () {
@@ -316,6 +329,48 @@ void main() {
       }, throwsA(isA<ConcurrentModificationError>()));
     });
   });
+
+  group('Bodies that are gone are freed', () {
+    /// Two of each kind, after a few steps in which they touched.
+    List<WeakReference<Flut5PhysicsBody>> addBodies(
+      Flut5PhysicsEngine physics,
+    ) {
+      physics.particleCollision();
+      for (final x in [50.0, 54.0]) {
+        physics
+          ..createParticle(x, 20).radius = 5
+          ..createRect(x, 50, 10, 10)
+          ..createSoftRect(x, 80, 20, 20);
+      }
+      physics.createSpring(physics.particles[0], physics.particles[1]);
+      for (var i = 0; i < 3; i++) {
+        physics.update();
+      }
+      return [for (final body in physics.bodies) WeakReference(body)];
+    }
+
+    void expectFreed(List<WeakReference<Flut5PhysicsBody>> bodies) =>
+        expect([for (final body in bodies) ?body.target?.runtimeType], isEmpty);
+
+    test('after clear()', () async {
+      final physics = windowed().physicsEngine;
+      final bodies = addBodies(physics);
+      physics.clear();
+      await collectGarbage();
+      expectFreed(bodies);
+      expect(physics.bodies, isEmpty);
+    });
+
+    test('after the last of them has been removed', () async {
+      final physics = windowed().physicsEngine;
+      final bodies = addBodies(physics);
+      physics.bodies.toList().forEach(physics.remove);
+      physics.update();
+      await collectGarbage();
+      expectFreed(bodies);
+      expect(physics.bodies, isEmpty);
+    });
+  }, skip: kIsWeb ? 'Only the VM tells when it has freed something' : null);
 
   group('Window bounds', () {
     test('off by default: particles leave the window', () {

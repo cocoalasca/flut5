@@ -288,6 +288,7 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
     _particles.removeWhere((p) => !_registered.contains(p));
     _springs.removeWhere((s) => !_registered.contains(s));
     _polygons.removeWhere((p) => !_registered.contains(p));
+    if (_polygons.isEmpty) _dropPolygonShapes();
     _compactSoftBodies();
     _tornSoftBodies.removeWhere((s) => !_registered.contains(s));
   }
@@ -299,6 +300,7 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
     _particles.clear();
     _springs.clear();
     _polygons.clear();
+    _dropPolygonShapes();
     _softBodies.clear();
     _softBodySolvings.clear();
     _tornSoftBodies.clear();

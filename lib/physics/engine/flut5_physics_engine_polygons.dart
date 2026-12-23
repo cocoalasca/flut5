@@ -299,6 +299,13 @@ mixin _PhysicsPolygons {
     _collidePolygonWithParticle(shape, particle);
   }
 
+  /// Lets go of the shapes once there are no polygons. No collision pass
+  /// comes by then to do it, and each shape holds on to its polygon.
+  void _dropPolygonShapes() {
+    _polygonShapes.clear();
+    _sapShapes.clear();
+  }
+
   /// Brings [_polygonShapes] in line with [_polygons] and refreshes each.
   void _refreshPolygonShapes() {
     final polygons = _polygons;
