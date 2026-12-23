@@ -155,6 +155,22 @@ void main() {
       chain.dispose();
     });
 
+    testLimits('counts the links of a chain that has ended', (tester) async {
+      final chain = Flut5TrailChain(onCaughtUp: () {});
+      final picture = emptyPicture();
+      for (var i = 0; i < 6; i++) {
+        chain.add(_FakeImage(1024, 1024), [picture]);
+      }
+      await drawFrames(tester, 200);
+      expect(limits, isEmpty);
+
+      chain.end();
+      await drawFrames(tester, 100);
+      expect(limits, hasLength(2));
+      picture.dispose();
+      chain.dispose();
+    });
+
     testLimits('allows images made from images', (tester) async {
       var image = Flut5Image.create(8, 8);
       for (var i = 0; i < 3; i++) {

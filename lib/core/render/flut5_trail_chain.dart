@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'flut5_picture_images.dart';
+import 'flut5_skia_cache.dart';
 import 'flut5_snapshot_size.dart';
 import 'flut5_trail_copy.dart';
 import 'flut5_trail_fence.dart';
@@ -43,6 +44,7 @@ class Flut5TrailChain({
   );
   Flut5TrailCopy? _copy;
   int _links = 0;
+  int _bytesPerLink = 0;
 
   /// The chains of all sketches that have links.
   static final Set<Flut5TrailChain> _going = Set.identity();
@@ -69,7 +71,7 @@ class Flut5TrailChain({
   void restart() {
     _dropCopy();
     _going.remove(this);
-    _links = 0;
+    _dropLinks();
     _bytes = 0;
     _imageBytesMade = Flut5PictureImages.bytesMade;
   }
@@ -89,7 +91,7 @@ class Flut5TrailChain({
     final fits = copy.width == target.width && copy.height == target.height;
     if (fits) {
       copy.drawOn(canvas, scaleX: target.scaleX, scaleY: target.scaleY);
-      _links = 0;
+      _dropLinks();
       _bytes -= _copiedBytes;
     }
     _dropCopy();
@@ -100,6 +102,7 @@ class Flut5TrailChain({
   /// whether it keeps the frames, to dispose of them later.
   bool add(ui.Image snapshot, List<ui.Picture> frames) {
     _links++;
+    _bytesPerLink = snapshot.width * snapshot.height * 4;
     _going.add(this);
     for (final frame in frames) {
       _bytes += frame.approximateBytesUsed;
@@ -125,6 +128,14 @@ class Flut5TrailChain({
   void dispose() {
     _dropCopy();
     _going.remove(this);
+    _dropLinks();
+  }
+
+  /// The GPU still has the pixels of each link, though only those of the last
+  /// one were drawn.
+  void _dropLinks() {
+    Flut5SkiaCache.noteUnused(_links * _bytesPerLink);
+    _links = 0;
   }
 
   void _startCopy(ui.Image snapshot) {
