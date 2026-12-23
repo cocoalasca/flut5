@@ -18,6 +18,9 @@
   shapes, images and text over a see-through background keep their trail on the
   GPU, at the full resolution of the screen and with 16 bits per colour, so
   hardly anything of it stays behind for good.
+* Less memory for sketches with many letters and for trails, at the same speed.
+  Letters lie closer together in the cache, and the browser gives back GPU
+  memory it only kept in case it was needed again.
 * Glowing trails, drawn in `ADD`, `SCREEN` or `MULTIPLY` over a see-through
   background, are drawn once per frame instead of twice, on every platform.
 * Many new letters at once, like words that change their size, no longer

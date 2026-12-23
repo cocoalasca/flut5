@@ -290,7 +290,8 @@ the field in the copies.
 - **Memory:** flat over five minutes in every mode, also with 400 texts that
   change every frame (12 minutes). A sketch with a WebGL trail takes more GPU
   memory than before: Demo 7 about 100 MB more on CanvasKit, 300 to 400 MB more
-  with `--wasm`. The page itself takes about 50 MB more.
+  with `--wasm`. The page itself takes about 50 MB more. With 1,000 letters most
+  of the GPU memory is won back since, see "Memory, the round after".
 - **One slow frame when a trail moves to WebGL,** early in a sketch, because the
   browser compiles its programs then. With `--wasm` it takes up to about 50 ms
   longer than the slowest starting frame of `main` in Demo 7, and about 110 ms
@@ -345,6 +346,52 @@ arithmetic they call, and 0.5 % the renderer. The options:
 - New tests cover what ends a mesh, the drawing order, the flicker, when paints
   and images are let go, and the moves of a trail between its two renderers.
 
+## Memory, the round after
+
+Measured on 22 December 2026 against `main` at `a0d826e`, each scene held at 60 fps
+in a page of 1280 x 713 (2x display), 16 seconds after its start. MB of Chrome's GPU
+process and of the page, on the Mac of the whole app.
+
+| | GPU process | page |
+| --- | --- | --- |
+| Demo 7, 1,000 letters, CanvasKit | 782 → 525 | 424 → 282 |
+| Demo 7, 10,000 letters, CanvasKit | 879 → 601 | 475 → 386 |
+| 400 texts that change every frame, with a trail, CanvasKit | 634 → 435 | level |
+| Demo 7, 1,000 letters, `--wasm` | 925 → 657 | 293 → 218 |
+| Demo 7, 10,000 letters, `--wasm` | 988 → 834 | level |
+| Glowing trail, `--wasm` | 895 → 599 | level |
+| Demo 7, 1,000 letters, macOS | 437 → 369 | |
+| Demo 7, 10,000 letters, macOS | 545 → 505 | |
+
+What changed:
+
+- **Letters lie closer together.** The page they share was 39 % full in Demo 7. Now it
+  is packed anew when it is more than half empty: 1920 x 2048 pixels instead of
+  4096 x 2048.
+- **The images new letters are made in** go once all letters are on such pages.
+- **The browser gives back what is no longer drawn.** Skia keeps up to 256 MB per
+  WebGL context in case it is needed again. When a sketch has settled, its limit is
+  lowered for a moment and restored (`Flut5SkiaCache`), so only what was unused goes.
+
+Speed is level in the nine scenes measured on CanvasKit (0.99x to 1.04x) and per thread
+with `--wasm`. Pictures differ by 2 of 255 at most, apart from what varies between two
+runs of the same version.
+
+**How much is Flutter itself?** The same measurement with a plain Flutter app:
+
+| GPU process / page | CanvasKit | `--wasm` | macOS |
+| --- | --- | --- | --- |
+| Chrome with an empty page | 37 / 29 | 37 / 29 | |
+| Plain Flutter, empty | 226 / 62 | 234 / 63 | 234 |
+| Plain Flutter, Demo 7's 1,000 letters, no trail | 339 / 140 | | 454 |
+| The same with the simplest trail | 447 / 216 | | 475 |
+| Flut5, Demo 7 with 1,000 letters | 525 / 282 | 657 / 218 | 369 |
+| Plain Flutter, 400 new texts per frame | 322 / 697 | 335 / 447 | 882 to 954 |
+
+Tried and dropped: a lower limit for good (photo wall 1,588 → 34 fps). Not safe:
+giving memory back while a `--wasm` trail runs outside WebGL. Its pictures are drawn
+from each other, and the page hangs if one in the chain is gone.
+
 ## Next steps
 
 - **The mesh for native apps.** Not built, because it is only proven in
@@ -355,7 +402,8 @@ arithmetic they call, and 0.5 % the renderer. The options:
 - **No slow frame when a trail moves to WebGL.** Browsers can compile the
   programs in the background (`KHR_parallel_shader_compile`), and the old path
   could go on until they are ready.
-- **Less GPU memory with `--wasm`,** by keeping fewer pictures in flight.
+- **Less GPU memory for trails with `--wasm`.** Six to eight pictures of 14 MB each are
+  in flight. Flutter offers no quicker sign that one has been drawn.
 - **Handing Demo 7's letters to WebGL.** With 10,000 of them on CanvasKit this is now
   half of the time (`bufferData`). Perhaps it waits for the GPU there; I haven't
   examined it.
