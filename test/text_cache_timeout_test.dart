@@ -24,14 +24,15 @@ Flut5CachedText _texture(String text) => Flut5TextCache.instance.getOrCreate(
   strokeWidth: 0,
 );
 
-Flut5TextLayout _layout() => Flut5TextCache.instance.getOrCreateLayout(
-  text: 'AV test',
-  fontFamily: '',
-  fontSize: 12,
-  fontWeight: FontWeight.normal,
-  fontStyle: FontStyle.normal,
-  letterSpacing: 0,
-);
+Flut5TextLayout _layout({double letterSpacing = 0}) =>
+    Flut5TextCache.instance.getOrCreateLayout(
+      text: 'AV tést',
+      fontFamily: '',
+      fontSize: 12,
+      fontWeight: FontWeight.normal,
+      fontStyle: FontStyle.normal,
+      letterSpacing: letterSpacing,
+    );
 
 void _measure() {
   final cache = Flut5TextCache.instance;
@@ -112,6 +113,14 @@ void main() {
     expect(texture.image.debugDisposed, isTrue);
     _unusedFrames(1);
     expect(cache.layoutCacheLength, 0);
+  });
+
+  test('the words of a text are kept only if it is wrapped or spaced', () {
+    _layout();
+    expect(cache.debugTokenCacheLength, 0);
+    _layout(letterSpacing: 2);
+    _layout(letterSpacing: 3);
+    expect(cache.debugTokenCacheLength, 1);
   });
 
   test('a layout no later frame asks for is dropped after a short trial', () {

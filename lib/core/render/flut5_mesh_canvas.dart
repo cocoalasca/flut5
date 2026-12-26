@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import '../../text/flut5_glyph_tint.dart';
 import 'flut5_glyph_grid.dart';
+import 'flut5_render_item.dart';
 import 'flut5_shape_mesh.dart';
 
 /// Stands in for a canvas while an item with images or text is drawn, and puts
@@ -30,13 +31,13 @@ class Flut5MeshCanvas(final Flut5ShapeMesh _mesh) implements Canvas {
       ..[13] = dy;
   }
 
-  /// Has [draw] draw here. Returns how many canvas calls that would have
+  /// Has [item] draw here. Returns how many canvas calls that would have
   /// taken, or 0 if the mesh can't take all of it.
-  int record(void Function(Canvas canvas) draw) {
+  int record(Flut5RenderItem item) {
     _calls = 0;
     _hasFailed = false;
     Flut5GlyphGrid.beforeItem(false);
-    draw(this);
+    item.execute(this);
     Flut5GlyphGrid.beforeItem(false);
     return _hasFailed ? 0 : _calls;
   }

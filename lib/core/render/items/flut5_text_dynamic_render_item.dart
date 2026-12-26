@@ -145,7 +145,7 @@ class TextDynamicRenderItem.of(
   @override
   int addToMesh(Flut5ShapeMesh mesh) =>
       _isPlain && text.isNotEmpty && mesh.isWorthAdding(text.length)
-      ? mesh.canvas.record(execute)
+      ? mesh.canvas.record(this)
       : 0;
 
   @override

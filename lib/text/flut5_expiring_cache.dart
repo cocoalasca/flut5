@@ -13,7 +13,10 @@ class Flut5ExpiringCache<K, V>(
   final void Function(Flut5ExpiringEntry<K, V>)? onRemove,
 }) extends MapBase<K, V> {
   final _entries = HashMap<K, Flut5ExpiringEntry<K, V>>();
-  final _oldestFirst = LinkedList<Flut5ExpiringEntry<K, V>>();
+
+  /// Where the ring of entries starts and ends: after it comes the one that
+  /// wasn't used for the longest time, before it the one used last.
+  final Flut5ExpiringLink _ends = _Ends();
   int _frame = 0;
 
   @pragma('vm:prefer-inline')
@@ -34,16 +37,14 @@ class Flut5ExpiringCache<K, V>(
     return entry.value;
   }
 
-  void _touch(Flut5ExpiringEntry<K, V> entry) {
+  void _touch(Flut5ExpiringLink entry) {
     final frame = _now();
     if (entry.lastUsedFrame == frame) return;
-    entry.lastUsedFrame = frame;
-    entry.unlink();
-    _oldestFirst.add(entry);
+    entry
+      ..lastUsedFrame = frame
+      .._unlink()
+      .._linkBefore(_ends);
   }
-
-  /// The value under [key] without counting as a use: its age is left alone.
-  V? peek(Object? key) => _entries[key]?.value;
 
   /// The entry holding [key], for [touch] — a caller that keeps hold of a
   /// value can then mark it used without hashing its key again. `null` when
@@ -52,19 +53,26 @@ class Flut5ExpiringCache<K, V>(
   Flut5ExpiringEntry<K, V>? entryOf(Object? key) => _entries[key];
 
   /// Counts a use of [entry], exactly as reading its key would.
-  void touch(Flut5ExpiringEntry<K, V> entry) => _touch(entry);
+  void touch(Flut5ExpiringLink entry) => _touch(entry);
 
   @override
-  void operator []=(K key, V value) {
+  void operator []=(K key, V value) => put(key, value);
+
+  /// Keeps [value] under [key], and returns the entry that holds it, as
+  /// [entryOf] would.
+  Flut5ExpiringEntry<K, V> put(K key, V value) {
     final existing = _entries[key];
     if (existing != null) {
       existing.value = value;
       _touch(existing);
-      return;
+      return existing;
     }
-    final entry = Flut5ExpiringEntry<K, V>._(key, value, _now());
+    final entry = Flut5ExpiringEntry<K, V>._(key, value);
     _entries[key] = entry;
-    _oldestFirst.add(entry);
+    entry
+      ..lastUsedFrame = _now()
+      .._linkBefore(_ends);
+    return entry;
   }
 
   @override
@@ -87,15 +95,24 @@ class Flut5ExpiringCache<K, V>(
   V? remove(Object? key) {
     final entry = _entries.remove(key);
     if (entry == null) return null;
-    entry.unlink();
+    entry._unlink();
     onRemove?.call(entry);
     return entry.value;
   }
 
   @override
   void clear() {
+    for (var link = _ends._newer; !identical(link, _ends);) {
+      final next = link!._newer;
+      link
+        .._older = null
+        .._newer = null;
+      link = next;
+    }
+    _ends
+      .._older = _ends
+      .._newer = _ends;
     _entries.clear();
-    _oldestFirst.clear();
   }
 
   /// Removes the lowest-priority values while [shouldEvict] is true.
@@ -146,9 +163,10 @@ class Flut5ExpiringCache<K, V>(
   bool expire(int timeoutFrames) {
     final cutoff = _now() - timeoutFrames;
     var expired = false;
-    while (_oldestFirst.isNotEmpty) {
-      final entry = _oldestFirst.first;
-      if (entry.lastUsedFrame > cutoff) break;
+    while (true) {
+      final oldest = _ends._newer!;
+      if (identical(oldest, _ends) || oldest.lastUsedFrame > cutoff) break;
+      final entry = oldest as Flut5ExpiringEntry<K, V>;
       expired = true;
       remove(entry.key);
       onExpire?.call(entry.value);
@@ -158,18 +176,51 @@ class Flut5ExpiringCache<K, V>(
 
   /// Drops least-recently-used entries until at most [maxEntries] remain.
   void trimOldest(int maxEntries) {
-    while (_entries.length > maxEntries && _oldestFirst.isNotEmpty) {
-      final entry = _oldestFirst.first;
+    while (_entries.length > maxEntries && _entries.isNotEmpty) {
+      final entry = _ends._newer as Flut5ExpiringEntry<K, V>;
       remove(entry.key);
       onExpire?.call(entry.value);
     }
   }
 }
 
-/// One key and value of a [Flut5ExpiringCache], linked in order of last
-/// use.
-final class Flut5ExpiringEntry<K, V>._(
-  final K key,
-  var V value,
-  var int lastUsedFrame,
-) extends LinkedListEntry<Flut5ExpiringEntry<K, V>>;
+/// What links an entry of a [Flut5ExpiringCache] to those used just before and
+/// just after it.
+///
+/// It has no type parameters on purpose. Debug builds on the web check those of
+/// everything that is handed over, which took longer than all the rest of a use.
+sealed class Flut5ExpiringLink() {
+  Flut5ExpiringLink? _older;
+  Flut5ExpiringLink? _newer;
+  int lastUsedFrame = 0;
+
+  /// Whether it is still in its cache.
+  bool get isKept => _newer != null;
+
+  void _linkBefore(Flut5ExpiringLink next) {
+    final previous = next._older!;
+    _older = previous;
+    _newer = next;
+    previous._newer = this;
+    next._older = this;
+  }
+
+  void _unlink() {
+    final older = _older!, newer = _newer!;
+    older._newer = newer;
+    newer._older = older;
+    _older = null;
+    _newer = null;
+  }
+}
+
+final class _Ends() extends Flut5ExpiringLink {
+  this {
+    _older = this;
+    _newer = this;
+  }
+}
+
+/// One key and value of a [Flut5ExpiringCache].
+final class Flut5ExpiringEntry<K, V>._(final K key, var V value)
+    extends Flut5ExpiringLink;

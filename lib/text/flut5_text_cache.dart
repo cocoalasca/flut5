@@ -318,6 +318,7 @@ class _TokenizedText(
 }) {
   int _createdFrame = 0;
   bool _usedAgain = false;
+  Flut5ExpiringEntry<_TokenKey, _TokenizedText>? _entry;
 }
 
 /// A text raster's shadow silhouette, baked once — see
@@ -866,6 +867,45 @@ class Flut5TextCache._() {
     double strokeWidth,
     int phase,
     double rasterScale,
+  ) {
+    final place = paintingStyle == 0 && glyph.length == 1
+        ? font._placeOfRaster(glyph.codeUnitAt(0), phase)
+        : -1;
+    if (place < 0) {
+      return _findRasterOf(
+        glyph,
+        font,
+        paintingStyle,
+        strokeWidth,
+        phase,
+        rasterScale,
+      );
+    }
+    final rasters = font._characterRasters!;
+    final kept = rasters[place];
+    if (kept != null &&
+        !kept._hasLeftCache &&
+        kept._entry!.key.rasterScale == rasterScale) {
+      _countUse(kept);
+      return kept;
+    }
+    return rasters[place] = _findRasterOf(
+      glyph,
+      font,
+      paintingStyle,
+      strokeWidth,
+      phase,
+      rasterScale,
+    );
+  }
+
+  Flut5CachedText _findRasterOf(
+    String glyph,
+    Flut5GlyphFont font,
+    int paintingStyle,
+    double strokeWidth,
+    int phase,
+    double rasterScale,
   ) => getOrCreate(
     text: glyph,
     fontFamily: font.family,
@@ -1230,8 +1270,8 @@ class Flut5TextCache._() {
   static bool _isAsWritten(_LayoutKey key) =>
       key.maxWidth == null && key.spacing == 0.0;
 
-  /// Pre-tokenized and pre-measured word runs. Speeds up wrapped-text
-  /// re-layout when `letterSpacing` or `maxWidth` animates.
+  /// Pre-tokenized and pre-measured word runs of wrapped or spaced text. Speeds
+  /// up its re-layout when `letterSpacing` or `maxWidth` animates.
   final Flut5ExpiringCache<_TokenKey, _TokenizedText> _tokenCache =
       Flut5ExpiringCache(null);
 
@@ -1248,7 +1288,7 @@ class Flut5TextCache._() {
     _newLayoutTrialFrames,
     (_) => [],
   );
-  final List<List<(_TokenKey, _TokenizedText)>> _newTokens = List.generate(
+  final List<List<_TokenizedText>> _newTokens = List.generate(
     _newLayoutTrialFrames,
     (_) => [],
   );
@@ -1261,7 +1301,7 @@ class Flut5TextCache._() {
       final entry = layout._entry!;
       // Still in the cache, and not replaced by a newer one.
       if (!layout._usedAgain &&
-          entry.list != null &&
+          entry.isKept &&
           identical(entry.value, layout)) {
         _layoutCache.remove(entry.key);
       }
@@ -1273,10 +1313,12 @@ class Flut5TextCache._() {
   /// frames ago, dropping the ones never used in a later frame.
   void _dropTokensNeverUsedAgain() {
     final tried = _newTokens[(_textFrame + 1) % _newLayoutTrialFrames];
-    for (final (key, tokenized) in tried) {
+    for (final tokenized in tried) {
+      final entry = tokenized._entry!;
       if (!tokenized._usedAgain &&
-          identical(_tokenCache.peek(key), tokenized)) {
-        _tokenCache.remove(key);
+          entry.isKept &&
+          identical(entry.value, tokenized)) {
+        _tokenCache.remove(entry.key);
       }
     }
     tried.clear();
@@ -1286,8 +1328,15 @@ class Flut5TextCache._() {
   /// allocates the same one-char string twice.
   final Flut5ExpiringCache<int, String> _charStrings = Flut5ExpiringCache(null);
 
-  String _charString(int codePoint) =>
-      _charStrings[codePoint] ??= String.fromCharCode(codePoint);
+  static final List<String> _asciiStrings = List.generate(
+    128,
+    String.fromCharCode,
+    growable: false,
+  );
+
+  String _charString(int codePoint) => codePoint < 128
+      ? _asciiStrings[codePoint]
+      : _charStrings[codePoint] ??= String.fromCharCode(codePoint);
 
   /// Whitespace test on code points — fast path for ASCII, falls back to
   /// `trim()` for the Unicode space characters (matches `String.trim`'s
@@ -1464,8 +1513,7 @@ class Flut5TextCache._() {
     );
     _atlas.addToSheet(cachedText, sharesSheet: sharesImage);
     cachedText._lastUsedTick = ++_accessTick;
-    _cache[key] = cachedText;
-    cachedText._entry = _cache.entryOf(key);
+    cachedText._entry = _cache.put(key, cachedText);
     _cacheBytes += cachedText.bytes;
     _enforceTextureLimits();
 
@@ -1675,8 +1723,7 @@ class Flut5TextCache._() {
     final width =
         _rasterizedWidthOf(font, text) ?? _measuredWidthOf(font, text);
     final key = (font, text);
-    _widthCache[key] = width;
-    font._keepWidth(text, _widthCache.entryOf(key));
+    font._keepWidth(text, _widthCache.put(key, width));
     return width;
   }
 
@@ -1806,8 +1853,7 @@ class Flut5TextCache._() {
     final painter = _layOutReferenceGlyph(font);
     final height = painter.height;
     painter.dispose();
-    _lineHeightCache[font] = height;
-    font._lineHeight = _lineHeightCache.entryOf(font);
+    font._lineHeight = _lineHeightCache.put(font, height);
     return height;
   }
 
@@ -1960,9 +2006,8 @@ class Flut5TextCache._() {
   /// Works out the layout of [key] and puts it in the cache.
   Flut5TextLayout _makeLayout(_LayoutKey key) {
     final layout = _computeLayout(key);
-    _layoutCache[key] = layout;
     layout
-      .._entry = _layoutCache.entryOf(key)
+      .._entry = _layoutCache.put(key, layout)
       .._lastUsedTick = ++_accessTick
       .._usedFrame = _frame;
     _newLayouts[_textFrame % _newLayoutTrialFrames].add(layout);
@@ -2032,7 +2077,22 @@ class Flut5TextCache._() {
       if (cached._createdFrame != _frame) cached._usedAgain = true;
       return cached;
     }
+    final tokenized = _splitIntoTokens(font, text, joinsLigatures)
+      .._createdFrame = _frame;
+    tokenized._entry = _tokenCache.put(key, tokenized);
+    _newTokens[_textFrame % _newLayoutTrialFrames].add(tokenized);
+    final tokenCap = math.max(layoutGrowthLimit, 4096);
+    if (_tokenCache.length > tokenCap) {
+      _tokenCache.trimOldest(tokenCap - (tokenCap >> 3));
+    }
+    return tokenized;
+  }
 
+  _TokenizedText _splitIntoTokens(
+    Flut5GlyphFont font,
+    String text,
+    bool joinsLigatures,
+  ) {
     double kern(String a, String b) =>
         _pairMetrics(font, a, b, joinsLigatures).kern;
 
@@ -2094,15 +2154,7 @@ class Flut5TextCache._() {
       segments.add(_TokenizedSegment(tokens, joinKerns));
     }
 
-    final tokenized = _TokenizedText(segments, hasLigatures: foundLigature)
-      .._createdFrame = _frame;
-    _tokenCache[key] = tokenized;
-    _newTokens[_textFrame % _newLayoutTrialFrames].add((key, tokenized));
-    final tokenCap = math.max(layoutGrowthLimit, 4096);
-    if (_tokenCache.length > tokenCap) {
-      _tokenCache.trimOldest(tokenCap - (tokenCap >> 3));
-    }
-    return tokenized;
+    return _TokenizedText(segments, hasLigatures: foundLigature);
   }
 
   /// [chars] with the runs the font shapes into one glyph, like an "fi"
@@ -2196,7 +2248,11 @@ class Flut5TextCache._() {
   /// the start of wrapped lines.
   Flut5TextLayout _computeLayout(_LayoutKey key) {
     final (:font, :text, :spacing, :maxWidth, :joinsLigatures) = key;
-    final tokenized = _tokenize(font, text, joinsLigatures);
+    // As written there is only one layout of it, so nobody asks for its tokens
+    // again.
+    final tokenized = _isAsWritten(key)
+        ? _splitIntoTokens(font, text, joinsLigatures)
+        : _tokenize(font, text, joinsLigatures);
 
     final lines = <Flut5TextLine>[];
     var glyphs = <String>[];
@@ -2355,10 +2411,8 @@ class Flut5TextCache._() {
       kern: pairWidth - aWidth - bWidth,
       secondWidth: secondWidth,
     );
-    _pairCache[key] = metrics;
-    if (code >= 0) {
-      (font._pairs ??= HashMap())[code] = _pairCache.entryOf(key)!;
-    }
+    final entry = _pairCache.put(key, metrics);
+    if (code >= 0) (font._pairs ??= HashMap())[code] = entry;
     return metrics;
   }
 

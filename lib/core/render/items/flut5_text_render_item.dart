@@ -231,7 +231,7 @@ class TextRenderItem({
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) =>
-      _mayDrawNatively && _hasPlainPaints ? mesh.canvas.record(execute) : 0;
+      _mayDrawNatively && _hasPlainPaints ? mesh.canvas.record(this) : 0;
 
   @override
   void execute(Canvas canvas) {

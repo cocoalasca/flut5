@@ -55,6 +55,28 @@ final class Flut5GlyphFont._(
   HashMap<int, Flut5ExpiringEntry<_PairKey, _PairMetrics>>? _pairs;
   Flut5ExpiringEntry<Flut5GlyphFont, double>? _lineHeight;
 
+  /// The filled raster last used for each character and subpixel phase.
+  List<Flut5CachedText?>? _characterRasters;
+  int _rastersAskedFor = 0;
+
+  /// A font gets [_characterRasters] once it was asked for so many: one in a
+  /// size that is only there for a frame isn't worth it.
+  static const int _fewRasters = 256;
+
+  /// Where the raster of character [code] is in [_characterRasters], or -1 if
+  /// it isn't kept there.
+  int _placeOfRaster(int code, int phase) {
+    if (code >= _characterCodes) return -1;
+    if (_characterRasters == null) {
+      if (++_rastersAskedFor < _fewRasters) return -1;
+      _characterRasters = List.filled(
+        _characterCodes * Flut5TextCache.subpixelPhases,
+        null,
+      );
+    }
+    return code * Flut5TextCache.subpixelPhases + phase;
+  }
+
   // What [Flut5TextCache.rasterScaleFor] and [Flut5TextCache.drawsNatively]
   // last answered for this font. Neither answer changes within a frame.
   int _scaledFrame = -1;
@@ -162,6 +184,7 @@ final class Flut5GlyphFont._(
     _layouts = null;
     _splitLayouts = null;
     _characterWidths = null;
+    _characterRasters = null;
     _widths = null;
     _pairs = null;
     _lineHeight = null;
