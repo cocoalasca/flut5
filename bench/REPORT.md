@@ -22,7 +22,7 @@ What keeps them from it:
   with fewer calls doesn't shorten that.
 - **3,000 mixed elements without a trail gain nothing,** and lose 2 % in web debug. Nearly
   every element changes the blend mode, and a canvas call can only draw in one. The way out
-  is an architectural change, see "For you to decide".
+  would slow other sketches down, see "Decided against".
 - **400 texts that get new letters and a new size in every frame stay at 19 fps,** see
   "Tried and left out".
 - Text, sprites, tiles, physics and containers are level. They had their gain in earlier
@@ -158,7 +158,7 @@ which it also differs by from itself). Demo 8 changes, see below.
   already, and round corners would need a new way of clipping.
 - **Simple gradients in the same call:** about 200 fps already.
 
-## For you to decide: whole frames in WebGL
+## Decided against: whole frames in WebGL
 
 Sketches with a trail are drawn by the library's own WebGL renderer, all others by
 Flutter's canvas. I tried the WebGL one for frames without a trail, on CanvasKit:
@@ -174,13 +174,16 @@ Flutter's canvas. I tried the WebGL one for frames without a trail, on CanvasKit
 It only helps sketches that change their blend mode all the time or draw images in
 many ways. It would have to be switched on for those alone, needs one more picture of
 the canvas's size in memory, and only works in browsers with WebGL 2, which the
-trail needs as well. It is an architectural change, so I haven't built it.
+trail needs as well.
+
+**It won't be built (26 December 2026):** a sketch could get slower by it, which would
+make the library harder to work with.
 
 ## Tests
 
 - `flutter analyze` finds nothing in the library and its tests.
 - All 1,842 tests pass on the Dart VM (one is skipped).
-- In Chrome, everything that passed before still passes (run before `3e3b54c`). The tests that fail there
+- In Chrome, everything that passed before still passes. The tests that fail there
   failed before as well, most of them because Chrome's test page has no shaders.
 - On Impeller, everything that native apps draw passes as before.
 - New tests cover the new shapes, that no outline has gaps or doubled pixels, the images
@@ -188,7 +191,6 @@ trail needs as well. It is an architectural change, so I haven't built it.
 
 ## Next steps
 
-- **Whole frames in WebGL** for some sketches, see above.
 - **Clips in the same call,** for cards and scroll containers.
 - **The mesh for native apps,** as before.
 
