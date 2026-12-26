@@ -128,6 +128,29 @@ final List<BenchScenarioSpec> combinedScenarioCatalog = [
     create: () => ShapeKindsBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'contour_kinds',
+    title: 'Arcs, custom shapes and long lines, clear of each other',
+    category: 'combined',
+    seed: 59,
+    elementCount: 800,
+    isTrail: false,
+    captureSteps: const [0, 1, 2, 3],
+    create: () => ContourKindsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'contour_kinds_enlarged',
+    title: 'The same, enlarged in tiles: scaled down, what is exact',
+    category: 'combined',
+    seed: 59,
+    elementCount: 800,
+    isTrail: false,
+    captureSteps: [
+      for (var page = 0; page < ContourKindsBenchScenario.pages; page++)
+        for (var tile = 0; tile < 64; tile++) 100 + page * 64 + tile,
+    ],
+    create: () => ContourKindsBenchScenario(),
+  ),
+  BenchScenarioSpec(
     id: 'still_shapes',
     title: 'The same standing still, while other things come and go',
     category: 'combined',
@@ -789,6 +812,12 @@ class TrailGhostsBenchScenario({super.flut5}) extends BenchScenario {
   }
 }
 
+/// Draws so many shapes of a kind, each in a cell of its own around `x, y`.
+typedef _DrawKind = void Function(
+  int count,
+  void Function(int i, double x, double y) drawAt,
+);
+
 /// Shapes in cells of their own, for comparing their edges with those of
 /// another build. The first steps show a page of them each. From step 100 on
 /// each shows a tile of a page, enlarged [_zoom] times.
@@ -807,7 +836,7 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
   void drawScenario(int step) {
     background(const Color(0xFFFFFFFF));
     if (step < 100) {
-      _drawPage(step % pages);
+      _drawPage(step);
       return;
     }
     final tile = (step - 100) % 64;
@@ -843,6 +872,10 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
       }
     }
 
+    _drawKinds(kind, page);
+  }
+
+  void _drawKinds(_DrawKind kind, int page) {
     kind(60, (i, x, y) {
       noStroke();
       fill(_colorOf(i));
@@ -961,11 +994,182 @@ class ShapeKindsBenchScenario({super.flut5}) extends BenchScenario {
   }
 }
 
+/// The same with arcs, custom shapes and lines with many corners.
+class ContourKindsBenchScenario({super.flut5}) extends ShapeKindsBenchScenario {
+  static const int pages = 4;
+
+  @override
+  String get id => 'contour_kinds';
+  @override
+  int get elementCount => 800;
+
+  static const List<StrokeJoin> _joins = StrokeJoin.values;
+  static const List<StrokeCap> _caps = StrokeCap.values;
+
+  @override
+  void _drawKinds(_DrawKind kind, int page) {
+    strokeCap(StrokeCap.round);
+    strokeJoin(StrokeJoin.miter);
+    kind(60, (i, x, y) {
+      noStroke();
+      fill(_colorOf(i));
+      arc(x, y, 4 + i * 0.4, 4 + i * 0.4, i * 0.3, i * 0.4 + 0.3, ArcMode.pie);
+    });
+    kind(60, (i, x, y) {
+      fill(_colorOf(i, 0.8));
+      stroke(_colorOf(i + 5, 0.6));
+      strokeWeight(0.5 + i % 4 * 0.5);
+      arc(x, y, 24, 15 + i * 0.15, i * 0.3, i * 0.38 + 1, ArcMode.pie);
+    });
+    kind(60, (i, x, y) {
+      noFill();
+      stroke(_colorOf(i, i.isEven ? 1 : 0.6));
+      strokeCap(_caps[i % 3]);
+      strokeWeight(0.5 + i % 9);
+      arc(x, y, 22, 22 - i % 5, i * 0.2, i * 0.29 + 0.8);
+      strokeCap(StrokeCap.round);
+    });
+    kind(40, (i, x, y) {
+      i % 3 == 0 ? noStroke() : stroke(_colorOf(i + 5, 0.7));
+      strokeWeight(1 + i % 3);
+      fill(_colorOf(i));
+      arc(x, y, 24, 24, i * 0.2, i * 0.3 + 1, ArcMode.chord);
+    });
+    kind(60, (i, x, y) {
+      fill(_colorOf(i, 0.8));
+      noStroke();
+      _drawPetals(x, y, 3 + i * 0.16, 6, 0.3 + i % 7 * 0.1, i * 0.21);
+    });
+    kind(60, (i, x, y) {
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5, i % 4 == 0 ? 0.7 : 1));
+      strokeJoin(_joins[i % 3]);
+      strokeWeight(1 + i % 5 * 0.5);
+      _drawPetals(x, y, 12, 10, 0.5, i * 0.17);
+      strokeJoin(StrokeJoin.miter);
+    });
+    kind(60, (i, x, y) {
+      noFill();
+      stroke(_colorOf(i, i.isEven ? 1 : 0.7));
+      strokeCap(_caps[i % 3]);
+      strokeWeight(1 + i % 4);
+      final bend = 4 + i * 0.12;
+      beginShape();
+      curveVertex(x - 13, y);
+      curveVertex(x - 13, y);
+      curveVertex(x - 4, y - bend);
+      curveVertex(x + 5, y + bend);
+      curveVertex(x + 13, y - 3);
+      curveVertex(x + 13, y - 3);
+      endShape();
+      strokeCap(StrokeCap.round);
+    });
+    kind(60, (i, x, y) {
+      noStroke();
+      fill(_colorOf(i));
+      final size = 4 + i * 0.16, bend = math.sin(i * 0.7) * size * 0.4;
+      beginShape();
+      vertex(x - size, y);
+      quadraticVertex(x + bend, y - size, x + size, y);
+      quadraticVertex(x + bend, y + size, x - size, y);
+      endShape(close: true);
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      stroke(_colorOf(i + 5));
+      strokeWeight(1 + i % 3);
+      final pull = 5 + i * 0.3;
+      beginShape();
+      vertex(x, y + 11);
+      bezierVertex(x - 24, y - 3, x - pull, y - 16, x, y - 5);
+      bezierVertex(x + pull, y - 16, x + 24, y - 3, x, y + 11);
+      endShape(close: true);
+    });
+    kind(60, (i, x, y) {
+      noFill();
+      stroke(_colorOf(i, i.isEven ? 1 : 0.7));
+      strokeJoin(_joins[i % 3]);
+      strokeWeight(1 + i % 5 * 0.5);
+      beginShape();
+      for (var corner = 0; corner < 6; corner++) {
+        vertex(x - 12 + corner * 5, y + math.sin(i + corner * 1.8) * 11);
+      }
+      endShape();
+      strokeJoin(StrokeJoin.miter);
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      noStroke();
+      beginShape(ShapeMode.triangles);
+      for (var blade = 0; blade < 4; blade++) {
+        final angle = i * 0.3 + blade * math.pi / 2;
+        vertex(x, y);
+        vertex(x + math.cos(angle) * 13, y + math.sin(angle) * 13);
+        vertex(x + math.cos(angle + 0.6) * 13, y + math.sin(angle + 0.6) * 13);
+      }
+      endShape();
+    });
+    kind(60, (i, x, y) {
+      push();
+      translate(x, y);
+      rotate(i * 0.37);
+      fill(_colorOf(i, 0.9));
+      i.isEven ? noStroke() : stroke(_colorOf(i + 5));
+      strokeWeight(1.5);
+      switch (i % 3) {
+        case 0:
+          arc(0, 0, 25, 16, 0.4, 4.6, ArcMode.pie);
+        case 1:
+          _drawPetals(0, 0, 12, 8, 0.6, 0);
+        default:
+          beginShape();
+          vertex(-12, 0);
+          quadraticVertex(0, -14, 12, 0);
+          quadraticVertex(0, 6, -12, 0);
+          endShape(close: true);
+      }
+      pop();
+    });
+    kind(40, (i, x, y) {
+      fill(_colorOf(i));
+      noStroke();
+      beginShape();
+      vertex(x - 12, y - 12);
+      vertex(x + 12, y - 12);
+      vertex(x + 12, y + 12);
+      vertex(x - 12, y + 12);
+      beginContour();
+      vertex(x - 3, y - 3 - i * 0.1);
+      vertex(x - 4, y + 5);
+      vertex(x + 6, y + 4);
+      endContour();
+      endShape(close: true);
+    });
+  }
+
+  void _drawPetals(
+    double x,
+    double y,
+    double size,
+    int corners,
+    double depth,
+    double turn,
+  ) {
+    beginShape();
+    for (var corner = 0; corner < corners; corner++) {
+      final angle = turn + corner * 2 * math.pi / corners;
+      final reach = corner.isEven ? size : size * depth;
+      vertex(x + math.cos(angle) * reach, y + math.sin(angle) * reach);
+    }
+    endShape(close: true);
+  }
+}
+
 /// Every kind of simple shape for a few frames per page, to look for flicker:
 /// what stands still has to look the same in all of them.
 ///
-/// Without a [drift], arcs in the lower right corner come and go between the
-/// shapes. They change which of them share a canvas call.
+/// Without a [drift], blurred circles in the lower right corner come and go
+/// between the shapes. They change which of them share a canvas call.
 class ShapesOverTimeBenchScenario({
   super.flut5,
   @override required final String id,
@@ -995,13 +1199,16 @@ class ShapesOverTimeBenchScenario({
     if (drift > 0 || (place * 37 + _step * 53) % 11 > 0) return;
     noStroke();
     fill(_colorOf(place));
-    arc(width - 9, height - 9, 12, 12, 0, 2 + _step % 3);
+    blur(1);
+    circle(width - 9, height - 9, 10 + _step % 3);
+    noBlur();
   }
 }
 
 /// Every kind of simple shape standing still over a see-through background, to
-/// look for flicker. For three frames out of 40 an arc is drawn as well, which
-/// WebGL can't take, so the trail goes back and forth between its renderers.
+/// look for flicker. For three frames out of 40 a blurred circle is drawn as
+/// well, which WebGL can't take, so the trail goes back and forth between its
+/// renderers.
 class StillTrailBenchScenario({super.flut5}) extends ShapeKindsBenchScenario {
   static const int _framesPerPage = 160;
   static final List<int> steps = [
@@ -1020,6 +1227,8 @@ class StillTrailBenchScenario({super.flut5}) extends ShapeKindsBenchScenario {
     if (step % 40 >= 3) return;
     noStroke();
     fill(_colorOf(step));
-    arc(width - 9, height - 9, 12, 12, 0, 2);
+    blur(1);
+    circle(width - 9, height - 9, 12);
+    noBlur();
   }
 }

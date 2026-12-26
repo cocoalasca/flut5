@@ -104,6 +104,7 @@ const CALCULATION_SCENARIOS = [
 // Seeded random sketches, only ever compared pixel by pixel.
 const FIDELITY_SCENARIOS = [
   'shape_kinds',
+  'contour_kinds',
   'still_shapes',
   'still_shapes_trail',
   'drifting_shapes',
