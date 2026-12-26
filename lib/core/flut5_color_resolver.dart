@@ -1,5 +1,5 @@
 import 'dart:typed_data' show Uint32List;
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, ColorSpace;
 
 /// Result of resolving a multi-argument color call (`fill`, `stroke`,
 /// `background`, `tint`, `shadowFill`, `color`, `Flut5Image.set`).
@@ -56,6 +56,30 @@ bool flut5IsSameColor(Color a, Color b) =>
         a.b == b.b &&
         a.a == b.a &&
         a.colorSpace == b.colorSpace;
+
+/// [color] as an unsigned 32-bit number, or `-1` if its space isn't sRGB.
+///
+/// The same as [Color.toARGB32], which keeps every channel in its limits with
+/// a [num.clamp] that takes long in debug mode in the browser.
+int flut5ArgbOf(Color color) {
+  if (color.colorSpace != ColorSpace.sRGB) return -1;
+  final a = color.a, r = color.r, g = color.g, b = color.b;
+  if (a >= 0 &&
+      a <= 1 &&
+      r >= 0 &&
+      r <= 1 &&
+      g >= 0 &&
+      g <= 1 &&
+      b >= 0 &&
+      b <= 1) {
+    return ((a * 255).round() << 24 |
+            (r * 255).round() << 16 |
+            (g * 255).round() << 8 |
+            (b * 255).round()) >>>
+        0;
+  }
+  return color.toARGB32();
+}
 
 /// Returns a canonical [Color] instance for an unsigned 32-bit sRGB [argb]
 /// value using a small fixed direct-mapped table.

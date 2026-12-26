@@ -37,7 +37,13 @@ mixin Flut5Fill {
 
   /// Current fill color. When a gradient is active this stays opaque so
   /// `fillColor != Colors.transparent` still signals "has fill" downstream.
-  Color fillColor = flut5Black;
+  Color get fillColor => _assignedFillColor ?? _appliedFillColor;
+  set fillColor(Color color) {
+    _assignedFillColor = identical(color, _appliedFillColor) ? null : color;
+  }
+
+  /// What a sketch has assigned to [fillColor] since the last [fill].
+  Color? _assignedFillColor;
 
   /// Current fill gradient, or `null` when filling with a solid color.
   Gradient? fillGradient;
@@ -54,7 +60,12 @@ mixin Flut5Fill {
   /// The color [fill] / [noFill] last wrote into the paint. Lets a repeated
   /// call with the same value return early without trusting [fillColor],
   /// which is a public field a sketch can assign directly.
-  Color _appliedFillColor = flut5Black;
+  Color get _appliedFillColor =>
+      _madeFillColor ??= flut5InternArgbColor(_appliedFillArgb);
+
+  /// [_appliedFillColor], or `null` if nobody has asked for it since it was
+  /// given as numbers. Many sketches do that for every shape.
+  Color? _madeFillColor = flut5Black;
   int _appliedFillArgb = 0xFF000000;
 
   final Paint _fillPaint = Paint()
@@ -151,8 +162,8 @@ mixin Flut5Fill {
     }
     if (input is Color && a == null && b == null && c == null && d == null) {
       if (fillGradient == null &&
-          identical(input, _appliedFillColor) &&
-          identical(fillColor, _appliedFillColor)) {
+          _assignedFillColor == null &&
+          identical(input, _madeFillColor)) {
         return;
       }
       _applyFillColor(input);
@@ -184,9 +195,9 @@ mixin Flut5Fill {
       }
       fillGradient = input;
       fillGradientRect = rect;
-      _appliedFillColor = flut5Black;
+      _madeFillColor = flut5Black;
       _appliedFillArgb = 0xFF000000;
-      fillColor = flut5Black;
+      _assignedFillColor = null;
       if (rect == null) {
         _shaderGradient = null;
         _shaderRect = null;
@@ -210,44 +221,36 @@ mixin Flut5Fill {
   }
 
   void _applyFillArgb(int argb) {
-    // Unchanged sRGB color: skip Color allocation and preserve paint snapshot
-    // identity for render-queue batching.
-    if (fillGradient == null &&
-        _appliedFillArgb == argb &&
-        identical(fillColor, _appliedFillColor)) {
-      return;
-    }
-    _applyFillColor(flut5InternArgbColor(argb), knownArgb: argb);
-  }
-
-  void _applyFillColor(Color color, {int? knownArgb}) {
     // Unchanged: keep the version, and with it the paint snapshot the render
     // queue batches by — `fill(c)` inside a loop must not split the batch.
-    if (fillGradient == null) {
-      if (identical(fillColor, color) && identical(_appliedFillColor, color)) {
-        return;
-      }
-      final skipEq =
-          knownArgb != null &&
-          _appliedFillArgb >= 0 &&
-          knownArgb != _appliedFillArgb &&
-          identical(fillColor, _appliedFillColor);
-      if (!skipEq &&
-          flut5IsSameColor(fillColor, color) &&
-          flut5IsSameColor(_appliedFillColor, color)) {
-        return;
-      }
+    if (argb == _appliedFillArgb &&
+        fillGradient == null &&
+        _assignedFillColor == null) {
+      return;
     }
-    _appliedFillColor = color;
-    if (knownArgb == null) Flut5WideGamut.noteColor(color);
-    _appliedFillArgb =
-        knownArgb ??
-        (color.colorSpace == ui.ColorSpace.sRGB ? color.toARGB32() : -1);
-    fillColor = color;
-    fillGradient = null;
-    fillGradientRect = null;
-    _shaderGradient = null;
-    _shaderRect = null;
+    _setFill(argb, null);
+  }
+
+  void _applyFillColor(Color color) {
+    final argb = flut5ArgbOf(color);
+    if ((argb == _appliedFillArgb || _assignedFillColor != null) &&
+        fillGradient == null &&
+        flut5IsSameColor(fillColor, color) &&
+        flut5IsSameColor(_appliedFillColor, color)) {
+      return;
+    }
+    if (argb < 0) Flut5WideGamut.noteColor(color);
+    _setFill(argb, color);
+  }
+
+  void _setFill(int argb, Color? color) {
+    _madeFillColor = color;
+    _appliedFillArgb = argb;
+    if (_assignedFillColor != null) _assignedFillColor = null;
+    if (fillGradient != null) fillGradient = null;
+    if (fillGradientRect != null) fillGradientRect = null;
+    if (_shaderGradient != null) _shaderGradient = null;
+    if (_shaderRect != null) _shaderRect = null;
     _fillVersion++;
   }
 
@@ -258,38 +261,26 @@ mixin Flut5Fill {
         'noFill() cannot be called inside beginBatch/endBatch',
       );
     }
-    if (fillGradient == null) {
-      if (identical(fillColor, flut5Transparent) &&
-          identical(_appliedFillColor, flut5Transparent)) {
-        return;
-      }
-      if (fillColor == flut5Transparent &&
-          _appliedFillColor == flut5Transparent) {
-        return;
-      }
+    if (_appliedFillArgb == 0 &&
+        fillGradient == null &&
+        flut5IsSameColor(fillColor, flut5Transparent) &&
+        flut5IsSameColor(_appliedFillColor, flut5Transparent)) {
+      return;
     }
-    _appliedFillColor = flut5Transparent;
-    _appliedFillArgb = 0;
-    fillColor = flut5Transparent;
-    fillGradient = null;
-    fillGradientRect = null;
-    _shaderGradient = null;
-    _shaderRect = null;
-    _fillVersion++;
+    _setFill(0, flut5Transparent);
   }
 
   @pragma('vm:prefer-inline')
   bool get _hasFill {
-    final c = fillColor;
-    if (identical(c, flut5Transparent)) return false;
-    if (identical(c, _appliedFillColor)) return _appliedFillArgb != 0;
-    return c != flut5Transparent;
+    final assigned = _assignedFillColor;
+    return assigned == null
+        ? _appliedFillArgb != 0
+        : assigned != flut5Transparent;
   }
 
   /// Internal: the fill as a 32-bit number if it is nothing but a colour, 0 if
   /// there is none, and -1 if it is anything else.
-  int get plainFillArgb =>
-      fillGradient == null && identical(fillColor, _appliedFillColor)
+  int get plainFillArgb => fillGradient == null && _assignedFillColor == null
       ? _appliedFillArgb
       : -1;
 

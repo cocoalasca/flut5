@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'dart:ui' as ui show ColorSpace;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
@@ -55,7 +54,13 @@ mixin Flut5Stroke {
 
   /// Current stroke color. When a gradient is active this stays opaque so
   /// `strokeColor != Colors.transparent` still signals "has stroke" downstream.
-  Color strokeColor = flut5Black;
+  Color get strokeColor => _assignedStrokeColor ?? _appliedStrokeColor;
+  set strokeColor(Color color) {
+    _assignedStrokeColor = identical(color, _appliedStrokeColor) ? null : color;
+  }
+
+  /// What a sketch has assigned to [strokeColor] since the last [stroke].
+  Color? _assignedStrokeColor;
 
   /// Current stroke gradient, or `null` when stroking with a solid color.
   Gradient? strokeGradient;
@@ -73,7 +78,12 @@ mixin Flut5Stroke {
   /// Lets a repeated call with the same value return early without trusting
   /// [strokeColor] and [strokeWeightVal], which are public fields a sketch
   /// can assign directly.
-  Color _appliedStrokeColor = flut5Black;
+  Color get _appliedStrokeColor =>
+      _madeStrokeColor ??= flut5InternArgbColor(_appliedStrokeArgb);
+
+  /// [_appliedStrokeColor], or `null` if nobody has asked for it since it was
+  /// given as numbers. Many sketches do that for every shape.
+  Color? _madeStrokeColor = flut5Black;
   int _appliedStrokeArgb = 0xFF000000;
   double _appliedStrokeWeight = 1.0;
   StrokeCap _appliedStrokeCap = StrokeCap.round;
@@ -213,8 +223,8 @@ mixin Flut5Stroke {
     }
     if (input is Color && a == null && b == null && c == null && d == null) {
       if (strokeGradient == null &&
-          identical(input, _appliedStrokeColor) &&
-          identical(strokeColor, _appliedStrokeColor)) {
+          _assignedStrokeColor == null &&
+          identical(input, _madeStrokeColor)) {
         return;
       }
       _applyStrokeColor(input);
@@ -245,9 +255,9 @@ mixin Flut5Stroke {
       }
       strokeGradient = input;
       strokeGradientRect = rect;
-      _appliedStrokeColor = flut5Black;
+      _madeStrokeColor = flut5Black;
       _appliedStrokeArgb = 0xFF000000;
-      strokeColor = flut5Black;
+      _assignedStrokeColor = null;
       if (rect == null) {
         _shaderGradient = null;
         _shaderRect = null;
@@ -271,43 +281,36 @@ mixin Flut5Stroke {
   }
 
   void _applyStrokeArgb(int argb) {
-    if (strokeGradient == null &&
-        _appliedStrokeArgb == argb &&
-        identical(strokeColor, _appliedStrokeColor)) {
-      return;
-    }
-    _applyStrokeColor(flut5InternArgbColor(argb), knownArgb: argb);
-  }
-
-  void _applyStrokeColor(Color color, {int? knownArgb}) {
     // Unchanged: keep the version, and with it the paint snapshot the render
     // queue batches by — `stroke(c)` inside a loop must not split the batch.
-    if (strokeGradient == null) {
-      if (identical(strokeColor, color) &&
-          identical(_appliedStrokeColor, color)) {
-        return;
-      }
-      final skipEq =
-          knownArgb != null &&
-          _appliedStrokeArgb >= 0 &&
-          knownArgb != _appliedStrokeArgb &&
-          identical(strokeColor, _appliedStrokeColor);
-      if (!skipEq &&
-          flut5IsSameColor(strokeColor, color) &&
-          flut5IsSameColor(_appliedStrokeColor, color)) {
-        return;
-      }
+    if (argb == _appliedStrokeArgb &&
+        strokeGradient == null &&
+        _assignedStrokeColor == null) {
+      return;
     }
-    _appliedStrokeColor = color;
-    if (knownArgb == null) Flut5WideGamut.noteColor(color);
-    _appliedStrokeArgb =
-        knownArgb ??
-        (color.colorSpace == ui.ColorSpace.sRGB ? color.toARGB32() : -1);
-    strokeColor = color;
-    strokeGradient = null;
-    strokeGradientRect = null;
-    _shaderGradient = null;
-    _shaderRect = null;
+    _setStroke(argb, null);
+  }
+
+  void _applyStrokeColor(Color color) {
+    final argb = flut5ArgbOf(color);
+    if ((argb == _appliedStrokeArgb || _assignedStrokeColor != null) &&
+        strokeGradient == null &&
+        flut5IsSameColor(strokeColor, color) &&
+        flut5IsSameColor(_appliedStrokeColor, color)) {
+      return;
+    }
+    if (argb < 0) Flut5WideGamut.noteColor(color);
+    _setStroke(argb, color);
+  }
+
+  void _setStroke(int argb, Color? color) {
+    _madeStrokeColor = color;
+    _appliedStrokeArgb = argb;
+    if (_assignedStrokeColor != null) _assignedStrokeColor = null;
+    if (strokeGradient != null) strokeGradient = null;
+    if (strokeGradientRect != null) strokeGradientRect = null;
+    if (_shaderGradient != null) _shaderGradient = null;
+    if (_shaderRect != null) _shaderRect = null;
     _strokeVersion++;
   }
 
@@ -318,24 +321,13 @@ mixin Flut5Stroke {
         'noStroke() cannot be called inside beginBatch/endBatch',
       );
     }
-    if (strokeGradient == null) {
-      if (identical(strokeColor, flut5Transparent) &&
-          identical(_appliedStrokeColor, flut5Transparent)) {
-        return;
-      }
-      if (strokeColor == flut5Transparent &&
-          _appliedStrokeColor == flut5Transparent) {
-        return;
-      }
+    if (_appliedStrokeArgb == 0 &&
+        strokeGradient == null &&
+        flut5IsSameColor(strokeColor, flut5Transparent) &&
+        flut5IsSameColor(_appliedStrokeColor, flut5Transparent)) {
+      return;
     }
-    _appliedStrokeColor = flut5Transparent;
-    _appliedStrokeArgb = 0;
-    strokeColor = flut5Transparent;
-    strokeGradient = null;
-    strokeGradientRect = null;
-    _shaderGradient = null;
-    _shaderRect = null;
-    _strokeVersion++;
+    _setStroke(0, flut5Transparent);
   }
 
   /// Sets the stroke thickness in pixels.
@@ -465,16 +457,16 @@ mixin Flut5Stroke {
 
   @pragma('vm:prefer-inline')
   bool get _hasStroke {
-    final c = strokeColor;
-    if (identical(c, flut5Transparent)) return false;
-    if (identical(c, _appliedStrokeColor)) return _appliedStrokeArgb != 0;
-    return c != flut5Transparent;
+    final assigned = _assignedStrokeColor;
+    return assigned == null
+        ? _appliedStrokeArgb != 0
+        : assigned != flut5Transparent;
   }
 
   /// Internal: the stroke as a 32-bit number if it is nothing but a colour, 0 if
   /// there is none, and -1 if it is anything else.
   int get plainStrokeArgb =>
-      strokeGradient == null && identical(strokeColor, _appliedStrokeColor)
+      strokeGradient == null && _assignedStrokeColor == null
       ? _appliedStrokeArgb
       : -1;
 
