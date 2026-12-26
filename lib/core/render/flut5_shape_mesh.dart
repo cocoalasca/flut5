@@ -440,6 +440,7 @@ class Flut5ShapeMesh({
   /// Adds the ellipse inside [rect], filled or outlined as [paint] says.
   bool addEllipse(Rect rect, Paint paint) =>
       _addEllipse(rect, paint) ||
+      _addNarrowEllipse(rect, paint) ||
       _addPixels(paint, (path) => path.addOval(rect));
 
   bool _addEllipse(Rect rect, Paint paint) {
@@ -1011,8 +1012,9 @@ class Flut5ShapeMesh({
   /// Cells from one radius to another that is e times as long.
   static const double _ovalCells = 32 / math.ln2;
 
-  /// Adds what is between two ellipses, one larger and one smaller by [half]
-  /// each way: that is what Skia takes for the outline.
+  /// Adds the outline of an ellipse, a band as wide everywhere that reaches
+  /// [half] to either side. Returns whether its ends bend gently enough for the
+  /// inner side.
   bool _addEllipseOutline(
     double x,
     double y,
@@ -1021,42 +1023,27 @@ class Flut5ShapeMesh({
     double half,
     int color,
   ) {
-    final fringe = 0.5 / _scale;
-    final innerX = radiusX - half, innerY = radiusY - half;
-    final long = math.max(innerX, innerY), short = math.min(innerX, innerY);
-    if (!(short > 0 && short * short / long * _scale >= 1)) return false;
-    // Between its ends, what is between two ellipses is thinner than there.
-    final thinnest =
-        4 * half * _scale * math.sqrt(radiusX * radiusY) / (radiusX + radiusY);
-    if (thinnest < 0.9) return false;
-    final pieces = _piecesFor(math.max(radiusX, radiusY) + half);
+    final long = math.max(radiusX, radiusY), short = math.min(radiusX, radiusY);
+    if (!((short * short / long - half) * _scale >= 0.5)) return false;
+    // At its ends the outer side bends as if the ellipse were this much larger.
+    final uneven = long / short;
+    final pieces = _piecesFor(long + half * uneven * uneven);
     final circle = _circleOf(pieces), bulge = _bulgeOf(pieces);
-    final outerX = radiusX + half, outerY = radiusY + half;
-    final width = 2 * half * _scale;
+    final reach = half * bulge + 0.5 / _scale, across = 2 * half * _scale + 0.5;
     _turn(x, y, 1, 0);
     _reserve(2 * pieces + 4);
     _startStrip();
     for (var i = 0; i <= pieces; i++) {
       final at = i == pieces ? 0 : 2 * i;
       final cos = circle[at], sin = circle[at + 1];
-      // Where the way out from each of the three ellipses leads.
-      var growX = cos * outerY, growY = sin * outerX;
-      final out = fringe / math.sqrt(growX * growX + growY * growY);
-      final farX = outerX * bulge * cos + out * growX;
-      final farY = outerY * bulge * sin + out * growY;
-      growX = cos * innerY;
-      growY = sin * innerX;
-      final back = fringe / math.sqrt(growX * growX + growY * growY);
-      final nearX = innerX * bulge * cos - back * growX;
-      final nearY = innerY * bulge * sin - back * growY;
-      growX = cos * radiusY;
-      growY = sin * radiusX;
-      final share =
-          (cos * growX + sin * growY) /
-          math.sqrt(growX * growX + growY * growY);
-      final across = width * share + 0.5;
-      _corner(farX, farY, -0.5, _high(across), color);
-      _corner(nearX, nearY, across, _high(-0.5), color);
+      final alongX = radiusX * bulge * cos, alongY = radiusY * bulge * sin;
+      // Straight out from there.
+      var outX = cos * radiusY, outY = sin * radiusX;
+      final out = reach / math.sqrt(outX * outX + outY * outY);
+      outX *= out;
+      outY *= out;
+      _corner(alongX + outX, alongY + outY, -0.5, _high(across), color);
+      _corner(alongX - outX, alongY - outY, across, _high(-0.5), color);
     }
     _endStrip();
     return true;

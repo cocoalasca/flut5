@@ -868,12 +868,11 @@ class Flut5RenderQueue() {
     if (_foldHasLinear || !_isMark(fill, stroke)) return false;
     final outline = stroke == 0 ? 0.0 : weight;
     final long = math.max(width, height) / 2, short = math.min(width, height) / 2;
-    final inner = short - outline / 2;
-    // The ends of a thin one bend too sharply for triangles. An outline fades
-    // where it is thinner than a pixel, for which there is another way.
-    if (!(inner > 0 && inner * inner * pixelRatio >= long) ||
+    // The ends of a thin one bend too sharply for a single band.
+    final room = stroke == 0 ? 1.0 : 0.5;
+    if (!((short * short / long - outline / 2) * pixelRatio >= room) ||
         !((long + outline) * pixelRatio <= _largestMark) ||
-        stroke != 0 && !(weight * short / long * pixelRatio >= 1)) {
+        stroke != 0 && !(weight * pixelRatio >= 1)) {
       return false;
     }
     final left = x - width / 2 + _foldDx, top = y - height / 2 + _foldDy;

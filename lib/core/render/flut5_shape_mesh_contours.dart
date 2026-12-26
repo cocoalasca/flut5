@@ -74,6 +74,125 @@ extension Flut5MeshContours on Flut5ShapeMesh {
     return isFilled ? _fillContour() : _outlineContour(paint);
   }
 
+  /// Adds the outline of an ellipse whose ends bend more tightly than it is
+  /// wide. It has a hole with a corner at each end, or none at all.
+  bool _addNarrowEllipse(Rect rect, Paint paint) {
+    // Pixels are exact, where they may be used.
+    if (paint.style == PaintingStyle.fill ||
+        _canAddPixels ||
+        !_takesStroke(paint)) {
+      return false;
+    }
+    final radiusX = rect.width / 2, radiusY = rect.height / 2;
+    final long = math.max(radiusX, radiusY), short = math.min(radiusX, radiusY);
+    final half = _lastStrokeWidth / 2;
+    if (!(2 * half * _scale >= Flut5ShapeMesh._thinnest) ||
+        !(short * _scale >= 0.5 && long * _scale <= _longestNarrow)) {
+      return false;
+    }
+    final uneven = long / short;
+    final pieces = _piecesFor(long + half * uneven * uneven);
+    // Along its longer side, whichever that is.
+    final isUpright = radiusY > radiusX;
+    _turn(
+      rect.left + radiusX,
+      rect.top + radiusY,
+      isUpright ? 0 : 1,
+      isUpright ? 1 : 0,
+    );
+    if (short > half) return _addNarrowRing(long, short, half, pieces);
+    _addNarrowDisc(long, short, half, pieces);
+    return true;
+  }
+
+  /// In device pixels. A longer one has few others beside it.
+  static const double _longestNarrow = 128;
+
+  /// Adds the outline around a hole. Returns `false` if that is so narrow that
+  /// both of its sides are smoothed at once.
+  bool _addNarrowRing(double long, double short, double half, int pieces) {
+    final bulge = Flut5ShapeMesh._bulgeOf(pieces);
+    final reach = half * bulge + 0.5 / _scale;
+    if (reach >= short || reach * long <= short * short) return false;
+    // Straight in from the points near an end, the inner side would be past the
+    // middle line. There it is the corner of the hole. `steep` is how long the
+    // way out from the first point is that isn't near one.
+    final steep = reach * long / short;
+    final cornerSine = math.sqrt(
+      (steep * steep - short * short) / (long * long - short * short),
+    );
+    final corner =
+        bulge *
+        math.sqrt(1 - cornerSine * cornerSine) *
+        (long - short * short / long);
+    final circle = Flut5ShapeMesh._circleOf(pieces), color = _lastStrokeColor;
+    final wide = 2 * half * _scale + 0.5;
+    final high = Flut5ShapeMesh._high(wide);
+    final edge = Flut5ShapeMesh._high(-0.5);
+    _reserve(4 * pieces + 4);
+    _startStrip();
+    var beforeX = 0.0, beforeY = 0.0;
+    var wasNearEnd = false;
+    for (var i = 0; i <= pieces; i++) {
+      final at = i == pieces ? 0 : 2 * i;
+      final cos = circle[at], sin = circle[at + 1];
+      var outX = cos * short, outY = sin * long;
+      final length = math.sqrt(outX * outX + outY * outY);
+      outX *= reach / length;
+      outY *= reach / length;
+      final alongX = long * bulge * cos, alongY = short * bulge * sin;
+      final farX = alongX + outX, farY = alongY + outY;
+      final isNearEnd = length < steep;
+      final nearX = !isNearEnd ? alongX - outX : (cos > 0 ? corner : -corner);
+      final nearY = isNearEnd ? 0.0 : alongY - outY;
+      if (isNearEnd && wasNearEnd) {
+        // Between this point and the last one the inner side is a single corner,
+        // further from the outer side than the outline is wide.
+        final sideX = farX - beforeX, sideY = farY - beforeY;
+        final away =
+            ((nearX - beforeX) * sideY - (nearY - beforeY) * sideX).abs() /
+            math.sqrt(sideX * sideX + sideY * sideY);
+        final across = away * _scale - 0.5;
+        _corner(beforeX, beforeY, -0.5, high, color);
+        _corner(nearX, nearY, across, edge, color);
+        _corner(farX, farY, -0.5, high, color);
+        _corner(nearX, nearY, across, edge, color);
+      }
+      _corner(farX, farY, -0.5, high, color);
+      _corner(nearX, nearY, wide, edge, color);
+      beforeX = farX;
+      beforeY = farY;
+      wasNearEnd = isNearEnd;
+    }
+    _endStrip();
+    return true;
+  }
+
+  /// Adds an outline that covers all of what it is around.
+  void _addNarrowDisc(double long, double short, double half, int pieces) {
+    final circle = Flut5ShapeMesh._circleOf(pieces);
+    final bulge = Flut5ShapeMesh._bulgeOf(pieces);
+    final color = _lastStrokeColor, fringe = 0.5 / _scale;
+    final deep = (short + half) * _scale;
+    final high = Flut5ShapeMesh._high(Flut5ShapeMesh._far);
+    // From its edge to the middle line, which is as deep as it gets.
+    final middle = long - short;
+    _reserve(2 * pieces + 2);
+    _startStrip();
+    for (var i = 0; i <= pieces; i++) {
+      final at = i == pieces ? 0 : 2 * i;
+      final cos = circle[at], sin = circle[at + 1];
+      final outX = cos * short, outY = sin * long;
+      final out =
+          (half * bulge + fringe) / math.sqrt(outX * outX + outY * outY);
+      final x = long * bulge * cos + out * outX;
+      final y = short * bulge * sin + out * outY;
+      _corner(x, y, -0.5, high, color);
+      _corner(middle * cos, 0, deep, high, color);
+    }
+    _endStrip();
+  }
+
   /// Adds the polygon with these [corners], `x, y` pairs, whatever its form.
   bool _addAnyPolygon(Float32List corners, Paint paint) {
     final isFilled = paint.style == PaintingStyle.fill;
@@ -124,7 +243,8 @@ extension Flut5MeshContours on Flut5ShapeMesh {
         // The width of an outline doesn't scale along.
         if (!isFilled && (a * a + b * b - 1).abs() > 1e-9) return false;
         enter(a, b, dx, dy);
-        final isTaken = _addEllipse(oval, paint);
+        final isTaken =
+            _addEllipse(oval, paint) || _addNarrowEllipse(oval, paint);
         leave();
         // At the ends of a narrow one the outline lies over itself.
         isBetterAsPixels =
