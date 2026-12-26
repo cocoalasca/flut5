@@ -662,7 +662,32 @@ class Flut5RenderQueue() {
       Flut5ShapeMesh.isUsed &&
       _meshReplay.usesMeshes &&
       liesOnScreenPixels &&
-      _mayReorderShapes;
+      _mayReorderShapes &&
+      _framesOfStalePaints < _mostFramesOfStalePaints;
+
+  // Circles and rects that go with the points and lines need a second paint for
+  // every colour. If those are new in frame after frame, making them and
+  // clearing them away takes longer than it saves: a sketch with 1,400 colours
+  // of its own fell from 454 to 248 fps. Then they go the other way for a
+  // while, which gives the same picture.
+  int _framesOfStalePaints = 0;
+  static const int _mostFramesOfStalePaints = 3;
+  static const int _framesToForgetStalePaints = 240;
+  static const int _mostNewPaintsPerFrame = 256;
+
+  void _countNewPaints() {
+    final made =
+        _circlePointPaints.takeMadeCount() + _rectLinePaints.takeMadeCount();
+    if (_framesOfStalePaints >= _mostFramesOfStalePaints) {
+      if (++_framesOfStalePaints >= _framesToForgetStalePaints) {
+        _framesOfStalePaints = 0;
+      }
+    } else {
+      _framesOfStalePaints = made > _mostNewPaintsPerFrame
+          ? _framesOfStalePaints + 1
+          : 0;
+    }
+  }
 
   // ── Pending image atlas (same-source blits merged via drawRawAtlas) ───
   //
@@ -5103,6 +5128,7 @@ class Flut5RenderQueue() {
     _releaseBatchPaths();
     _pointCount = 0;
     _pointBoxFiledCount = 0;
+    _countNewPaints();
     _pointRuns.clear();
     _pendingPointPaint = null;
     _pendingPointShadow = null;
@@ -6736,6 +6762,14 @@ class _FillStrokePaints(
   Paint? _lastFill;
   double _lastWidth = -1;
   Paint? _lastPaint;
+  int _madeCount = 0;
+
+  /// How many paints were made since this was asked last.
+  int takeMadeCount() {
+    final count = _madeCount;
+    _madeCount = 0;
+    return count;
+  }
 
   /// [fill] as a stroke [width] wide.
   Paint of(Paint fill, double width) {
@@ -6754,6 +6788,7 @@ class _FillStrokePaints(
       if (widths.count >= _mostWidthsPerFill) widths.clear();
       widths.add(width, paint);
       _fillOfStroke[paint] = fill;
+      _madeCount++;
     }
     _lastFill = fill;
     _lastWidth = width;

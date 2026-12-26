@@ -103,6 +103,25 @@ void main() {
     });
   }
 
+  test('shapes with ever new colours go the other way for a while', () async {
+    var frame = 0;
+    final sketch = _Sketch((e) {
+      e.noStroke();
+      for (var i = 0; i < 900; i++) {
+        e
+          ..fill(Color(0xFF000000 | (i * 4099 + frame * 7919) & 0xFFFFFF))
+          ..circle(xOf(i), yOf(i), 8 + i % 5);
+      }
+    });
+    final runs = <int>[];
+    for (; frame < 12; frame++) {
+      await sketch.frame();
+      runs.add(sketch.runsInLastFrame);
+    }
+    expect(runs.sublist(1, 3), everyElement(greaterThan(0)));
+    expect(runs.sublist(6), everyElement(0));
+  });
+
   test('a shadow, a blur or another blend mode keeps its place', () async {
     final sketch = _Sketch((e) {
       e.strokeWeight(6);
