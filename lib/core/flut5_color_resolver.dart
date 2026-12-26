@@ -44,6 +44,19 @@ final List<Color?> _argbColorCache = List<Color?>.filled(
   null,
 );
 
+/// Whether [a] and [b] are the same colour.
+///
+/// [Color.==] also compares their types, which takes long in debug mode in the
+/// browser: 6 % of the time of a sketch with 20,000 points in many colours.
+@pragma('vm:prefer-inline')
+bool flut5IsSameColor(Color a, Color b) =>
+    identical(a, b) ||
+    a.r == b.r &&
+        a.g == b.g &&
+        a.b == b.b &&
+        a.a == b.a &&
+        a.colorSpace == b.colorSpace;
+
 /// Returns a canonical [Color] instance for an unsigned 32-bit sRGB [argb]
 /// value using a small fixed direct-mapped table.
 ///

@@ -47,6 +47,13 @@ class Flut5MeshReplay() {
   int _refusals = 0;
   bool _isUndecided = true;
   bool _isResting = false;
+
+  /// Whether the last frame went into meshes, so the next one likely does too.
+  ///
+  /// Where a [Flut5MeshBalance] times one way against the other, it is always
+  /// false: both have to draw the same items.
+  bool get usesMeshes => _usesMeshes;
+  bool _usesMeshes = false;
   int _framesToCount = 0;
   int _framesBetweenCounts = 0;
   static const int _firstFramesBetweenCounts = 30;
@@ -89,6 +96,7 @@ class Flut5MeshReplay() {
       _isResting = false;
       _decide();
     }
+    _usesMeshes = false;
     if (_isResting && --_framesToCount > 0) {
       _drawEach(canvas, items, skips);
       return;
@@ -96,6 +104,7 @@ class Flut5MeshReplay() {
     final balance = _balance;
     if (balance == null || _isResting) {
       _drawMeshes(canvas, items, pixelRatio, skips);
+      _usesMeshes = balance == null && !_isResting;
       return;
     }
     _stopwatch
@@ -224,6 +233,7 @@ class Flut5MeshReplay() {
     _now = _Placement.none;
     _saved.clear();
     final isComplete = _collectAll(items);
+    _usesMeshes = isComplete;
     _mesh = mesh;
     return isComplete;
   }

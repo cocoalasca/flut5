@@ -31,6 +31,7 @@ import 'flut5_traced_path.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
+import 'items/flut5_paint_runs_render_item.dart';
 import 'items/flut5_path_render_item.dart';
 import 'items/flut5_pixelate_render_item.dart';
 import 'items/flut5_rect_render_item.dart';
@@ -144,6 +145,10 @@ class Flut5RenderQueue() {
   final Map<Paint, int> _openPointBatchOfPaint = Map.identity();
   final Flut5OverlapIndex _laterPointBoxes = Flut5OverlapIndex();
   int _pointBoxFiledCount = 0;
+
+  /// The runs before the newest one in [_pointBuffer], if points of several
+  /// paints share it: see [_keepsMarksInOrder].
+  List<PaintRun> _pointRuns = [];
   final Flut5JoinTally _pointJoinTally = Flut5JoinTally();
   int _restingPointPaintChanges = 0;
 
@@ -159,6 +164,9 @@ class Flut5RenderQueue() {
   final Map<Paint, int> _openLineBatchOfPaint = Map.identity();
   final Flut5OverlapIndex _laterLineBoxes = Flut5OverlapIndex();
   int _lineBoxFiledCount = 0;
+
+  /// [_pointRuns] for lines.
+  List<PaintRun> _lineRuns = [];
   final Flut5JoinTally _lineJoinTally = Flut5JoinTally();
   int _restingLinePaintChanges = 0;
 
@@ -647,6 +655,15 @@ class Flut5RenderQueue() {
   bool get _mayReorderShapes =>
       _activeShadow == null && !_canvasLinear && _pixelateScopes == 0;
 
+  /// Whether points and lines of many paints stay in the order they are drawn
+  /// in, as one item, instead of joining batches of their paint. A mesh takes
+  /// them in one call either way.
+  bool get _keepsMarksInOrder =>
+      Flut5ShapeMesh.isUsed &&
+      _meshReplay.usesMeshes &&
+      liesOnScreenPixels &&
+      _mayReorderShapes;
+
   // ── Pending image atlas (same-source blits merged via drawRawAtlas) ───
   //
   // Consecutive image() calls collapse into one Canvas.drawRawAtlas when they
@@ -775,6 +792,11 @@ class Flut5RenderQueue() {
   /// [clear]. Only for paths handed straight to this queue within the current
   /// frame: nothing else may hold on to one past [clear].
   Path takeBatchPath() => _takeBatchPath();
+
+  // Kept, since taking a method as a function is slow in debug mode.
+  late final Path Function() _takePath = _takeBatchPath;
+  late final bool Function(double, double, double, double) _mayCutHole =
+      _landsOnUnwoundShape;
 
   Path _takeBatchPath() {
     // Flutter 3.50's EnginePath.reset() calls collect() immediately, freeing
@@ -2069,6 +2091,24 @@ class Flut5RenderQueue() {
   /// behind a new one. Returns `true` if `(x, y)` was already appended to an
   /// older batch.
   bool _tryJoinOrParkPointBatch(double x, double y, Paint paint, bool alone) {
+    if (_keepsMarksInOrder &&
+        !alone &&
+        _openPointBatches.isEmpty &&
+        _pendingPointShadow == null &&
+        !_pointsAlone(_pendingPointPaint!)) {
+      _pointRuns.add(
+        PaintRun(
+          _pendingPointPaint!,
+          _circlePointPaints.fillOf(_pendingPointPaint!),
+          _pointCount,
+        ),
+      );
+      _pendingPointPaint = paint;
+      _ensurePointCapacity(_pointCount + 2);
+      _pointBuffer[_pointCount++] = x;
+      _pointBuffer[_pointCount++] = y;
+      return true;
+    }
     if (_restingPointPaintChanges > 0) {
       _restingPointPaintChanges--;
       _flushPoints();
@@ -2282,6 +2322,27 @@ class Flut5RenderQueue() {
     bool alone, {
     bool isRect = false,
   }) {
+    if (_keepsMarksInOrder &&
+        !alone &&
+        _openLineBatches.isEmpty &&
+        _pendingLineShadow == null &&
+        !_lineAlone(_pendingLinePaint!, true)) {
+      _lineRuns.add(
+        PaintRun(
+          _pendingLinePaint!,
+          _rectLinePaints.fillOf(_pendingLinePaint!),
+          _lineCount,
+        ),
+      );
+      _pendingLinePaint = paint;
+      _pendingLineIsRects = isRect;
+      _ensureLineCapacity(_lineCount + 4);
+      _lineBuffer[_lineCount++] = x1;
+      _lineBuffer[_lineCount++] = y1;
+      _lineBuffer[_lineCount++] = x2;
+      _lineBuffer[_lineCount++] = y2;
+      return true;
+    }
     if (_restingLinePaintChanges > 0) {
       _restingLinePaintChanges--;
       _flushLines();
@@ -5042,6 +5103,7 @@ class Flut5RenderQueue() {
     _releaseBatchPaths();
     _pointCount = 0;
     _pointBoxFiledCount = 0;
+    _pointRuns.clear();
     _pendingPointPaint = null;
     _pendingPointShadow = null;
     _circlesAmongPoints = false;
@@ -5052,6 +5114,7 @@ class Flut5RenderQueue() {
     _laterPointBoxes.clear();
     _lineCount = 0;
     _lineBoxFiledCount = 0;
+    _lineRuns.clear();
     _pendingLinePaint = null;
     _pendingLineShadow = null;
     _pendingLineIsRects = false;
@@ -5712,7 +5775,7 @@ class Flut5RenderQueue() {
       _fillRun.handRectsTo(_rememberRectEdges);
     }
     if (merges) {
-      if (_pendingShapeTracked && _fillRun.anyMerging(_landsOnUnwoundShape)) {
+      if (_pendingShapeTracked && _fillRun.anyMerging(_mayCutHole)) {
         final path = _takeBatchPath();
         _mergeFillRunInto(path);
         _items.add(PathRenderItem(path, fill, null));
@@ -5722,7 +5785,7 @@ class Flut5RenderQueue() {
         _mergeFillRunInto(_pendingShapePath ??= _takeBatchPath());
       }
     }
-    _fillRun.queueOn(_items, fill, _takeBatchPath);
+    _fillRun.queueOn(_items, fill, _takePath);
     if (_pendingShapePath == null) _pendingShapeHasContent = false;
     if (looseCircles && _items.length == itemsBefore + 1) {
       _lastLooseCircles = _items.last;
@@ -6470,12 +6533,24 @@ class Flut5RenderQueue() {
   /// Closes the open point run and returns it as an item. The run must hold
   /// at least one point.
   Flut5RenderItem _takePoints() {
-    final item = _pointItem(
-      _pointBuffer,
-      _pointCount,
-      _pendingPointPaint!,
-      _pendingPointShadow,
-    );
+    final Flut5RenderItem item;
+    if (_pointRuns.isEmpty) {
+      item = _pointItem(
+        _pointBuffer,
+        _pointCount,
+        _pendingPointPaint!,
+        _pendingPointShadow,
+      );
+    } else {
+      final paint = _pendingPointPaint!;
+      item = PaintRunsRenderItem(
+        _allocArenaCopy(_pointBuffer, _pointCount),
+        ui.PointMode.points,
+        _pointRuns
+          ..add(PaintRun(paint, _circlePointPaints.fillOf(paint), _pointCount)),
+      );
+      _pointRuns = [];
+    }
     _pointCount = 0;
     _pointBoxFiledCount = 0;
     _pendingPointPaint = null;
@@ -6497,14 +6572,27 @@ class Flut5RenderQueue() {
     }
     _lineBoxFiledCount = 0;
     if (_lineCount == 0) return;
-    _items.add(
-      _lineItem(
-        _lineBuffer,
-        _lineCount,
-        _pendingLinePaint!,
-        _pendingLineShadow,
-      ),
-    );
+    if (_lineRuns.isEmpty) {
+      _items.add(
+        _lineItem(
+          _lineBuffer,
+          _lineCount,
+          _pendingLinePaint!,
+          _pendingLineShadow,
+        ),
+      );
+    } else {
+      final paint = _pendingLinePaint!;
+      _items.add(
+        PaintRunsRenderItem(
+          _allocArenaCopy(_lineBuffer, _lineCount),
+          ui.PointMode.lines,
+          _lineRuns
+            ..add(PaintRun(paint, _rectLinePaints.fillOf(paint), _lineCount)),
+        ),
+      );
+      _lineRuns = [];
+    }
     _lineCount = 0;
     _pendingLinePaint = null;
     _pendingLineShadow = null;

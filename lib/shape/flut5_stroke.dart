@@ -292,7 +292,9 @@ mixin Flut5Stroke {
           _appliedStrokeArgb >= 0 &&
           knownArgb != _appliedStrokeArgb &&
           identical(strokeColor, _appliedStrokeColor);
-      if (!skipEq && strokeColor == color && _appliedStrokeColor == color) {
+      if (!skipEq &&
+          flut5IsSameColor(strokeColor, color) &&
+          flut5IsSameColor(_appliedStrokeColor, color)) {
         return;
       }
     }
@@ -587,7 +589,8 @@ mixin Flut5Stroke {
       if (styleBits[slot] == bits &&
           widths[slot] == width &&
           (identical(kept, color) ||
-              ((knownArgb < 0 || argbs[slot] == knownArgb) && kept == color))) {
+              ((knownArgb < 0 || argbs[slot] == knownArgb) &&
+                  flut5IsSameColor(kept, color)))) {
         return snapshots[slot]!;
       }
       if (probe == _plainStrokeSnapshotProbes - 1) {
@@ -657,7 +660,8 @@ mixin Flut5Stroke {
       if (styleBits[slot] == bits &&
           widths[slot] == width &&
           (identical(kept, color) ||
-              ((knownArgb < 0 || argbs[slot] == knownArgb) && kept == color))) {
+              ((knownArgb < 0 || argbs[slot] == knownArgb) &&
+                  flut5IsSameColor(kept, color)))) {
         return snapshots[slot]!;
       }
       if (probe == _plainStrokeSnapshotProbes - 1) {

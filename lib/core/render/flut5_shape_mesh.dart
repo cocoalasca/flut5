@@ -285,11 +285,19 @@ class Flut5ShapeMesh({
         _addRing(x, y, radius, _lastStrokeWidth, _lastStrokeColor);
   }
 
-  /// Adds circles of one [radius] around the `x, y` pairs in [centers].
-  bool addCircles(Float32List centers, double radius, Paint paint) {
+  /// Adds circles of one [radius] around the `x, y` pairs in [centers], or
+  /// those of them from [start] to [end].
+  bool addCircles(
+    Float32List centers,
+    double radius,
+    Paint paint, [
+    int start = 0,
+    int? end,
+  ]) {
     _ownEdges++;
     if (!_takesFill(paint)) return false;
-    for (var i = 0; i + 1 < centers.length; i += 2) {
+    end ??= centers.length;
+    for (var i = start; i + 1 < end; i += 2) {
       final x = centers[i], y = centers[i + 1];
       if (!_addDisc(x, y, radius, _lastFillColor) &&
           !_addPixels(paint, (path) => path.addOval(_around(x, y, radius)))) {
@@ -299,11 +307,19 @@ class Flut5ShapeMesh({
     return true;
   }
 
-  /// Adds upright squares with [side] around the `x, y` pairs in [centers].
-  bool addSquares(Float32List centers, double side, Paint paint) {
+  /// Adds upright squares with [side] around the `x, y` pairs in [centers], or
+  /// those of them from [start] to [end].
+  bool addSquares(
+    Float32List centers,
+    double side,
+    Paint paint, [
+    int start = 0,
+    int? end,
+  ]) {
     if (!_takesFill(paint)) return false;
     final half = side / 2;
-    for (var i = 0; i + 1 < centers.length; i += 2) {
+    end ??= centers.length;
+    for (var i = start; i + 1 < end; i += 2) {
       final x = centers[i], y = centers[i + 1];
       if (!_addBox(x, y, half, half, 1, 0, _lastFillColor) &&
           !_addPixels(paint, (path) => path.addRect(_around(x, y, half)))) {
@@ -314,9 +330,10 @@ class Flut5ShapeMesh({
   }
 
   /// Adds the lines between each two of the `x, y` pairs in [ends], with the
-  /// width and the caps of [paint].
-  bool addLines(Float32List ends, Paint paint) {
-    for (var i = 0; i + 3 < ends.length; i += 4) {
+  /// width and the caps of [paint], or those of them from [start] to [end].
+  bool addLines(Float32List ends, Paint paint, [int start = 0, int? end]) {
+    end ??= ends.length;
+    for (var i = start; i + 3 < end; i += 4) {
       if (!addLine(ends[i], ends[i + 1], ends[i + 2], ends[i + 3], paint)) {
         return false;
       }

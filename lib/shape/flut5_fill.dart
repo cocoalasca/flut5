@@ -232,7 +232,9 @@ mixin Flut5Fill {
           _appliedFillArgb >= 0 &&
           knownArgb != _appliedFillArgb &&
           identical(fillColor, _appliedFillColor);
-      if (!skipEq && fillColor == color && _appliedFillColor == color) {
+      if (!skipEq &&
+          flut5IsSameColor(fillColor, color) &&
+          flut5IsSameColor(_appliedFillColor, color)) {
         return;
       }
     }
@@ -379,7 +381,8 @@ mixin Flut5Fill {
       if (kept == null) break;
       if (blendModes[slot] == tag &&
           (identical(kept, color) ||
-              ((knownArgb < 0 || argbs[slot] == knownArgb) && kept == color))) {
+              ((knownArgb < 0 || argbs[slot] == knownArgb) &&
+                  flut5IsSameColor(kept, color)))) {
         return snapshots[slot]!;
       }
       if (probe == _plainFillSnapshotProbes - 1) {
