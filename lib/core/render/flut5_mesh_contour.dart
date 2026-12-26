@@ -405,12 +405,11 @@ class Flut5MeshContour() {
       final next = i + 1 == count ? 0 : i + 1;
       final x = points[2 * next], y = points[2 * next + 1];
       final fromX = points[2 * i], fromY = points[2 * i + 1];
-      final step = (x - fromX).sign;
-      if (step * side < 0) {
+      final step = x - fromX;
+      if ((step < 0 && side > 0) || (step > 0 && side < 0)) {
         if (!_endStretch(i, left, top, right, bottom)) return false;
         left = right = fromX;
         top = bottom = fromY;
-        side = 0;
       }
       if (step != 0) side = step;
       if (x < left) left = x;
@@ -501,53 +500,91 @@ class Flut5MeshContour() {
   /// by a right angle or more since then. An outline half as wide would lie
   /// over itself there.
   bool comesBack(double apart) {
-    final points = this.points, count = this.count, edges = _edges;
+    final points = this.points, count = this.count, edgeCount = this.edgeCount;
     if (!_findStretches()) return true;
-    if (edgeCount > _turns.length) _turns = Float64List(2 * edgeCount);
-    final turns = _turns..[0] = 0;
-    for (var i = 1; i < edgeCount; i++) {
-      turns[i] = turns[i - 1] + _turnAt(edges, i - 1, i);
-    }
+    final turns = _measureTurns();
     final total = isClosed
-        ? turns[edgeCount - 1] + _turnAt(edges, edgeCount - 1, 0)
+        ? turns[edgeCount - 1] + _turnAt(_edges, edgeCount - 1, 0)
         : double.infinity;
+    final ends = _stretchEnds, boxes = _stretchBoxes;
+    // The first edge that has turned enough since edge `i`. It only ever moves
+    // on, as the turns add up.
+    var first = 2, firstStretch = 0;
     for (var i = 0; i + 2 < edgeCount; i++) {
+      final before = turns[i];
+      if (first < i + 2) first = i + 2;
+      while (first < edgeCount && turns[first] - before < _rightAngle) {
+        first++;
+      }
+      if (first == edgeCount) return false;
+      while (ends[firstStretch] <= first) {
+        firstStretch++;
+      }
       final x1 = points[2 * i], y1 = points[2 * i + 1];
-      final end = i + 1;
-      final x2 = points[2 * end], y2 = points[2 * end + 1];
-      final left = math.min(x1, x2) - apart, right = math.max(x1, x2) + apart;
-      final top = math.min(y1, y2) - apart, bottom = math.max(y1, y2) + apart;
-      var stretch = 0;
-      for (var j = i + 2; j < edgeCount; j++) {
-        final turned = turns[j] - turns[i];
-        if (turned < _rightAngle) continue;
-        if (total - turned < _rightAngle ||
-            (isClosed && i + edgeCount == j + 1)) {
-          break;
-        }
-        final next = j + 1 == count ? 0 : j + 1;
-        final x3 = points[2 * j], y3 = points[2 * j + 1];
-        final x4 = points[2 * next], y4 = points[2 * next + 1];
-        if ((x3 > right && x4 > right) || (x3 < left && x4 < left)) {
-          // Nothing more comes near before it turns back.
-          while (_stretchEnds[stretch] <= j) {
-            stretch++;
-          }
-          final goesOn = x3 > right ? x4 >= x3 : x4 <= x3;
-          if (goesOn) j = _stretchEnds[stretch] - 1;
+      final x2 = points[2 * i + 2], y2 = points[2 * i + 3];
+      final left = (x1 < x2 ? x1 : x2) - apart;
+      final right = (x1 < x2 ? x2 : x1) + apart;
+      final top = (y1 < y2 ? y1 : y2) - apart;
+      final bottom = (y1 < y2 ? y2 : y1) + apart;
+      var j = first;
+      for (var stretch = firstStretch; j < edgeCount; stretch++) {
+        final end = ends[stretch], box = 4 * stretch;
+        if (boxes[box] > right ||
+            boxes[box + 2] < left ||
+            boxes[box + 1] > bottom ||
+            boxes[box + 3] < top) {
+          j = end;
           continue;
         }
-        if ((y3 > bottom && y4 > bottom) || (y3 < top && y4 < top)) continue;
-        if (_edgesCross(points, i, j) ||
-            _isNear(x1, y1, x3, y3, x4, y4, apart) ||
-            _isNear(x2, y2, x3, y3, x4, y4, apart) ||
-            _isNear(x3, y3, x1, y1, x2, y2, apart) ||
-            _isNear(x4, y4, x1, y1, x2, y2, apart)) {
-          return true;
+        var x3 = points[2 * j], y3 = points[2 * j + 1];
+        while (j < end) {
+          if (total - (turns[j] - before) < _rightAngle ||
+              (isClosed && i + edgeCount == j + 1)) {
+            // From here on it is near because it closes.
+            j = edgeCount;
+            break;
+          }
+          final next = j + 1 == count ? 0 : j + 1;
+          final x4 = points[2 * next], y4 = points[2 * next + 1];
+          if ((x3 > right && x4 >= x3) || (x3 < left && x4 <= x3)) {
+            // Nothing more comes near before it turns back.
+            j = end;
+            break;
+          }
+          if (!((x3 > right && x4 > right) ||
+                  (x3 < left && x4 < left) ||
+                  (y3 > bottom && y4 > bottom) ||
+                  (y3 < top && y4 < top)) &&
+              (_edgesCross(points, i, j) ||
+                  _isNear(x1, y1, x3, y3, x4, y4, apart) ||
+                  _isNear(x2, y2, x3, y3, x4, y4, apart) ||
+                  _isNear(x3, y3, x1, y1, x2, y2, apart) ||
+                  _isNear(x4, y4, x1, y1, x2, y2, apart))) {
+            return true;
+          }
+          x3 = x4;
+          y3 = y4;
+          j++;
         }
       }
     }
     return false;
+  }
+
+  Float64List _measureTurns() {
+    final edges = _edges, edgeCount = this.edgeCount;
+    if (edgeCount > _turns.length) _turns = Float64List(2 * edgeCount);
+    final turns = _turns..[0] = 0;
+    var turned = 0.0, fromX = edges[0], fromY = edges[1];
+    for (var i = 1; i < edgeCount; i++) {
+      final toX = edges[3 * i], toY = edges[3 * i + 1];
+      final cross = fromX * toY - fromY * toX, dot = fromX * toX + fromY * toY;
+      if (cross != 0 || dot < 0) turned += math.atan2(cross, dot).abs();
+      turns[i] = turned;
+      fromX = toX;
+      fromY = toY;
+    }
+    return turns;
   }
 
   /// Per edge: how much the contour has turned since the first one, whichever
@@ -575,9 +612,11 @@ class Flut5MeshContour() {
   ) {
     final alongX = x2 - x1, alongY = y2 - y1;
     final length = alongX * alongX + alongY * alongY;
-    final share = length > 0
-        ? (((x - x1) * alongX + (y - y1) * alongY) / length).clamp(0.0, 1.0)
-        : 0.0;
+    var share = 0.0;
+    if (length > 0) {
+      share = ((x - x1) * alongX + (y - y1) * alongY) / length;
+      share = share < 0 ? 0 : (share > 1 ? 1 : share);
+    }
     final dx = x - x1 - share * alongX, dy = y - y1 - share * alongY;
     return dx * dx + dy * dy < apart * apart;
   }
