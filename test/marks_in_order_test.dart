@@ -12,7 +12,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_shape_mesh.dart';
-import 'package:flut5/core/render/items/flut5_paint_runs_render_item.dart';
+import 'package:flut5/core/render/items/flut5_marks_render_item.dart';
 import 'package:flut5/flut5.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -55,6 +55,92 @@ void main() {
       ..noStroke()
       ..fill(colorOf(i % 200))
       ..rect(xOf(i), yOf(i), 9 + i % 5, 7),
+    'outlined circles': (e, i) => e
+      ..fill(colorOf(i % 90))
+      ..stroke(colorOf(i % 200 + 7))
+      ..strokeWeight(0.3 + i % 6)
+      ..circle(xOf(i), yOf(i), 8 + i % 25),
+    'outlined rects': (e, i) {
+      i % 2 == 0 ? e.noFill() : e.fill(colorOf(i % 90));
+      e
+        ..stroke(colorOf(i % 200 + 7))
+        ..strokeWeight(0.3 + i % 4)
+        ..rect(xOf(i), yOf(i), 9.3 + i % 5, 7.1);
+    },
+    'ellipses': (e, i) {
+      i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
+      i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));
+      e
+        ..strokeWeight(1 + i % 3)
+        ..ellipse(xOf(i), yOf(i), 12.3 + i % 5, 7.1 + i % 9);
+    },
+    'ends of lines': (e, i) => e
+      ..stroke(colorOf(i % 200))
+      ..strokeWeight(0.2 + i % 7)
+      ..strokeCap(StrokeCap.values[i % 3])
+      ..line(xOf(i), yOf(i), xOf(i + 3), yOf(i + 1)),
+    'small and large': (e, i) => e
+      ..noStroke()
+      ..fill(colorOf(i % 200))
+      ..circle(xOf(i), yOf(i), i % 50 == 0 ? 180 : 0.2 + i % 11)
+      ..fill(colorOf(i % 200 + 1))
+      ..rect(yOf(i), xOf(i), 0.4 + i % 13 / 2, i % 50 == 0 ? 90 : 3),
+    // These share a path where they touch.
+    'a few of one colour': (e, i) {
+      e
+        ..noStroke()
+        ..fill(HSVColor.fromAHSV(1, i * 37 % 360, 0.7, 0.9).toColor())
+        ..rect(xOf(i), yOf(i), 7.3, 7.3);
+      if (i % 90 == 0) e.rect(xOf(i) + 7.3, yOf(i), 7.3, 7.3);
+      if (i % 130 == 0) e.circle(xOf(i) + 5, yOf(i), 8);
+    },
+    'moved, turned and scaled': (e, i) {
+      e
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..scale(1 + i % 3 / 4)
+        ..noStroke()
+        ..fill(colorOf(i % 200))
+        ..rect(1, 1, 5, 6)
+        ..rotate(i * 0.3)
+        ..circle(3, 0, 6)
+        ..stroke(colorOf(i % 200 + 9))
+        ..strokeWeight(1.5)
+        ..line(0, 0, 8, 3)
+        ..point(-4, 2);
+      if (i % 4 == 0) e.rect(0, 0, 5, 4);
+      e.pop();
+    },
+    'between other things': (e, i) {
+      e
+        ..noStroke()
+        ..fill(colorOf(i % 200))
+        ..circle(xOf(i), yOf(i), 9);
+      if (i % 3 == 0) e.triangle(xOf(i), yOf(i), xOf(i) + 9, yOf(i), 60, 60);
+      if (i % 7 == 0) e.rect(xOf(i), yOf(i), 12, 9, 3);
+      if (i % 31 == 0) e.text('$i', xOf(i), yOf(i));
+      if (i % 11 == 0) {
+        e
+          ..stroke(colorOf(i % 200 + 5))
+          ..strokeWeight(3)
+          ..point(xOf(i) + 4, yOf(i))
+          ..line(xOf(i), yOf(i), xOf(i + 1), yOf(i + 1))
+          ..arc(xOf(i), yOf(i), 14, 14, 0, 2);
+      }
+      if (i % 13 == 0) {
+        e
+          ..noFill()
+          ..rect(xOf(i), yOf(i), 14, 8);
+      }
+    },
+    'other blend modes': (e, i) => e
+      ..blendMode(
+        const [BlendMode.srcOver, BlendMode.plus, BlendMode.screen][i ~/ 150 % 3],
+      )
+      ..noStroke()
+      ..fill(colorOf(i ~/ 2 % 200))
+      ..circle(xOf(i), yOf(i), 9)
+      ..blendMode(BlendMode.srcOver),
     'all of them': (e, i) {
       e.fill(colorOf(i % 200));
       switch (i ~/ 5 % 4) {
@@ -88,39 +174,20 @@ void main() {
         }
       });
       final first = await sketch.frame();
-      expect(sketch.runsInLastFrame, 0);
+      expect(sketch.marksInLastFrame, 0);
       for (var frame = 0; frame < 3; frame++) {
         final next = await sketch.frame();
-        expect(sketch.runsInLastFrame, greaterThan(0));
+        expect(sketch.marksInLastFrame, greaterThan(0));
         expect(_worst(first, next), lessThanOrEqualTo(1));
       }
       // Drawn one by one after all, it is what the canvas draws elsewhere.
       final apart = await sketch.frame(byMesh: false);
-      expect(sketch.runsInLastFrame, greaterThan(0));
+      expect(sketch.marksInLastFrame, greaterThan(0));
       Flut5ShapeMesh.debugIsUsed = false;
       final plain = await _Sketch(sketch.draw).frame();
       expect(_worst(apart, plain), lessThanOrEqualTo(1));
     });
   }
-
-  test('shapes with ever new colours go the other way for a while', () async {
-    var frame = 0;
-    final sketch = _Sketch((e) {
-      e.noStroke();
-      for (var i = 0; i < 900; i++) {
-        e
-          ..fill(Color(0xFF000000 | (i * 4099 + frame * 7919) & 0xFFFFFF))
-          ..circle(xOf(i), yOf(i), 8 + i % 5);
-      }
-    });
-    final runs = <int>[];
-    for (; frame < 12; frame++) {
-      await sketch.frame();
-      runs.add(sketch.runsInLastFrame);
-    }
-    expect(runs.sublist(1, 3), everyElement(greaterThan(0)));
-    expect(runs.sublist(6), everyElement(0));
-  });
 
   test('a shadow, a blur or another blend mode keeps its place', () async {
     final sketch = _Sketch((e) {
@@ -151,7 +218,7 @@ int _worst(Uint8List a, Uint8List b) {
 
 class _Sketch(final void Function(Flut5Engine e) draw) {
   final Flut5Engine _engine = Flut5Engine();
-  int runsInLastFrame = 0;
+  int marksInLastFrame = 0;
 
   Future<Uint8List> frame({bool byMesh = true}) async {
     final queue = _engine.renderQueue
@@ -161,7 +228,10 @@ class _Sketch(final void Function(Flut5Engine e) draw) {
     _engine.background(const Color(0xFFFFFFFF));
     draw(_engine);
     queue.flushPending();
-    runsInLastFrame = queue.items.whereType<PaintRunsRenderItem>().length;
+    marksInLastFrame = queue.items.whereType<MarksRenderItem>().fold(
+      0,
+      (sum, item) => sum + item.count,
+    );
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..scale(2);
     if (byMesh) {

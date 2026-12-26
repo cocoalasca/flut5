@@ -1,0 +1,111 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show PointMode;
+
+import 'package:flutter/widgets.dart';
+
+import '../flut5_mark_list.dart';
+import '../flut5_render_item.dart';
+import '../flut5_shape_mesh.dart';
+
+/// Marks of a [Flut5MarkList] that follow each other, blended with one [mode].
+class MarksRenderItem(
+  final Int32List words,
+  final Float32List numbers,
+  final BlendMode mode, {
+  required final int firstWord,
+  required final int wordEnd,
+  required final int firstNumber,
+}) extends Flut5RenderItem {
+  @override
+  late final Rect? bounds = _bounds();
+
+  @override
+  bool get keepsCanvasTransform => true;
+
+  int get count => (wordEnd - firstWord) ~/ 2;
+
+  Rect? _bounds() {
+    double left = double.infinity, top = double.infinity;
+    double right = double.negativeInfinity, bottom = double.negativeInfinity;
+    var at = firstNumber;
+    for (var word = firstWord; word < wordEnd; word += 2) {
+      final kind = words[word], size = Flut5MarkList.sizes[kind];
+      final x = numbers[at], y = numbers[at + 1];
+      double farX = x, farY = y, reach = 0;
+      if (kind == Flut5MarkList.dot || kind == Flut5MarkList.ring) {
+        reach = numbers[at + 2];
+      } else {
+        farX = numbers[at + 2];
+        farY = numbers[at + 3];
+      }
+      if (kind == Flut5MarkList.ring) {
+        reach += numbers[at + 3] / 2;
+      } else if (size == 5) {
+        // Square ends reach as far as their corners.
+        reach = numbers[at + 4] * math.sqrt1_2;
+      }
+      left = math.min(left, math.min(x, farX) - reach);
+      top = math.min(top, math.min(y, farY) - reach);
+      right = math.max(right, math.max(x, farX) + reach);
+      bottom = math.max(bottom, math.max(y, farY) + reach);
+      at += size;
+    }
+    return left > right ? null : Rect.fromLTRB(left, top, right, bottom);
+  }
+
+  /// Draws each mark the way it is drawn by itself.
+  @override
+  void execute(Canvas canvas) {
+    final fill = Paint()..blendMode = mode;
+    final stroke = Paint()
+      ..blendMode = mode
+      ..style = PaintingStyle.stroke;
+    var at = firstNumber;
+    for (var word = firstWord; word < wordEnd; word += 2) {
+      final kind = words[word];
+      final color = Color(words[word + 1] & 0xFFFFFFFF);
+      final a = numbers[at], b = numbers[at + 1], c = numbers[at + 2];
+      switch (kind) {
+        case Flut5MarkList.dot:
+          canvas.drawCircle(Offset(a, b), c, fill..color = color);
+        case Flut5MarkList.ring:
+          canvas.drawCircle(
+            Offset(a, b),
+            c,
+            stroke
+              ..color = color
+              ..strokeWidth = numbers[at + 3],
+          );
+        default:
+          final d = numbers[at + 3];
+          if (kind == Flut5MarkList.box) {
+            canvas.drawRect(Rect.fromLTRB(a, b, c, d), fill..color = color);
+          } else if (kind == Flut5MarkList.oval) {
+            canvas.drawOval(Rect.fromLTRB(a, b, c, d), fill..color = color);
+          } else {
+            stroke
+              ..color = color
+              ..strokeWidth = numbers[at + 4];
+            if (kind == Flut5MarkList.frame) {
+              canvas.drawRect(Rect.fromLTRB(a, b, c, d), stroke);
+            } else if (kind == Flut5MarkList.hoop) {
+              canvas.drawOval(Rect.fromLTRB(a, b, c, d), stroke);
+            } else {
+              canvas.drawRawPoints(
+                PointMode.lines,
+                Float32List.sublistView(numbers, at, at + 4),
+                stroke
+                  ..strokeCap = StrokeCap.values[kind - Flut5MarkList.line],
+              );
+            }
+          }
+      }
+      at += Flut5MarkList.sizes[kind];
+    }
+  }
+
+  @override
+  int addToMesh(Flut5ShapeMesh mesh) =>
+      mesh.addMarks(words, numbers, mode, firstWord, wordEnd, firstNumber);
+}

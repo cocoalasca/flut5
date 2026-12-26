@@ -260,11 +260,55 @@ class Flut5FillRun() {
       _others.isEmpty &&
       _polygonCount == 0;
 
+  /// Whether the run is nothing but circles, and rects that aren't turned, none
+  /// of which [mergeIfSmall] or [findStructures] put into a path.
+  bool get holdsOnlyLooseCirclesAndUprightRects =>
+      _uprightRects &&
+      _mergingCircles == 0 &&
+      _mergingRects == 0 &&
+      _others.isEmpty &&
+      _polygonCount == 0;
+
+  int get count =>
+      _circleCount + _rectCount + _others.length + _polygonCount;
+
+  /// Whether the radius of every circle and half of every side of the rects lie
+  /// between [least] and [most].
+  bool isBetween(double least, double most) {
+    final circles = _circles, rects = _rects;
+    for (var i = 0; i < _circleCount; i++) {
+      final radius = circles[i * _circleSize + 2];
+      if (radius < least || radius > most) return false;
+    }
+    for (var i = 0; i < _rectCount; i++) {
+      final at = i * _rectSize;
+      final width = rects[at + 2] - rects[at];
+      final height = rects[at + 3] - rects[at + 1];
+      if (math.min(width, height) < 2 * least ||
+          math.max(width, height) > 2 * most) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Hands the centre and the radius of every circle to [takeCircle], in the
+  /// order they were drawn.
+  void handCirclesTo(
+    void Function(double x, double y, double radius) takeCircle,
+  ) {
+    final circles = _circles;
+    final end = _circleCount * _circleSize;
+    for (var at = 0; at < end; at += _circleSize) {
+      takeCircle(circles[at], circles[at + 1], circles[at + 2]);
+    }
+  }
+
   /// How many rects the run holds.
   int get rectCount => _rectCount;
 
   /// Hands the edges of every rect to [takeRect], in the order they were
-  /// drawn: for a run that [holdsOnlyLooseUprightRects].
+  /// drawn: for a run whose rects aren't turned.
   void handRectsTo(
     void Function(double left, double top, double right, double bottom)
     takeRect,

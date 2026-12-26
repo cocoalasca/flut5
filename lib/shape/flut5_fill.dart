@@ -286,6 +286,13 @@ mixin Flut5Fill {
     return c != flut5Transparent;
   }
 
+  /// Internal: the fill as a 32-bit number if it is nothing but a colour, 0 if
+  /// there is none, and -1 if it is anything else.
+  int get plainFillArgb =>
+      fillGradient == null && identical(fillColor, _appliedFillColor)
+      ? _appliedFillArgb
+      : -1;
+
   /// Internal: the colour of [snapshotFillPaint] as a 32-bit number.
   int get snapshotFillArgb =>
       _appliedFillArgb >= 0 ? _appliedFillArgb : _appliedFillColor.toARGB32();

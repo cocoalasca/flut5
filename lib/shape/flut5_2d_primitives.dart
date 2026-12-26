@@ -47,6 +47,11 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   Paint? _queuedStrokeForBounds(Rect bounds) =>
       snapshotStrokePaintForShape(bounds);
 
+  /// Whether something can be drawn as a mark in these colours: neither is
+  /// more than a colour, and not both are missing.
+  static bool _areMarkColors(int fill, int stroke) =>
+      fill >= 0 && stroke >= 0 && (fill != 0 || stroke != 0);
+
   // ---------------------------------------------------------------------------
   // Ellipse & Circle
   // ---------------------------------------------------------------------------
@@ -65,6 +70,21 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       batchPath!.addOval(rect);
       markBatchDirty();
       return;
+    }
+    if (renderQueue.takesMarks) {
+      final fill = plainFillArgb, stroke = plainStrokeArgb;
+      if (_areMarkColors(fill, stroke) &&
+          renderQueue.markEllipse(
+            x,
+            y,
+            width,
+            height,
+            fill,
+            stroke,
+            plainStrokeWeight,
+          )) {
+        return;
+      }
     }
     renderQueue.appendEllipse(
       rect,
@@ -86,6 +106,20 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       return;
     }
     final radius = d / 2;
+    if (renderQueue.takesMarks) {
+      final fill = plainFillArgb, stroke = plainStrokeArgb;
+      if (_areMarkColors(fill, stroke) &&
+          renderQueue.markCircle(
+            x,
+            y,
+            radius,
+            fill,
+            stroke,
+            plainStrokeWeight,
+          )) {
+        return;
+      }
+    }
     final Paint? fill;
     final Paint? stroke;
     if (_needsAutoFillBounds || _needsAutoStrokeBounds) {
@@ -130,6 +164,13 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
         ..add(y);
       return;
     }
+    if (renderQueue.takesMarks) {
+      final color = plainStrokeArgb;
+      if (color > 0 &&
+          renderQueue.markPoint(x, y, color, plainStrokeWeight)) {
+        return;
+      }
+    }
     final paint = snapshotPointPaint();
     if (paint == null) return;
     renderQueue.appendPoint(x, y, paint);
@@ -145,6 +186,21 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       batchPath!.lineTo(x2, y2);
       markBatchDirty();
       return;
+    }
+    if (renderQueue.takesMarks) {
+      final color = plainStrokeArgb;
+      if (color > 0 &&
+          renderQueue.markLine(
+            x1,
+            y1,
+            x2,
+            y2,
+            color,
+            plainStrokeWeight,
+            plainStrokeCap,
+          )) {
+        return;
+      }
     }
     final Paint? paint;
     if (strokeGradient != null && strokeGradientRect == null) {
@@ -207,6 +263,26 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       return;
     }
 
+    if (tl == null &&
+        tr == null &&
+        br == null &&
+        bl == null &&
+        renderQueue.takesMarks) {
+      final fill = plainFillArgb, stroke = plainStrokeArgb;
+      if (_areMarkColors(fill, stroke) &&
+          (stroke == 0 || plainStrokeJoin == StrokeJoin.miter) &&
+          renderQueue.markRect(
+            x,
+            y,
+            w,
+            h,
+            fill,
+            stroke,
+            plainStrokeWeight,
+          )) {
+        return;
+      }
+    }
     final bounds = Rect.fromLTWH(x, y, w, h);
     final fill = _queuedFillForBounds(bounds);
     final stroke = _queuedStrokeForBounds(bounds);

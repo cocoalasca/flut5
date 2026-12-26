@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 
+import 'flut5_mark_list.dart';
 import 'flut5_mesh_canvas.dart';
 import 'flut5_mesh_contour.dart';
 import 'flut5_mesh_paints.dart';
@@ -13,6 +14,7 @@ import 'flut5_soft_stamps.dart';
 import 'flut5_traced_path.dart';
 
 part 'flut5_shape_mesh_contours.dart';
+part 'flut5_shape_mesh_marks.dart';
 part 'flut5_shape_mesh_pixels.dart';
 
 /// Simple shapes of any colours, in the order they are drawn, as one mesh of
@@ -626,6 +628,15 @@ class Flut5ShapeMesh({
   double _cellX = 0;
   double _cellY = 0;
   double _units = 1;
+
+  // The last circle of [_addDot]: many in a row have one size.
+  double _dotRadius = -1;
+  double _dotScale = 0;
+  double _dotReach = 0;
+  double _dotLeft = 0;
+  double _dotRight = 0;
+  double _dotTop = 0;
+  double _dotBottom = 0;
 
   /// Finds the cell for filled circles with [radius].
   bool _startDisc(double radius) {

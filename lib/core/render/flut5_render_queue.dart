@@ -20,6 +20,7 @@ import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_join_tally.dart';
+import 'flut5_mark_list.dart';
 import 'flut5_mesh_replay.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
@@ -31,7 +32,6 @@ import 'flut5_traced_path.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
-import 'items/flut5_paint_runs_render_item.dart';
 import 'items/flut5_path_render_item.dart';
 import 'items/flut5_pixelate_render_item.dart';
 import 'items/flut5_rect_render_item.dart';
@@ -129,7 +129,12 @@ class Flut5RenderQueue() {
   /// Whether the canvas lies on whole pixels of the screen, neither scaled
   /// nor turned, so that [pixelRatio] tells which pixels a rect touches. The
   /// painter says so before each `draw()`; without one there is no telling.
-  bool liesOnScreenPixels = false;
+  bool get liesOnScreenPixels => _liesOnScreenPixels;
+  bool _liesOnScreenPixels = false;
+  set liesOnScreenPixels(bool value) {
+    _liesOnScreenPixels = value;
+    _isFrameForMarks = null;
+  }
 
   /// Whether a frame that joins the trail is stored with the very pixels it
   /// has on the screen, so that what holds for those holds for the trail as
@@ -146,9 +151,6 @@ class Flut5RenderQueue() {
   final Flut5OverlapIndex _laterPointBoxes = Flut5OverlapIndex();
   int _pointBoxFiledCount = 0;
 
-  /// The runs before the newest one in [_pointBuffer], if points of several
-  /// paints share it: see [_keepsMarksInOrder].
-  List<PaintRun> _pointRuns = [];
   final Flut5JoinTally _pointJoinTally = Flut5JoinTally();
   int _restingPointPaintChanges = 0;
 
@@ -165,8 +167,6 @@ class Flut5RenderQueue() {
   final Flut5OverlapIndex _laterLineBoxes = Flut5OverlapIndex();
   int _lineBoxFiledCount = 0;
 
-  /// [_pointRuns] for lines.
-  List<PaintRun> _lineRuns = [];
   final Flut5JoinTally _lineJoinTally = Flut5JoinTally();
   int _restingLinePaintChanges = 0;
 
@@ -655,38 +655,311 @@ class Flut5RenderQueue() {
   bool get _mayReorderShapes =>
       _activeShadow == null && !_canvasLinear && _pixelateScopes == 0;
 
-  /// Whether points and lines of many paints stay in the order they are drawn
-  /// in, as one item, instead of joining batches of their paint. A mesh takes
-  /// them in one call either way.
-  bool get _keepsMarksInOrder =>
-      Flut5ShapeMesh.isUsed &&
-      _meshReplay.usesMeshes &&
-      liesOnScreenPixels &&
-      _mayReorderShapes &&
-      _framesOfStalePaints < _mostFramesOfStalePaints;
+  // ── Marks (web only) ──────────────────────────────────────────────────
+  //
+  // Where a frame is drawn with meshes, a plain point, line, rect, circle or
+  // ellipse needs neither a paint nor an item: it goes into [_marks] as numbers,
+  // in the order it is drawn. Everything else waits for the marks before it:
+  // whatever flushes the points flushes them first. Only an open fill run may
+  // wait together with them, and is drawn after them.
+  //
+  // Opaque shapes of one colour that follow each other are left to the fill run,
+  // which knows when they have to share a path. So a shape is only a mark if the
+  // one before it has another colour. If the next one turns out to have the
+  // same, the mark is taken back and goes into the run with it.
 
-  // Circles and rects that go with the points and lines need a second paint for
-  // every colour. If those are new in frame after frame, making them and
-  // clearing them away takes longer than it saves: a sketch with 1,400 colours
-  // of its own fell from 454 to 248 fps. Then they go the other way for a
-  // while, which gives the same picture.
-  int _framesOfStalePaints = 0;
-  static const int _mostFramesOfStalePaints = 3;
-  static const int _framesToForgetStalePaints = 240;
-  static const int _mostNewPaintsPerFrame = 256;
+  final Flut5MarkList _marks = Flut5MarkList();
+  BlendMode _marksMode = BlendMode.srcOver;
 
-  void _countNewPaints() {
-    final made =
-        _circlePointPaints.takeMadeCount() + _rectLinePaints.takeMadeCount();
-    if (_framesOfStalePaints >= _mostFramesOfStalePaints) {
-      if (++_framesOfStalePaints >= _framesToForgetStalePaints) {
-        _framesOfStalePaints = 0;
+  /// The colour of the shape drawn last, if that was an opaque fill without an
+  /// outline: the newest mark, or the open fill run. Otherwise -1.
+  int _lastFillArgb = -1;
+
+  /// Whether this frame takes marks, `null` until someone asks.
+  bool? _isFrameForMarks;
+
+  bool _findIfFrameIsForMarks() => _isFrameForMarks =
+      Flut5ShapeMesh.isUsed && _liesOnScreenPixels && _meshReplay.usesMeshes;
+
+  /// Whether [markCircle] and its like may be asked: nothing is set that goes
+  /// beyond a plain colour.
+  bool get takesMarks =>
+      (_isFrameForMarks ?? _findIfFrameIsForMarks()) &&
+      _activeShadow == null &&
+      _blurLayer == null &&
+      _dashPattern == null &&
+      _clipRecordingPath == null &&
+      !_canvasLinear &&
+      _pixelateScopes == 0 &&
+      _chunkWidth == 0 &&
+      _pendingTextEntries.isEmpty &&
+      (_blendMode == BlendMode.srcOver ||
+          _blendMode == BlendMode.plus ||
+          _blendMode == BlendMode.screen);
+
+  // Larger shapes, in device pixels, have triangles of another kind, and
+  // smaller ones are worked out pixel by pixel. They stay items.
+  static const double _smallestMark = 0.5001;
+  static const double _largestMark = 255;
+
+  /// Whether nothing speaks against a mark filled with [fill], a colour as ARGB,
+  /// or 0 for none.
+  bool _isMark(int fill, int stroke) =>
+      stroke != 0 || fill != _lastFillArgb || fill < 0xFF000000;
+
+  void _noteFill(int fill, int stroke) => _lastFillArgb =
+      stroke == 0 && fill >= 0xFF000000 && _blendMode == BlendMode.srcOver
+      ? fill
+      : -1;
+
+  void _startMark() {
+    if (_pendingShapeHasContent ||
+        _pendingPointPaint != null ||
+        _pendingLinePaint != null ||
+        _atlasCount != 0 ||
+        _openImageBatches.isNotEmpty) {
+      _flushShapes(keepsPointsOpen: true, keepsLinesOpen: true);
+      if (_holdsPointsOrLines) {
+        _flushPoints();
+        _flushLines();
       }
-    } else {
-      _framesOfStalePaints = made > _mostNewPaintsPerFrame
-          ? _framesOfStalePaints + 1
-          : 0;
+      _flushImages();
     }
+    if (_marks.isEmpty) {
+      _marksMode = _blendMode;
+    } else if (_marksMode != _blendMode || _marks.isFull) {
+      _flushMarks();
+      _marksMode = _blendMode;
+    }
+  }
+
+  void _flushMarks() {
+    if (_marks.isEmpty) return;
+    _lastFillArgb = -1;
+    _items.add(_marks.take(_marksMode));
+  }
+
+  // Each of these draws a shape as a mark and returns `true`, or returns `false`
+  // if it has to go the way of the others. Colours are 32-bit numbers, 0 for
+  // none. Only to be called if [takesMarks].
+
+  bool markPoint(double x, double y, int color, double weight) {
+    final radius = weight / 2 * _foldScale, pixels = radius * pixelRatio;
+    if (!(pixels >= _smallestMark && pixels <= _largestMark)) return false;
+    final px = _foldX(x, y), py = _foldY(x, y);
+    if ((px + py) * 0 != 0) return false;
+    _startMark();
+    _lastFillArgb = -1;
+    _marks.addDot(px, py, radius, color);
+    return true;
+  }
+
+  bool markLine(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    int color,
+    double weight,
+    StrokeCap cap,
+  ) {
+    final width = weight * _foldScale;
+    final ax = _foldX(x1, y1), ay = _foldY(x1, y1);
+    final bx = _foldX(x2, y2), by = _foldY(x2, y2);
+    final alongX = (bx - ax) * pixelRatio, alongY = (by - ay) * pixelRatio;
+    final pixels = alongX * alongX + alongY * alongY;
+    if (!(pixels > 1 && pixels < _longestLine * _longestLine) ||
+        !(width > 0 && width * pixelRatio <= 2 * _largestMark)) {
+      return false;
+    }
+    _startMark();
+    _lastFillArgb = -1;
+    _marks.addWide(
+      Flut5MarkList.line + cap.index,
+      ax,
+      ay,
+      bx,
+      by,
+      width,
+      color,
+    );
+    return true;
+  }
+
+  static const double _longestLine = 16000;
+
+  bool markCircle(
+    double x,
+    double y,
+    double radius,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
+    if (!_isMark(fill, stroke)) return false;
+    radius *= _foldScale;
+    final width = stroke == 0 ? 0.0 : weight * _foldScale;
+    if (!((radius - width / 2) * pixelRatio >= (stroke == 0 ? _smallestMark : 1) &&
+        (radius + width / 2) * pixelRatio <= _largestMark)) {
+      return false;
+    }
+    if (stroke != 0 && !(width > 0)) return false;
+    final px = _foldX(x, y), py = _foldY(x, y);
+    if ((px + py) * 0 != 0) return false;
+    _startMark();
+    _noteFill(fill, stroke);
+    if (fill != 0) _marks.addDot(px, py, radius, fill);
+    if (stroke != 0) _marks.addRing(px, py, radius, width, stroke);
+    return true;
+  }
+
+  bool markRect(
+    double x,
+    double y,
+    double width,
+    double height,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
+    if (_foldHasLinear || !_isMark(fill, stroke)) return false;
+    // What is left inside the outline.
+    final pixel = 1 / pixelRatio;
+    final least = stroke == 0 ? pixel : pixel * 1.001 + math.max(weight, pixel);
+    if (!(width >= least && height >= least) ||
+        !((width + height) * pixelRatio <= _longestLine) ||
+        stroke != 0 && !(weight > 0)) {
+      return false;
+    }
+    final left = x + _foldDx, top = y + _foldDy;
+    if ((left + top) * 0 != 0) return false;
+    _startMark();
+    _noteFill(fill, stroke);
+    final right = left + width, bottom = top + height;
+    if (fill != 0) {
+      _marks.addFilled(Flut5MarkList.box, left, top, right, bottom, fill);
+    }
+    if (stroke != 0) {
+      _marks.addWide(
+        Flut5MarkList.frame,
+        left,
+        top,
+        right,
+        bottom,
+        weight,
+        stroke,
+      );
+    }
+    return true;
+  }
+
+  bool markEllipse(
+    double x,
+    double y,
+    double width,
+    double height,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
+    if (width == height) {
+      return stroke != 0 && markCircle(x, y, width / 2, fill, stroke, weight);
+    }
+    if (_foldHasLinear || !_isMark(fill, stroke)) return false;
+    final outline = stroke == 0 ? 0.0 : weight;
+    final long = math.max(width, height) / 2, short = math.min(width, height) / 2;
+    final inner = short - outline / 2;
+    // The ends of a thin one bend too sharply for triangles. An outline fades
+    // where it is thinner than a pixel, for which there is another way.
+    if (!(inner > 0 && inner * inner * pixelRatio >= long) ||
+        !((long + outline) * pixelRatio <= _largestMark) ||
+        stroke != 0 && !(weight * short / long * pixelRatio >= 1)) {
+      return false;
+    }
+    final left = x - width / 2 + _foldDx, top = y - height / 2 + _foldDy;
+    if ((left + top) * 0 != 0) return false;
+    _startMark();
+    _noteFill(fill, stroke);
+    final right = left + width, bottom = top + height;
+    if (fill != 0) {
+      _marks.addFilled(Flut5MarkList.oval, left, top, right, bottom, fill);
+    }
+    if (stroke != 0) {
+      _marks.addWide(
+        Flut5MarkList.hoop,
+        left,
+        top,
+        right,
+        bottom,
+        weight,
+        stroke,
+      );
+    }
+    return true;
+  }
+
+  /// Moves the newest mark into the fill run that has just been opened, if it is
+  /// a shape of the same colour.
+  void _takeBackLastMark(Paint fill) {
+    final marks = _marks;
+    if (marks.isEmpty ||
+        _marksMode != fill.blendMode ||
+        _pendingShapePath != null ||
+        _lastFillArgb != fill.color.toARGB32()) {
+      return;
+    }
+    final a = marks.lastNumber(0), b = marks.lastNumber(1);
+    final c = marks.lastNumber(2);
+    if (marks.lastKind == Flut5MarkList.dot) {
+      _fillRun.addCircle(a, b, c);
+    } else {
+      final d = marks.lastNumber(3);
+      if (marks.lastKind == Flut5MarkList.box) {
+        _fillRun.addRect(a, b, c, d, 1, 0, 0, 0);
+      } else {
+        _fillRun.addOther(
+          EllipseRenderItem(Rect.fromLTRB(a, b, c, d), fill, null),
+          c - a + d - b,
+        );
+      }
+    }
+    marks.removeLast();
+  }
+
+  /// Runs of more shapes than this take fewer calls as they are.
+  static const int _mostMarksFromRun = 64;
+
+  /// Makes marks of the shapes in the fill run, if they are all to be drawn by
+  /// themselves. Returns whether it did.
+  bool _makesMarksOfFillRun(Paint fill) {
+    if (!takesMarks ||
+        _pendingShapePath != null ||
+        fill.blendMode != _blendMode ||
+        !_fillRun.holdsOnlyLooseCirclesAndUprightRects ||
+        _fillRun.count > _mostMarksFromRun ||
+        !_fillRun.isBetween(
+          _smallestMark / pixelRatio,
+          _largestMark / pixelRatio,
+        )) {
+      return false;
+    }
+    // Whatever waits there was drawn before this run.
+    if (_holdsPointsOrLines) {
+      _flushPoints();
+      _flushLines();
+    }
+    if (_marks.isNotEmpty && _marksMode != _blendMode) _flushMarks();
+    _marksMode = _blendMode;
+    final argb = fill.color.toARGB32();
+    _fillRun.handCirclesTo(
+      (x, y, radius) => _marks.addDot(x, y, radius, argb),
+    );
+    _fillRun.handRectsTo(
+      (left, top, right, bottom) =>
+          _marks.addFilled(Flut5MarkList.box, left, top, right, bottom, argb),
+    );
+    _fillRun.clear();
+    return true;
   }
 
   // ── Pending image atlas (same-source blits merged via drawRawAtlas) ───
@@ -1989,6 +2262,7 @@ class Flut5RenderQueue() {
       _atlasCount == 0 &&
       _openImageBatches.isEmpty &&
       _pendingTextEntries.isEmpty &&
+      _marks.isEmpty &&
       !_pendingShapeHasContent;
 
   /// Whether points painted with [paint] stand apart from the folded
@@ -2055,6 +2329,7 @@ class Flut5RenderQueue() {
       return;
     }
     final alone = _pointsAlone(paint);
+    if (_pendingPointPaint == null) _flushMarks();
     _prepareGeometry(null, paint, points: true, alone: alone);
     paint = _foldStroke(paint)!;
     final transformedX = _foldX(x, y);
@@ -2074,7 +2349,10 @@ class Flut5RenderQueue() {
     }
     // Circles waiting in a fill run come before this point: they take their
     // place among the point batches first.
-    if (_fillRunFill != null) _flushShapes(keepsPointsOpen: true);
+    if (_fillRunFill != null) {
+      _flushShapes(keepsPointsOpen: true);
+      _flushMarks();
+    }
     if (_pendingPointPaint != null && !identical(_pendingPointPaint, paint)) {
       if (_tryJoinOrParkPointBatch(x, y, paint, alone)) return;
     }
@@ -2116,24 +2394,6 @@ class Flut5RenderQueue() {
   /// behind a new one. Returns `true` if `(x, y)` was already appended to an
   /// older batch.
   bool _tryJoinOrParkPointBatch(double x, double y, Paint paint, bool alone) {
-    if (_keepsMarksInOrder &&
-        !alone &&
-        _openPointBatches.isEmpty &&
-        _pendingPointShadow == null &&
-        !_pointsAlone(_pendingPointPaint!)) {
-      _pointRuns.add(
-        PaintRun(
-          _pendingPointPaint!,
-          _circlePointPaints.fillOf(_pendingPointPaint!),
-          _pointCount,
-        ),
-      );
-      _pendingPointPaint = paint;
-      _ensurePointCapacity(_pointCount + 2);
-      _pointBuffer[_pointCount++] = x;
-      _pointBuffer[_pointCount++] = y;
-      return true;
-    }
     if (_restingPointPaintChanges > 0) {
       _restingPointPaintChanges--;
       _flushPoints();
@@ -2223,6 +2483,7 @@ class Flut5RenderQueue() {
     }
     final opaque = paint.color.a == 1.0;
     final alone = _lineAlone(paint, opaque);
+    if (_pendingLinePaint == null) _flushMarks();
     _prepareGeometry(null, paint, alone: alone);
     paint = _foldStroke(paint)!;
     final transformedX1 = _foldX(x1, y1);
@@ -2288,7 +2549,10 @@ class Flut5RenderQueue() {
     }
     // Rects waiting in a fill run come before this line: they take their
     // place among the line batches first.
-    if (_fillRunFill != null) _flushShapes(keepsLinesOpen: true);
+    if (_fillRunFill != null) {
+      _flushShapes(keepsLinesOpen: true);
+      _flushMarks();
+    }
     if (_pendingLinePaint != null && !identical(_pendingLinePaint, paint)) {
       if (_tryJoinOrParkLineBatch(x1, y1, x2, y2, paint, alone)) return;
     }
@@ -2347,27 +2611,6 @@ class Flut5RenderQueue() {
     bool alone, {
     bool isRect = false,
   }) {
-    if (_keepsMarksInOrder &&
-        !alone &&
-        _openLineBatches.isEmpty &&
-        _pendingLineShadow == null &&
-        !_lineAlone(_pendingLinePaint!, true)) {
-      _lineRuns.add(
-        PaintRun(
-          _pendingLinePaint!,
-          _rectLinePaints.fillOf(_pendingLinePaint!),
-          _lineCount,
-        ),
-      );
-      _pendingLinePaint = paint;
-      _pendingLineIsRects = isRect;
-      _ensureLineCapacity(_lineCount + 4);
-      _lineBuffer[_lineCount++] = x1;
-      _lineBuffer[_lineCount++] = y1;
-      _lineBuffer[_lineCount++] = x2;
-      _lineBuffer[_lineCount++] = y2;
-      return true;
-    }
     if (_restingLinePaintChanges > 0) {
       _restingLinePaintChanges--;
       _flushLines();
@@ -3594,6 +3837,7 @@ class Flut5RenderQueue() {
     }
     _flushLines();
     _flushShapes();
+    _flushMarks();
     _flushImages();
     _flushText();
     _pendingPointPaint = paint;
@@ -5128,8 +5372,9 @@ class Flut5RenderQueue() {
     _releaseBatchPaths();
     _pointCount = 0;
     _pointBoxFiledCount = 0;
-    _countNewPaints();
-    _pointRuns.clear();
+    _marks.clear();
+    _lastFillArgb = -1;
+    _isFrameForMarks = null;
     _pendingPointPaint = null;
     _pendingPointShadow = null;
     _circlesAmongPoints = false;
@@ -5140,7 +5385,6 @@ class Flut5RenderQueue() {
     _laterPointBoxes.clear();
     _lineCount = 0;
     _lineBoxFiledCount = 0;
-    _lineRuns.clear();
     _pendingLinePaint = null;
     _pendingLineShadow = null;
     _pendingLineIsRects = false;
@@ -5729,6 +5973,8 @@ class Flut5RenderQueue() {
       _pendingShapeHasContent = true;
     }
     _fillRunFill = fill;
+    _takeBackLastMark(fill);
+    _lastFillArgb = fill.color.toARGB32();
   }
 
   /// Grows [_pathBox] by the box of a shape just added to the batch's path,
@@ -5765,6 +6011,13 @@ class Flut5RenderQueue() {
         fill.color.a == 1.0 &&
         (_fillRun.mergeIfSmall(_pathBox, pixelRatio) ||
             _fillRun.findStructures(_pathBox));
+    _lastFillArgb = -1;
+    if (!merges && _makesMarksOfFillRun(fill)) {
+      _pendingShapeHasContent = false;
+      if (!keepsPointsOpen && !keepsLinesOpen) _flushMarks();
+      return;
+    }
+    _flushMarks();
     final looseCircles = !merges && _fillRunMayJoinPointBatches;
     if (looseCircles && _makesWayAmongPointBatches()) {
       assert(_lineCount == 0 && _openLineBatches.isEmpty);
@@ -6540,6 +6793,7 @@ class Flut5RenderQueue() {
   }
 
   void _flushPoints() {
+    _flushMarks();
     _circlesAmongPoints = false;
     if (_openPointBatches.isNotEmpty) {
       for (final batch in _openPointBatches) {
@@ -6559,24 +6813,12 @@ class Flut5RenderQueue() {
   /// Closes the open point run and returns it as an item. The run must hold
   /// at least one point.
   Flut5RenderItem _takePoints() {
-    final Flut5RenderItem item;
-    if (_pointRuns.isEmpty) {
-      item = _pointItem(
-        _pointBuffer,
-        _pointCount,
-        _pendingPointPaint!,
-        _pendingPointShadow,
-      );
-    } else {
-      final paint = _pendingPointPaint!;
-      item = PaintRunsRenderItem(
-        _allocArenaCopy(_pointBuffer, _pointCount),
-        ui.PointMode.points,
-        _pointRuns
-          ..add(PaintRun(paint, _circlePointPaints.fillOf(paint), _pointCount)),
-      );
-      _pointRuns = [];
-    }
+    final item = _pointItem(
+      _pointBuffer,
+      _pointCount,
+      _pendingPointPaint!,
+      _pendingPointShadow,
+    );
     _pointCount = 0;
     _pointBoxFiledCount = 0;
     _pendingPointPaint = null;
@@ -6598,27 +6840,14 @@ class Flut5RenderQueue() {
     }
     _lineBoxFiledCount = 0;
     if (_lineCount == 0) return;
-    if (_lineRuns.isEmpty) {
-      _items.add(
-        _lineItem(
-          _lineBuffer,
-          _lineCount,
-          _pendingLinePaint!,
-          _pendingLineShadow,
-        ),
-      );
-    } else {
-      final paint = _pendingLinePaint!;
-      _items.add(
-        PaintRunsRenderItem(
-          _allocArenaCopy(_lineBuffer, _lineCount),
-          ui.PointMode.lines,
-          _lineRuns
-            ..add(PaintRun(paint, _rectLinePaints.fillOf(paint), _lineCount)),
-        ),
-      );
-      _lineRuns = [];
-    }
+    _items.add(
+      _lineItem(
+        _lineBuffer,
+        _lineCount,
+        _pendingLinePaint!,
+        _pendingLineShadow,
+      ),
+    );
     _lineCount = 0;
     _pendingLinePaint = null;
     _pendingLineShadow = null;
@@ -6634,6 +6863,7 @@ class Flut5RenderQueue() {
     bool keepsLinesOpen = false,
   }) {
     _textCrossedShapes = false;
+    if (_pendingShapePath != null) _flushMarks();
     _closeOpenBatches();
     if (_chunkWidth > 0) _resetBatchExtent();
     if (_fillRunFill != null) {
@@ -6762,14 +6992,6 @@ class _FillStrokePaints(
   Paint? _lastFill;
   double _lastWidth = -1;
   Paint? _lastPaint;
-  int _madeCount = 0;
-
-  /// How many paints were made since this was asked last.
-  int takeMadeCount() {
-    final count = _madeCount;
-    _madeCount = 0;
-    return count;
-  }
 
   /// [fill] as a stroke [width] wide.
   Paint of(Paint fill, double width) {
@@ -6788,7 +7010,6 @@ class _FillStrokePaints(
       if (widths.count >= _mostWidthsPerFill) widths.clear();
       widths.add(width, paint);
       _fillOfStroke[paint] = fill;
-      _madeCount++;
     }
     _lastFill = fill;
     _lastWidth = width;

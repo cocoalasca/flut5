@@ -471,6 +471,18 @@ mixin Flut5Stroke {
     return c != flut5Transparent;
   }
 
+  /// Internal: the stroke as a 32-bit number if it is nothing but a colour, 0 if
+  /// there is none, and -1 if it is anything else.
+  int get plainStrokeArgb =>
+      strokeGradient == null && identical(strokeColor, _appliedStrokeColor)
+      ? _appliedStrokeArgb
+      : -1;
+
+  /// Internal: the width and the ends that go with [plainStrokeArgb].
+  double get plainStrokeWeight => _appliedStrokeWeight;
+  StrokeCap get plainStrokeCap => _appliedStrokeCap;
+  StrokeJoin get plainStrokeJoin => _appliedStrokeJoin;
+
   /// Internal: the colour of [snapshotStrokePaint] as a 32-bit number.
   int get snapshotStrokeArgb => _appliedStrokeArgb >= 0
       ? _appliedStrokeArgb
