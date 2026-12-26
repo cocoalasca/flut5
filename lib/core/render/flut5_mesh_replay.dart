@@ -207,13 +207,18 @@ class Flut5MeshReplay() {
 
   /// Puts all [items] into [frame], a mesh for whole frames. Returns whether
   /// that takes every one of them. If not, [frame] is of no use.
+  ///
+  /// It takes [BlendMode.multiply]: such frames only get here once the trail
+  /// below them is opaque.
   bool collect(
     List<Flut5RenderItem> items,
     Flut5ShapeMesh frame, {
     required double pixelRatio,
   }) {
     final mesh = _mesh;
-    _mesh = frame;
+    _mesh = frame
+      ..canMultiply = true
+      ..pixelRatio = pixelRatio;
     _pixelRatio = pixelRatio;
     _host = _Placement.none;
     _now = _Placement.none;

@@ -1145,6 +1145,23 @@ class ContourKindsBenchScenario({super.flut5}) extends ShapeKindsBenchScenario {
       endContour();
       endShape(close: true);
     });
+    // Bends tighter than the line is wide.
+    kind(40, (i, x, y) {
+      noFill();
+      stroke(_colorOf(i, 0.6));
+      strokeCap(_caps[i % 3]);
+      strokeWeight(1.5 + i % 7 * 0.7);
+      final size = 6 + i * 0.15;
+      beginShape();
+      curveVertex(x - size, y);
+      curveVertex(x - size, y);
+      curveVertex(x - size * 0.3, y - size * 0.8);
+      curveVertex(x + size * 0.4, y + size * 0.7);
+      curveVertex(x + size, y - size * 0.2);
+      curveVertex(x + size, y - size * 0.2);
+      endShape();
+      strokeCap(StrokeCap.round);
+    });
   }
 
   void _drawPetals(

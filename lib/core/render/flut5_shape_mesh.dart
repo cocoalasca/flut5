@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'flut5_mesh_canvas.dart';
 import 'flut5_mesh_contour.dart';
 import 'flut5_mesh_paints.dart';
+import 'flut5_pixel_coverage.dart';
 import 'flut5_shaders.dart';
 import 'flut5_traced_path.dart';
 
 part 'flut5_shape_mesh_contours.dart';
+part 'flut5_shape_mesh_pixels.dart';
 
 /// Simple shapes of any colours, in the order they are drawn, as one mesh of
 /// triangles that takes a single canvas call.
@@ -75,11 +77,20 @@ class Flut5ShapeMesh({
   /// canvas calls. Rects aren't among them, nor are images and text.
   int _ownEdges = 0;
 
+  /// How many device pixels there are to a unit of the canvas, if the canvas
+  /// lies exactly on them. Then a shape that has no triangles can be added pixel
+  /// by pixel, see [Flut5MeshPixels]. `0` if not.
+  double pixelRatio = 0;
+
+  /// How many pixels were looked at for that.
+  int _pixelWork = 0;
+
   /// Whether images and text may be added.
   bool takesImages = true;
 
   void clear() {
     _ownEdges = 0;
+    _pixelWork = 0;
     _vertexCount = 0;
     _spriteCount = 0;
     _partCount = 1;
@@ -168,6 +179,8 @@ class Flut5ShapeMesh({
   BlendMode _lastFillMode = BlendMode.srcOver;
   Paint? _lastStroke;
   int _lastStrokeColor = 0;
+  double _lastStrokeWidth = 0;
+  double _lastStrokeScale = 0;
   bool _lastStrokeIsPlain = false;
   BlendMode _lastStrokeMode = BlendMode.srcOver;
 
@@ -184,10 +197,22 @@ class Flut5ShapeMesh({
     return _lastFillIsPlain && takesMode(_lastFillMode);
   }
 
+  /// [_takesFill] for outlines, with [_lastStrokeWidth] for the width.
+  ///
+  /// A line can't cover less than a pixel from side to side. One that is thinner
+  /// has a fainter colour instead, as it does on a canvas.
   bool _takesStroke(Paint paint) {
-    if (!identical(paint, _lastStroke)) {
+    if (!identical(paint, _lastStroke) || _scale != _lastStrokeScale) {
       _lastStroke = paint;
+      _lastStrokeScale = _scale;
       _lastStrokeColor = paint.color.toARGB32();
+      _lastStrokeWidth = paint.strokeWidth;
+      final pixels = _lastStrokeWidth * _scale;
+      if (pixels > 0 && pixels < _thinnest) {
+        final alpha = ((_lastStrokeColor >>> 24) * pixels).round();
+        _lastStrokeColor = alpha << 24 | _lastStrokeColor & 0xFFFFFF;
+        _lastStrokeWidth = _thinnest / _scale * (1 + 1e-12);
+      }
       _lastStrokeIsPlain = _isPlain(paint);
       _lastStrokeMode = paint.blendMode;
     }
@@ -215,7 +240,14 @@ class Flut5ShapeMesh({
     if (isEmpty) {
       _part.mode = mode;
     } else if (_isFrame) {
-      _openPart(mode);
+      final part = _part;
+      if (!part.isClosed && _vertexCount == part.firstVertex) {
+        part.mode = mode;
+      } else {
+        // A surface can draw both at once if images keep their places.
+        final next = _openPart(mode);
+        if (!part.isClosed) next.images.take(part.images);
+      }
     } else {
       return false;
     }
@@ -236,13 +268,20 @@ class Flut5ShapeMesh({
   static const double _thinnest = 1;
 
   /// Adds a circle, filled or outlined as [paint] says.
-  bool addCircle(double x, double y, double radius, Paint paint) {
+  bool addCircle(double x, double y, double radius, Paint paint) =>
+      _addCircle(x, y, radius, paint) ||
+      _addPixels(paint, (path) => path.addOval(_around(x, y, radius)));
+
+  static Rect _around(double x, double y, double radius) =>
+      Rect.fromLTRB(x - radius, y - radius, x + radius, y + radius);
+
+  bool _addCircle(double x, double y, double radius, Paint paint) {
     _ownEdges++;
     if (paint.style == PaintingStyle.fill) {
       return _takesFill(paint) && _addDisc(x, y, radius, _lastFillColor);
     }
     return _takesStroke(paint) &&
-        _addRing(x, y, radius, paint.strokeWidth, _lastStrokeColor);
+        _addRing(x, y, radius, _lastStrokeWidth, _lastStrokeColor);
   }
 
   /// Adds circles of one [radius] around the `x, y` pairs in [centers].
@@ -250,7 +289,9 @@ class Flut5ShapeMesh({
     _ownEdges++;
     if (!_takesFill(paint)) return false;
     for (var i = 0; i + 1 < centers.length; i += 2) {
-      if (!_addDisc(centers[i], centers[i + 1], radius, _lastFillColor)) {
+      final x = centers[i], y = centers[i + 1];
+      if (!_addDisc(x, y, radius, _lastFillColor) &&
+          !_addPixels(paint, (path) => path.addOval(_around(x, y, radius)))) {
         return false;
       }
     }
@@ -263,7 +304,10 @@ class Flut5ShapeMesh({
     final half = side / 2;
     for (var i = 0; i + 1 < centers.length; i += 2) {
       final x = centers[i], y = centers[i + 1];
-      if (!_addBox(x, y, half, half, 1, 0, _lastFillColor)) return false;
+      if (!_addBox(x, y, half, half, 1, 0, _lastFillColor) &&
+          !_addPixels(paint, (path) => path.addRect(_around(x, y, half)))) {
+        return false;
+      }
     }
     return true;
   }
@@ -271,22 +315,10 @@ class Flut5ShapeMesh({
   /// Adds the lines between each two of the `x, y` pairs in [ends], with the
   /// width and the caps of [paint].
   bool addLines(Float32List ends, Paint paint) {
-    _ownEdges++;
-    if (!_takesStroke(paint)) return false;
-    final width = paint.strokeWidth;
-    if (!(width * _scale >= _thinnest)) return false;
-    final cap = paint.strokeCap;
     for (var i = 0; i + 3 < ends.length; i += 4) {
-      final isAdded = _addLine(
-        ends[i],
-        ends[i + 1],
-        ends[i + 2],
-        ends[i + 3],
-        width / 2,
-        cap,
-        _lastStrokeColor,
-      );
-      if (!isAdded) return false;
+      if (!addLine(ends[i], ends[i + 1], ends[i + 2], ends[i + 3], paint)) {
+        return false;
+      }
     }
     return true;
   }
@@ -295,13 +327,20 @@ class Flut5ShapeMesh({
   bool addLine(double x1, double y1, double x2, double y2, Paint paint) {
     _ownEdges++;
     if (!_takesStroke(paint)) return false;
-    final width = paint.strokeWidth;
-    return width * _scale >= _thinnest &&
-        _addLine(x1, y1, x2, y2, width / 2, paint.strokeCap, _lastStrokeColor);
+    final half = _lastStrokeWidth / 2, cap = paint.strokeCap;
+    return _addLine(x1, y1, x2, y2, half, cap, _lastStrokeColor) ||
+        _addPixels(paint, (path) {
+          path
+            ..moveTo(x1, y1)
+            ..lineTo(x2, y2);
+        });
   }
 
   /// Adds a rect, filled or outlined as [paint] says.
-  bool addRect(Rect rect, Paint paint) {
+  bool addRect(Rect rect, Paint paint) =>
+      _addRect(rect, paint) || _addPixels(paint, (path) => path.addRect(rect));
+
+  bool _addRect(Rect rect, Paint paint) {
     final x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
     final halfWidth = (rect.right - rect.left).abs() / 2;
     final halfHeight = (rect.bottom - rect.top).abs() / 2;
@@ -316,16 +355,19 @@ class Flut5ShapeMesh({
           y,
           halfWidth,
           halfHeight,
-          paint.strokeWidth,
+          _lastStrokeWidth,
           _lastStrokeColor,
         );
   }
 
   /// Adds a rounded rect whose corners are all quarters of one circle, filled
   /// or outlined as [paint] says.
-  bool addCard(RRect card, Paint paint) {
+  bool addCard(RRect card, Paint paint) =>
+      _addCard(card, paint) || _addPixels(paint, (path) => path.addRRect(card));
+
+  bool _addCard(RRect card, Paint paint) {
     _ownEdges++;
-    final radius = card.tlRadiusX;
+    var radius = card.tlRadiusX;
     if (radius != card.tlRadiusY ||
         radius != card.trRadiusX ||
         radius != card.trRadiusY ||
@@ -336,7 +378,8 @@ class Flut5ShapeMesh({
       return false;
     }
     final halfWidth = card.width / 2, halfHeight = card.height / 2;
-    if (!(radius <= halfWidth && radius <= halfHeight)) return false;
+    // Where two of them don't fit next to each other, all get smaller.
+    radius = math.min(radius, math.min(halfWidth, halfHeight));
     final x = card.left + halfWidth, y = card.top + halfHeight;
     if (paint.style == PaintingStyle.fill) {
       return _takesFill(paint) &&
@@ -353,7 +396,7 @@ class Flut5ShapeMesh({
           );
     }
     if (!_takesStroke(paint)) return false;
-    final width = paint.strokeWidth, reach = radius + width / 2;
+    final width = _lastStrokeWidth, reach = radius + width / 2;
     if (width * _scale > _widestRing || reach * _scale > _largestRing) {
       _traceCard(x, y, halfWidth, halfHeight, radius, reach: reach);
       return _addOutline(width / 2, _lastStrokeColor);
@@ -375,27 +418,42 @@ class Flut5ShapeMesh({
   }
 
   /// Adds the ellipse inside [rect], filled or outlined as [paint] says.
-  bool addEllipse(Rect rect, Paint paint) {
+  bool addEllipse(Rect rect, Paint paint) =>
+      _addEllipse(rect, paint) ||
+      _addPixels(paint, (path) => path.addOval(rect));
+
+  bool _addEllipse(Rect rect, Paint paint) {
     _ownEdges++;
     final x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
     final radiusX = (rect.right - rect.left).abs() / 2;
     final radiusY = (rect.bottom - rect.top).abs() / 2;
     if ((radiusX - radiusY).abs() * _scale < 1 / 256) {
-      return addCircle(x, y, radiusX, paint);
+      return _addCircle(x, y, radiusX, paint);
     }
     if (!_isCurve(radiusX, radiusY)) return false;
     if (paint.style == PaintingStyle.fill) {
       return _takesFill(paint) &&
           _addFilledEllipse(x, y, radiusX, radiusY, _lastFillColor);
     }
-    final half = paint.strokeWidth / 2;
-    if (!(2 * half * _scale >= _thinnest) || !_takesStroke(paint)) return false;
+    if (!_takesStroke(paint)) return false;
+    final half = _lastStrokeWidth / 2;
+    if (!(2 * half * _scale >= _thinnest)) return false;
     return _addEllipseOutline(x, y, radiusX, radiusY, half, _lastStrokeColor);
   }
 
   /// Adds the polygon with these [corners], `x, y` pairs, filled or outlined
   /// as [paint] says.
-  bool addPolygon(Float32List corners, Paint paint) {
+  bool addPolygon(Float32List corners, Paint paint) =>
+      _addPolygon(corners, paint) ||
+      _addPixels(paint, (path) {
+        path.moveTo(corners[0], corners[1]);
+        for (var i = 2; i + 1 < corners.length; i += 2) {
+          path.lineTo(corners[i], corners[i + 1]);
+        }
+        path.close();
+      });
+
+  bool _addPolygon(Float32List corners, Paint paint) {
     _ownEdges++;
     if (paint.style == PaintingStyle.fill) {
       if (!_takesFill(paint)) return false;
@@ -404,7 +462,7 @@ class Flut5ShapeMesh({
       if (!_takesStroke(paint)) return false;
       if (paint.strokeJoin == StrokeJoin.miter &&
           _tracePolygon(corners) &&
-          _addOutline(paint.strokeWidth / 2, _lastStrokeColor)) {
+          _addOutline(_lastStrokeWidth / 2, _lastStrokeColor)) {
         return true;
       }
     }
@@ -1428,13 +1486,21 @@ class Flut5ShapeMesh({
 
   void _startStrip() {
     final vertex = _vertexCount;
-    if (vertex == _part.firstVertex) {
+    if (vertex == _part.firstVertex && !_followsCorners) {
       _repeatAt = -1;
       return;
     }
     _copyCorner(vertex - 1, vertex);
     _repeatAt = vertex + 1;
     _vertexCount = vertex + 2;
+  }
+
+  /// Whether the last part goes on from the corners of the one before, as far as
+  /// a [Flut5TrailSurface] is concerned, which can draw both at once.
+  bool get _followsCorners {
+    if (!_isFrame || _partCount == 1) return false;
+    final before = _parts[_partCount - 2];
+    return !before.isClosed && before.firstVertex < _vertexCount;
   }
 
   void _endStrip() {

@@ -42,7 +42,8 @@ class _FlutterSurface({
     return this;
   }
 
-  final Set<ui.Image> images = Set.identity();
+  final Map<ui.Image, Uint8List> pixels = Map.identity();
+  Iterable<ui.Image> get images => pixels.keys;
   ui.Image? _trail;
   ui.Image? _arriving;
   int _arrivingCount = 0;
@@ -100,11 +101,11 @@ class _FlutterSurface({
   @override
   void addImage(ui.Image image, Uint8List rgba) {
     expect(rgba.length, image.width * image.height * 4);
-    images.add(image);
+    pixels[image] = rgba;
   }
 
   @override
-  void removeImage(ui.Image image) => images.remove(image);
+  void removeImage(ui.Image image) => pixels.remove(image);
 
   @override
   void draw(Flut5ShapeMesh frame, Size size) {
@@ -151,7 +152,7 @@ class _FlutterSurface({
   void release() {
     releases++;
     isClaimed = false;
-    images.clear();
+    pixels.clear();
     clear();
   }
 }
@@ -166,7 +167,14 @@ class _TrailSketch({
   final int shapes = 60,
   final bool loops = false,
   final Color? setupColor,
+
+  /// Whether each shape blends in another way than the one before. They are
+  /// upright rects on whole pixels then: with that few of a kind, those without a
+  /// surface aren't drawn in a mesh, where edges look a little different.
+  final bool blends = false,
 }) extends Flut5Sketch {
+  static const _blendModes = [BLEND, ADD, SCREEN, MULTIPLY];
+
   int step = 0;
   final List<Flut5Image> pictures = [];
 
@@ -191,15 +199,24 @@ class _TrailSketch({
     noStroke();
     for (var i = 0; i < shapes; i++) {
       fill(Color.fromARGB(200, 40 * i % 256, 255 - 30 * i % 256, 120));
+      if (blends) {
+        blendMode(_blendModes[i * 7 % 5 % 4]);
+        rect(4.0 + step * 11 % 100 + i % 40, 8.0 + (step + i) % 5 * 14, 16, 19);
+        continue;
+      }
       circle(
         12.3 + step * 11.7 % 100 + i % 40,
         20.6 + (step + i) % 5 * 14.4,
         shapes > 1000 ? 3 : 16.2,
       );
     }
-    stroke(const Color(0xB46EC8FF));
-    strokeWeight(1.3);
-    line(5.1, 90.2 - step * 4.3, 150.8, 8.4 + step * 6.1);
+    if (blends) {
+      blendMode(BLEND);
+    } else {
+      stroke(const Color(0xB46EC8FF));
+      strokeWeight(1.3);
+      line(5.1, 90.2 - step * 4.3, 150.8, 8.4 + step * 6.1);
+    }
     if (step >= (imagesFrom ?? 1000)) {
       image(pictures[step % 2], 20.0 + 9 * step, 50);
     }
@@ -391,6 +408,18 @@ void main() {
       testWidgets('with shapes', (tester) async {
         final surface = await expectSame(tester, _TrailSketch.new);
         expect(surface.frameCount, 9);
+      });
+
+      testWidgets('with shapes that blend in different ways', (tester) async {
+        final surface = await expectSame(
+          tester,
+          () => _TrailSketch(
+            setupColor: const Color(0xFF305070),
+            blends: true,
+            imagesFrom: 2,
+          ),
+        );
+        expect(surface.frameCount, greaterThan(6));
       });
 
       testWidgets('over what setup() drew', (tester) async {
@@ -630,7 +659,7 @@ void main() {
     }
 
     test('are read a few at a time before it starts', () async {
-      final images = [for (var i = 0; i < 5; i++) _picture(18, 14, i)];
+      final images = [for (var i = 0; i < 5; i++) _picture(300, 14, i)];
       final counts = <int>[];
       while (!trail.canStart(pixels) || !trail.prepare(queueOf(images))) {
         await read();
@@ -644,16 +673,32 @@ void main() {
       trail.dispose();
     });
 
+    test('are read all at once if they are small', () async {
+      final images = [
+        for (var i = 0; i < 90; i++) _picture(20 + i * 2, 14 + i % 7 * 9, i),
+      ];
+      expect(trail.canStart(pixels), isTrue);
+      expect(trail.prepare(queueOf(images)), isFalse);
+      await read();
+      expect(surface.images, unorderedEquals(images));
+      expect(trail.prepare(queueOf(images)), isTrue);
+      for (final image in images) {
+        final expected = (await image.toByteData())!.buffer.asUint8List();
+        expect(surface.pixels[image], expected);
+      }
+      trail.dispose();
+    });
+
     test('go away when they are not drawn for a while', () async {
       expect(trail.canStart(pixels), isTrue);
       trail.start(null, size: canvas, pixels: pixels);
       final first = _picture(18, 14, 0), second = _picture(18, 14, 1);
       await draw([first], 4);
-      expect(surface.images, {first});
+      expect(surface.images, [first]);
       await draw([second], 4);
-      expect(surface.images, {first, second});
+      expect(surface.images, [first, second]);
       await draw([second], 310);
-      expect(surface.images, {second});
+      expect(surface.images, [second]);
       expect(trail.debugImageCount, 1);
       trail.dispose();
       expect(surface.releases, 1);
@@ -705,6 +750,40 @@ void main() {
       expect(trail.prepare(queueOf([image])), isTrue);
       trail.dispose();
     });
+  });
+
+  test('A frame keeps images in their places when the blend mode changes', () {
+    final frame = Flut5ShapeMesh(isFrame: true)..canMultiply = true;
+    const box = Rect.fromLTWH(0, 0, 9, 9);
+    final images = [for (var i = 0; i < 3; i++) _picture(9, 9, i)];
+    for (final (i, image) in images.indexed) {
+      expect(frame.takesMode(Flut5TrailShaders.mixedModes[i]), isTrue);
+      frame.addImage(image, box, box, 0xFFFFFFFF, FilterQuality.low);
+    }
+    expect(frame.partCount, 3);
+    for (var i = 1; i < 3; i++) {
+      final part = frame.partAt(i);
+      expect(part.images.startsWith(frame.partAt(i - 1).images), isTrue);
+      expect(part.images.count, i + 1);
+      // The last corner before and the first one again, to go on from there.
+      final positions = frame.positions, first = 2 * part.firstVertex;
+      expect(positions[first], positions[first - 2]);
+      expect(positions[first + 2], positions[first + 4]);
+      expect(positions[first + 3], positions[first + 5]);
+    }
+  });
+
+  test('The programs for several blend modes have what those for one have', () {
+    for (final pixels in [
+      Flut5TrailShaders.shapes,
+      Flut5TrailShaders.shapesAndSprites,
+    ]) {
+      final mixed = Flut5TrailShaders.mixed(pixels);
+      expect(mixed, startsWith('#version 300 es\n#extension '));
+      expect(mixed, contains(Flut5TrailShaders.mixedOutput));
+      expect(mixed, contains(Flut5TrailShaders.shapeCoverage));
+      expect('out vec4 frag_color'.allMatches(mixed), hasLength(1));
+    }
   });
 
   test('WebGL measures the edges of shapes as the shader for Flutter does', () {

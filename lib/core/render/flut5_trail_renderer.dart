@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
+import 'flut5_blend_canvas.dart';
 import 'flut5_blend_modes.dart';
 import 'flut5_gpu_trail.dart';
 import 'flut5_picture_images.dart';
@@ -326,7 +327,12 @@ class Flut5TrailRenderer(
     final frame = isComplete && !reachesOut
         ? null
         : _record(size, (canvas) {
-            if (trail.drawNewFrame(canvas)) return;
+            final helped = Flut5BlendCanvas.over(
+              canvas,
+              _usedBlendModes,
+              isOpaque: _isOpaque,
+            );
+            if (trail.drawNewFrame(helped)) return;
             queue.execute(canvas, isOpaque: _isOpaque);
           });
     final picture = trail.draw();

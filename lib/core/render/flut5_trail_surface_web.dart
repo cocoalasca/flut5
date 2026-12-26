@@ -29,9 +29,14 @@ Flut5TrailSurface? claimSurface() {
 class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
     implements Flut5TrailSurface {
   this {
-    _hasFloats =
-        _gl.getExtension('EXT_color_buffer_float') != null ||
-        _gl.getExtension('EXT_color_buffer_half_float') != null;
+    _formats = [
+      if (_gl.getExtension('EXT_texture_norm16') != null) _Format.fine,
+      if (_gl.getExtension('EXT_color_buffer_float') != null ||
+          _gl.getExtension('EXT_color_buffer_half_float') != null)
+        _Format.floats,
+      _Format.bytes,
+    ];
+    _mixesModes = _gl.getExtension('WEBGL_blend_func_extended') != null;
     longestSide =
         (_gl.getParameter(_Gl.MAX_TEXTURE_SIZE) as JSNumber).toDartInt;
     _gl
@@ -68,8 +73,13 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
   @override
   late final int longestSide;
 
-  /// Whether a texture to draw on can have 16 bits per channel.
-  late final bool _hasFloats;
+  /// What the texture to draw on can be made of, the best first. All but the
+  /// last are only worth a try.
+  late final List<_Format> _formats;
+  _Format get _format => _formats.first;
+
+  /// Whether the GPU can blend each pixel of a draw call in another mode.
+  late final bool _mixesModes;
 
   bool _isClaimed = false;
   bool _claim() {
@@ -107,20 +117,27 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
     Flut5TrailShaders.corners,
     Flut5TrailShaders.shapes,
   );
-  late final _Program _shapesAndSprites = _makeSpriteProgram();
+  late final _Program _shapesAndSprites = _makeSpriteProgram(
+    Flut5TrailShaders.corners,
+    Flut5TrailShaders.shapesAndSprites,
+  );
+  late final _Program _mixedShapes = _Program(
+    _gl,
+    Flut5TrailShaders.mixedCorners,
+    Flut5TrailShaders.mixed(Flut5TrailShaders.shapes),
+  );
+  late final _Program _mixedShapesAndSprites = _makeSpriteProgram(
+    Flut5TrailShaders.mixedCorners,
+    Flut5TrailShaders.mixed(Flut5TrailShaders.shapesAndSprites),
+  );
   late final _Program _run = _Program(
     _gl,
     Flut5TrailShaders.run,
     Flut5TrailShaders.runPixels,
   );
 
-  _Program _makeSpriteProgram() {
-    final program = _Program(
-      _gl,
-      Flut5TrailShaders.corners,
-      Flut5TrailShaders.shapesAndSprites,
-    );
-    program.use();
+  _Program _makeSpriteProgram(String corners, String pixels) {
+    final program = _Program(_gl, corners, pixels)..use();
     for (var i = 0; i < 12; i++) {
       _gl.uniform1i(program.placeOf('u_images[$i]'), i);
     }
@@ -144,34 +161,43 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
         ..width = width
         ..height = height;
       _dropPictures();
-      _gl
-        ..activeTexture(_Gl.TEXTURE0)
-        ..bindTexture(_Gl.TEXTURE_2D, _trail)
-        ..texImage2D(
-          _Gl.TEXTURE_2D,
-          0,
-          _hasFloats ? _Gl.RGBA16F : _Gl.RGBA8,
-          width,
-          height,
-          0,
-          _Gl.RGBA,
-          _hasFloats ? _Gl.HALF_FLOAT : _Gl.UNSIGNED_BYTE,
-          null,
-        )
-        ..bindFramebuffer(_Gl.FRAMEBUFFER, _target)
-        ..framebufferTexture2D(
-          _Gl.FRAMEBUFFER,
-          _Gl.COLOR_ATTACHMENT0,
-          _Gl.TEXTURE_2D,
-          _trail,
-          0,
-        );
-      if (_gl.checkFramebufferStatus(_Gl.FRAMEBUFFER) !=
-          _Gl.FRAMEBUFFER_COMPLETE) {
-        _isBroken = true;
+      while (!_makeTrail()) {
+        if (_formats.length == 1) {
+          _isBroken = true;
+          break;
+        }
+        _formats.removeAt(0);
       }
     }
     clear();
+  }
+
+  /// Makes the texture to draw on. Returns whether the GPU can draw on it.
+  bool _makeTrail() {
+    _gl
+      ..activeTexture(_Gl.TEXTURE0)
+      ..bindTexture(_Gl.TEXTURE_2D, _trail)
+      ..texImage2D(
+        _Gl.TEXTURE_2D,
+        0,
+        _format.storedAs,
+        _width,
+        _height,
+        0,
+        _Gl.RGBA,
+        _format.type,
+        null,
+      )
+      ..bindFramebuffer(_Gl.FRAMEBUFFER, _target)
+      ..framebufferTexture2D(
+        _Gl.FRAMEBUFFER,
+        _Gl.COLOR_ATTACHMENT0,
+        _Gl.TEXTURE_2D,
+        _trail,
+        0,
+      );
+    return _gl.checkFramebufferStatus(_Gl.FRAMEBUFFER) ==
+        _Gl.FRAMEBUFFER_COMPLETE;
   }
 
   @override
@@ -304,19 +330,22 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
   late final _Numbers _positions = _Numbers(_gl);
   late final _Numbers _coordinates = _Numbers(_gl);
   late final _Numbers _colors = _Numbers(_gl);
+  late final _Numbers _modes = _Numbers(_gl);
   late final _VertexArray _corners = _makeCorners();
+  late final _VertexArray _mixedCorners = _makeCorners(haveModes: true);
 
   late final _Numbers _transforms = _Numbers(_gl);
   late final _Numbers _rects = _Numbers(_gl);
   late final _Numbers _tints = _Numbers(_gl);
   late final _VertexArray _sprites = _makeSprites();
 
-  _VertexArray _makeCorners() {
+  _VertexArray _makeCorners({bool haveModes = false}) {
     final corners = _gl.createVertexArray();
     _gl.bindVertexArray(corners);
     _positions.feed(0, numbers: 2);
     _coordinates.feed(1, numbers: 2);
     _colors.feedColors(2);
+    if (haveModes) _modes.feedBytes(3);
     return corners;
   }
 
@@ -352,17 +381,64 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
       _rects.set(frame.spriteRects.toJS);
       _tints.set(frame.spriteColors.toJS);
     }
+    var hasModes = false;
     for (var i = 0; i < frame.partCount; i++) {
       final part = frame.partAt(i);
       if (part.fill case final color?) {
         _drawFill(color, replaces: part.replaces);
-      } else if (part.spriteCount > 0) {
-        _drawRun(part, size);
-      } else if (frame.vertexCountOf(i) case final count when count > 0) {
-        _drawCorners(part, count, size);
+        continue;
       }
+      if (part.spriteCount > 0) {
+        _drawRun(part, size);
+        continue;
+      }
+      final first = part.firstVertex, last = _lastWith(frame, i);
+      var count = 0;
+      for (; i < last; i++) {
+        count += frame.vertexCountOf(i);
+      }
+      count += frame.vertexCountOf(last);
+      if (count == 0) continue;
+      final isMixed = !identical(part, frame.partAt(last));
+      if (isMixed && !hasModes) {
+        _uploadModes(frame);
+        hasModes = true;
+      }
+      _drawCorners(frame.partAt(last), first, count, size, isMixed: isMixed);
     }
     _unbindSamplers(_mostImages);
+  }
+
+  /// The last part of [frame] that can be drawn together with the one at
+  /// [index]: they all are corners, with the images of each in their places
+  /// among those of the next.
+  int _lastWith(Flut5ShapeMesh frame, int index) {
+    var last = index;
+    if (!_mixesModes || !_format.endsAtWhite) return last;
+    while (last + 1 < frame.partCount) {
+      final next = frame.partAt(last + 1);
+      if (next.isClosed || !next.images.startsWith(frame.partAt(last).images)) {
+        break;
+      }
+      last++;
+    }
+    return last;
+  }
+
+  Uint8List _modeOfCorner = Uint8List(0);
+
+  void _uploadModes(Flut5ShapeMesh frame) {
+    final count = frame.vertexCount;
+    if (count > _modeOfCorner.length) _modeOfCorner = Uint8List(2 * count);
+    for (var i = 0; i < frame.partCount; i++) {
+      final part = frame.partAt(i), first = part.firstVertex;
+      _modeOfCorner.fillRange(
+        first,
+        first + frame.vertexCountOf(i),
+        Flut5TrailShaders.mixedModes.indexOf(part.mode),
+      );
+    }
+    _modes.set(Uint8List.sublistView(_modeOfCorner, 0, count).toJS);
   }
 
   static const int _mostImages = 12;
@@ -385,17 +461,33 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
       ..drawArrays(_Gl.TRIANGLES, 0, 3);
   }
 
-  void _drawCorners(Flut5MeshPart part, int count, ui.Size size) {
-    final program = part.images.count == 0 ? _shapes : _shapesAndSprites;
-    _blend(part.mode);
+  /// Draws [count] corners from the [first] on with the images of [part], and in
+  /// its blend mode, unless it [isMixed]: then each corner has its own.
+  void _drawCorners(
+    Flut5MeshPart part,
+    int first,
+    int count,
+    ui.Size size, {
+    required bool isMixed,
+  }) {
+    final hasImages = part.images.count > 0;
+    final _Program program;
+    if (isMixed) {
+      program = hasImages ? _mixedShapesAndSprites : _mixedShapes;
+      _gl.blendFunc(_Gl.ONE, _Gl.ONE_MINUS_SRC1_COLOR);
+    } else {
+      program = hasImages ? _shapesAndSprites : _shapes;
+      _blend(part.mode);
+    }
     _bindImages(part);
-    final corners = _corners;
+    // Made when first used, which binds something else.
+    final corners = isMixed ? _mixedCorners : _corners;
     program.use();
     _gl
       ..uniform2f(program.placeOf('u_size'), size.width, size.height)
       ..bindVertexArray(corners)
-      ..drawArrays(_Gl.TRIANGLE_STRIP, part.firstVertex, count);
-    _clampAfter(part.mode);
+      ..drawArrays(_Gl.TRIANGLE_STRIP, first, count);
+    if (!isMixed) _clampAfter(part.mode);
   }
 
   void _drawRun(Flut5MeshPart part, ui.Size size) {
@@ -423,13 +515,18 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
   void _blend(ui.BlendMode mode) => switch (mode) {
     ui.BlendMode.plus => _gl.blendFunc(_Gl.ONE, _Gl.ONE),
     ui.BlendMode.screen => _gl.blendFunc(_Gl.ONE, _Gl.ONE_MINUS_SRC_COLOR),
+    // On an opaque trail.
+    ui.BlendMode.multiply => _gl.blendFunc(
+      _Gl.DST_COLOR,
+      _Gl.ONE_MINUS_SRC_ALPHA,
+    ),
     _ => _gl.blendFunc(_Gl.ONE, _Gl.ONE_MINUS_SRC_ALPHA),
   };
 
   /// Colours that were added up end at white on a canvas, but go on in a
   /// texture of floats. They would take longer to fade then.
   void _clampAfter(ui.BlendMode mode) {
-    if (!_hasFloats || mode != ui.BlendMode.plus) return;
+    if (_format.endsAtWhite || mode != ui.BlendMode.plus) return;
     _fill.use();
     _gl
       ..blendEquation(_Gl.MIN)
@@ -628,6 +725,20 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
   }
 }
 
+/// What a texture to draw on is made of.
+enum _Format(
+  final int storedAs,
+  final int type, {
+
+  /// Whether colours can't get brighter than white, as on a canvas.
+  required final bool endsAtWhite,
+}) {
+  /// 16 bits per channel, evenly spread.
+  fine(_Gl.RGBA16, _Gl.UNSIGNED_SHORT, endsAtWhite: true),
+  floats(_Gl.RGBA16F, _Gl.HALF_FLOAT, endsAtWhite: false),
+  bytes(_Gl.RGBA8, _Gl.UNSIGNED_BYTE, endsAtWhite: true),
+}
+
 class _KeptImage(final _Texture texture) {
   bool hasSmallerCopies = false;
 }
@@ -653,6 +764,12 @@ class _Numbers(final _Gl _gl) {
       0,
       first * numbers * 4,
     );
+
+  /// The same with one byte at a time, for a number from 0 to 255.
+  void feedBytes(int location) => _gl
+    ..bindBuffer(_Gl.ARRAY_BUFFER, _buffer)
+    ..enableVertexAttribArray(location)
+    ..vertexAttribPointer(location, 1, _Gl.UNSIGNED_BYTE, false, 0, 0);
 
   void feedColors(int location, {int first = 0}) => _gl
     ..bindBuffer(_Gl.ARRAY_BUFFER, _buffer)
@@ -731,6 +848,8 @@ extension type _Gl(JSObject _) implements JSObject {
   static const int ONE = 1;
   static const int ONE_MINUS_SRC_COLOR = 0x0301;
   static const int ONE_MINUS_SRC_ALPHA = 0x0303;
+  static const int DST_COLOR = 0x0306;
+  static const int ONE_MINUS_SRC1_COLOR = 0x88FA;
   static const int FUNC_ADD = 0x8006;
   static const int MIN = 0x8007;
   static const int ARRAY_BUFFER = 0x8892;
@@ -742,10 +861,12 @@ extension type _Gl(JSObject _) implements JSObject {
   static const int UNPACK_ALIGNMENT = 0x0CF5;
   static const int TEXTURE_2D = 0x0DE1;
   static const int UNSIGNED_BYTE = 0x1401;
+  static const int UNSIGNED_SHORT = 0x1403;
   static const int FLOAT = 0x1406;
   static const int HALF_FLOAT = 0x140B;
   static const int RGBA = 0x1908;
   static const int RGBA8 = 0x8058;
+  static const int RGBA16 = 0x805B;
   static const int RGBA16F = 0x881A;
   static const int FRAGMENT_SHADER = 0x8B30;
   static const int VERTEX_SHADER = 0x8B31;

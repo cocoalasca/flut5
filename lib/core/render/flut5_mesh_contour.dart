@@ -665,6 +665,65 @@ class Flut5MeshContour() {
     return true;
   }
 
+  /// [move] for a contour that is open: writes to [into] where every point goes
+  /// when all edges move to the right of their direction by [by]. Those that turn
+  /// around are marked with `1` in [gone].
+  ///
+  /// Returns whether both ends are left.
+  bool moveAside(double by, Float64List into, Uint8List gone) {
+    final count = this.count, edges = _edges, points = this.points;
+    if (count > _nextEdge.length) {
+      _nextEdge = Int32List(2 * count);
+      _previousEdge = Int32List(2 * count);
+      _starts = Float64List(4 * count);
+    }
+    way = 1;
+    final next = _nextEdge, previous = _previousEdge, starts = _starts;
+    final last = count - 1;
+    for (var i = 0; i < count; i++) {
+      next[i] = i + 1;
+      previous[i] = i - 1;
+      gone[i] = 0;
+      if (i == 0 || i == last) {
+        final alongX = i == 0 ? leaveX(0) : arrivalX(last);
+        final alongY = i == 0 ? leaveY(0) : arrivalY(last);
+        starts[2 * i] = points[2 * i] + by * alongY;
+        starts[2 * i + 1] = points[2 * i + 1] - by * alongX;
+      } else if (!_meet(i - 1, i, by, i)) {
+        return false;
+      }
+    }
+    for (var edge = 0; edge < last;) {
+      final after = next[edge];
+      final along =
+          (starts[2 * after] - starts[2 * edge]) * edges[3 * edge] +
+          (starts[2 * after + 1] - starts[2 * edge + 1]) * edges[3 * edge + 1];
+      if (along >= -1e-9) {
+        edge = after;
+        continue;
+      }
+      if (edge == 0 || after == last) return false;
+      final before = previous[edge];
+      gone[edge] = 1;
+      next[before] = after;
+      previous[after] = before;
+      if (!_meet(before, after, by, after)) return false;
+      edge = before;
+    }
+    for (var edge = 0, point = 0; edge < last; edge = next[edge]) {
+      final after = next[edge];
+      if (edge == 0) {
+        into[0] = starts[0];
+        into[1] = starts[1];
+      }
+      for (point = edge + 1; point <= after; point++) {
+        into[2 * point] = starts[2 * after];
+        into[2 * point + 1] = starts[2 * after + 1];
+      }
+    }
+    return true;
+  }
+
   /// Works out where edges [a] and [b] meet once both are moved outwards by
   /// [by], and keeps it as the start of [of].
   bool _meet(int a, int b, double by, int of) {

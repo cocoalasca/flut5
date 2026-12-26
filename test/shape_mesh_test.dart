@@ -196,6 +196,36 @@ void _blurredCircle(Flut5Engine e, double x, double y) {
   e.noBlur();
 }
 
+/// How many triangles of [mesh] lie over [point]. Those that only touch it with
+/// an edge count [withEdges].
+int _trianglesAt(Flut5ShapeMesh mesh, Offset point, {required bool withEdges}) {
+  final corners = mesh.positions;
+  double side(int a, int b) {
+    final x = corners[2 * a], y = corners[2 * a + 1];
+    return (corners[2 * b] - x) * (point.dy - y) -
+        (corners[2 * b + 1] - y) * (point.dx - x);
+  }
+
+  final least = withEdges ? 0 : 1e-3;
+  var count = 0;
+  for (var i = 0; i + 2 < mesh.vertexCount; i++) {
+    final a = side(i, i + 1), b = side(i + 1, i + 2), c = side(i + 2, i);
+    if (a == 0 && b == 0 && c == 0) continue;
+    if (a >= least && b >= least && c >= least ||
+        a <= -least && b <= -least && c <= -least) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/// A curve in the shape of an S whose bends are tighter than a wide line is wide.
+Flut5TracedPath _tightCurve(double x, double y, double size) =>
+    Flut5TracedPath()
+      ..moveTo(x - size, y)
+      ..quadraticBezierTo(x - size * 0.4, y - size * 1.5, x, y)
+      ..quadraticBezierTo(x + size * 0.4, y + size * 1.5, x + size, y);
+
 /// An open line that turns by less than a right angle at each corner.
 Flut5TracedPath _bentLine(int i, double x, double y) => Flut5TracedPath()
   ..moveTo(x - 13, y - 4)
@@ -447,6 +477,31 @@ void main() {
           e.endShape(close: i.isOdd);
         });
       },
+      'see-through curves with tight bends': (e) {
+        _grid((i, x, y) {
+          final bend = 5.0 + i % 8;
+          e.noFill();
+          e.stroke(_colorOf(i, alpha: 0.6));
+          e.strokeWeight(1 + i % 7 * 0.7);
+          e.strokeCap(StrokeCap.values[i % 3]);
+          e.beginShape();
+          e.curveVertex(x - bend, y);
+          e.curveVertex(x - bend, y);
+          e.curveVertex(x - bend * 0.3, y - bend * 0.8);
+          e.curveVertex(x + bend * 0.4, y + bend * 0.7);
+          e.curveVertex(x + bend, y - bend * 0.2);
+          e.curveVertex(x + bend, y - bend * 0.2);
+          e.endShape();
+        });
+      },
+      'see-through outlined pies': (e) {
+        _grid((i, x, y) {
+          e.fill(_colorOf(i, alpha: 0.7));
+          e.stroke(_colorOf(i + 5, alpha: 0.6));
+          e.strokeWeight(1 + i % 5 * 0.6);
+          e.arc(x, y, 22 + i % 9, 22 + i % 9, 0.2 + i, 4.1 + i, ArcMode.pie);
+        });
+      },
       'small figures of one colour': (e) {
         e.noStroke();
         _grid((i, x, y) {
@@ -474,6 +529,8 @@ void main() {
       'stars',
       'open lines with every join',
       'curves',
+      'see-through curves with tight bends',
+      'see-through outlined pies',
     };
     for (final MapEntry(key: kind, value: scene) in kinds.entries) {
       test(kind, () async {
@@ -520,27 +577,12 @@ void main() {
         Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 2.625);
 
     void expectCovered(Flut5ShapeMesh mesh, List<Offset> points, String shape) {
-      final corners = mesh.positions;
-      double side(int a, int b, Offset point) {
-        final x = corners[2 * a], y = corners[2 * a + 1];
-        return (corners[2 * b] - x) * (point.dy - y) -
-            (corners[2 * b + 1] - y) * (point.dx - x);
-      }
-
-      bool isCovered(Offset point) {
-        for (var i = 0; i + 2 < mesh.vertexCount; i++) {
-          final a = side(i, i + 1, point), b = side(i + 1, i + 2, point);
-          final c = side(i + 2, i, point);
-          if (a == 0 && b == 0 && c == 0) continue;
-          if (a >= 0 && b >= 0 && c >= 0 || a <= 0 && b <= 0 && c <= 0) {
-            return true;
-          }
-        }
-        return false;
-      }
-
       for (final point in points) {
-        expect(isCovered(point), isTrue, reason: '$shape at $point');
+        expect(
+          _trianglesAt(mesh, point, withEdges: true),
+          greaterThan(0),
+          reason: '$shape at $point',
+        );
       }
     }
 
@@ -577,6 +619,26 @@ void main() {
           final points = besideLine(corners[k], corners[k + 1], paint);
           expectCovered(mesh, points, 'line $i');
         }
+      }
+    });
+
+    test('see-through curves with tight bends', () {
+      for (var i = 0; i < 200; i++) {
+        final mesh = newMesh();
+        final paint = outline(i)..color = const Color(0x80FF0000);
+        final path = _tightCurve(50, 50, 8 + i % 20 * 0.5);
+        expect(mesh.addPath(path, paint), isTrue, reason: '$i');
+        final length = path.computeMetrics().single;
+        final points = <Offset>[];
+        for (var k = 0; k < 400; k++) {
+          final at = length.getTangentForOffset(
+            length.length * (0.01 + 0.98 * random.nextDouble()),
+          )!;
+          final across = Offset(-at.vector.dy, at.vector.dx);
+          final far = (random.nextDouble() - 0.5) * 0.96 * paint.strokeWidth;
+          points.add(at.position + across * far);
+        }
+        expectCovered(mesh, points, 'curve $i');
       }
     });
 
@@ -700,6 +762,25 @@ void main() {
           ..strokeJoin = StrokeJoin.values[i % 3]
           ..strokeCap = StrokeCap.values[i ~/ 3 % 3],
       ),
+      'curves with tight bends': (mesh, i, x, y) => mesh.addPath(
+        _tightCurve(x, y, 6 + i * 0.1),
+        outline(widths[i % 5])..strokeCap = StrokeCap.values[i % 3],
+      ),
+      'outlined pies': (mesh, i, x, y) => mesh.addArc(
+        Rect.fromCenter(center: Offset(x, y), width: 26 + i * 0.1, height: 27),
+        i * 0.3,
+        3.2 + i * 0.02,
+        true,
+        outline(widths[i % 5]),
+      ),
+      'outlined leaves': (mesh, i, x, y) => mesh.addPath(
+        Flut5TracedPath()
+          ..moveTo(x - 13, y)
+          ..quadraticBezierTo(x + i % 7 - 3, y - 19, x + 13, y)
+          ..quadraticBezierTo(x + i % 5 - 2, y + 19, x - 13, y)
+          ..close(),
+        outline(widths[i % 5]),
+      ),
       'lines': (mesh, i, x, y) => mesh.addLine(
         x - 6 * math.cos(i * 0.3),
         y - 6 * math.sin(i * 0.3),
@@ -709,6 +790,22 @@ void main() {
       ),
     };
     for (final MapEntry(key: kind, value: add) in kinds.entries) {
+      test('$kind, by its triangles', () {
+        final random = math.Random(3);
+        for (var i = 0; i < 48; i++) {
+          final mesh = Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 1);
+          expect(add(mesh, i, 20, 20), isTrue, reason: '$i');
+          for (var k = 0; k < 1500; k++) {
+            final x = random.nextDouble() * 40, y = random.nextDouble() * 40;
+            expect(
+              _trianglesAt(mesh, Offset(x, y), withEdges: false),
+              lessThan(2),
+              reason: '$i at $x, $y',
+            );
+          }
+        }
+      });
+
       test(kind, () async {
         final mesh = Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 1);
         _grid((i, x, y) => expect(add(mesh, i, x, y), isTrue, reason: '$i'));

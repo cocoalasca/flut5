@@ -40,9 +40,13 @@ class Flut5MeshImages() {
     count = other.count;
   }
 
-  bool isSameAs(Flut5MeshImages other) {
-    if (count != other.count) return false;
-    for (var i = 0; i < count; i++) {
+  bool isSameAs(Flut5MeshImages other) =>
+      count == other.count && startsWith(other);
+
+  /// Whether the first ones are those of [other], in the same places.
+  bool startsWith(Flut5MeshImages other) {
+    if (count < other.count) return false;
+    for (var i = 0; i < other.count; i++) {
       if (!identical(_images[i], other._images[i]) ||
           _qualities[i] != other._qualities[i]) {
         return false;

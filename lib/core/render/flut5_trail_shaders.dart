@@ -1,10 +1,15 @@
+import 'dart:ui' show BlendMode;
+
 /// The WebGL programs of a `Flut5TrailSurface`.
 ///
 /// They have to give every pixel the colour it has when Flutter draws the same
 /// mesh with `shaders/flut5_shapes.frag` and `shaders/flut5_sprites.frag`, so
 /// that part is the same text. A test compares them.
 abstract final class Flut5TrailShaders() {
-  static const String _header = '#version 300 es\nprecision highp float;\n';
+  static const String _version = '#version 300 es\n';
+  static const String _precision =
+      'precision highp float;\nprecision highp sampler2D;\n';
+  static const String _header = '$_version$_precision';
 
   /// Covers everything with one triangle.
   static const String everywhere = '''$_header
@@ -60,14 +65,72 @@ void main() {
 }
 ''';
 
+  /// The same for corners with a blend mode each, see [mixedOutput].
+  static const String mixedCorners = '''$_header
+layout(location = 0) in vec2 a_position;
+layout(location = 1) in vec2 a_coordinates;
+layout(location = 2) in vec4 a_color;
+layout(location = 3) in float a_mode;
+uniform vec2 u_size;
+out vec2 v_coordinates;
+out vec4 v_color;
+out vec3 v_mode;
+const vec3 kModes[4] = vec3[4](
+  vec3(1.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0),
+  vec3(1.0, 0.0, 1.0), vec3(0.0, 1.0, -1.0));
+void main() {
+  v_coordinates = a_coordinates;
+  v_color = vec4(a_color.zyx * a_color.w, a_color.w);
+  v_mode = kModes[int(a_mode + 0.5)];
+  gl_Position = vec4(a_position / u_size * 2.0 - 1.0, 0.0, 1.0);
+}
+''';
+
+  /// The modes in the order of the numbers that [mixedCorners] takes.
+  static const List<BlendMode> mixedModes = [
+    BlendMode.srcOver,
+    BlendMode.plus,
+    BlendMode.screen,
+    BlendMode.multiply,
+  ];
+
+  static const String _plainOutput = '''
+out vec4 frag_color;
+void show(vec4 color) {
+  frag_color = color;
+}
+''';
+
+  /// Has the GPU blend each pixel in a mode of its own. With `s` for the colour
+  /// and `a` for its opacity, what is there is multiplied by `1 - a` to put the
+  /// colour over it, by `1` to add it, by `1 - s` for a screen, and by
+  /// `1 - a + s` to multiply, on something opaque. Only that adds nothing.
+  static const String mixedOutput = '''
+in vec3 v_mode;
+layout(location = 0, index = 0) out vec4 frag_color;
+layout(location = 0, index = 1) out vec4 frag_taken;
+void show(vec4 color) {
+  frag_color = color * v_mode.x;
+  frag_taken = color.a * v_mode.y + color * v_mode.z;
+}
+''';
+
+  /// The pixels of [shapes] or [shapesAndSprites] for [mixedCorners].
+  static String mixed(String pixels) => pixels
+      .replaceFirst(
+        _version,
+        '$_version#extension GL_EXT_blend_func_extended : require\n',
+      )
+      .replaceFirst(_plainOutput, mixedOutput);
+
   static const String shapes =
       '''$_header
 in vec2 v_coordinates;
 in vec4 v_color;
-out vec4 frag_color;
+$_plainOutput
 $shapeCoverage
 void main() {
-  frag_color = v_color * shape_coverage(v_coordinates);
+  show(v_color * shape_coverage(v_coordinates));
 }
 ''';
 
@@ -76,7 +139,7 @@ void main() {
 in vec2 v_coordinates;
 in vec4 v_color;
 uniform sampler2D u_images[12];
-out vec4 frag_color;
+$_plainOutput
 $shapeCoverage
 const vec2 kSpriteOrigin = vec2(1024.0, 64.0);
 const float kField = 8192.0;
@@ -99,7 +162,7 @@ void main() {
   } else {
     color = vec4(shape_coverage(coords));
   }
-  frag_color = v_color * color;
+  show(v_color * color);
 }
 ''';
 

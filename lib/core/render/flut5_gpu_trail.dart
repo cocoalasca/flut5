@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'flut5_image_sheet.dart';
 import 'flut5_mesh_paints.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_render_queue.dart';
@@ -333,6 +334,10 @@ class Flut5GpuTrail({
   /// Asks for the pixels of images in [frame] that weren't there before, up to
   /// [mostReads] at a time. Returns whether there is room for them.
   bool _fetchImages(Flut5ShapeMesh frame, {int? mostReads}) {
+    Flut5ImageSheet? sheet;
+    bool isBusy() =>
+        mostReads != null &&
+        _readsInFlight + (sheet == null ? 0 : 1) >= mostReads;
     for (var i = 0; i < frame.partCount; i++) {
       final images = frame.partAt(i).images;
       for (var place = 0; place < images.count; place++) {
@@ -342,14 +347,29 @@ class Flut5GpuTrail({
           fetched.lastFrame = _frame;
           continue;
         }
-        if (mostReads != null && _readsInFlight >= mostReads) continue;
+        final isSmall = Flut5ImageSheet.suits(image);
+        if (!(isSmall && sheet != null) && isBusy()) continue;
         final bytes = image.width * image.height * 4;
-        if (_bytes + bytes > _mostBytes) return false;
+        if (_bytes + bytes > _mostBytes) {
+          _fetchSheet(sheet);
+          return false;
+        }
+        if (!isSmall) {
+          _fetch(image);
+        } else {
+          sheet ??= Flut5ImageSheet();
+          if (!sheet.add(image)) {
+            _fetchSheet(sheet);
+            sheet = null;
+            if (isBusy()) continue;
+            sheet = Flut5ImageSheet()..add(image);
+          }
+        }
         _bytes += bytes;
         _images[image] = _FetchedImage(bytes)..lastFrame = _frame;
-        _fetch(image);
       }
     }
+    _fetchSheet(sheet);
     return true;
   }
 
@@ -377,6 +397,34 @@ class Flut5GpuTrail({
     }
     _surface!.addImage(image, pixels);
     fetched.isThere = true;
+  }
+
+  Future<void> _fetchSheet(Flut5ImageSheet? sheet) async {
+    if (sheet == null || sheet.isEmpty) return;
+    _readsInFlight++;
+    List<Uint8List>? pixels;
+    try {
+      pixels = await sheet.read();
+    } catch (_) {
+      // Then there is no trail with them.
+    }
+    _readsInFlight--;
+    for (final clone in sheet.clones) {
+      _sources.add((image: clone, frame: _frame));
+    }
+    for (final (place, image) in sheet.images.indexed) {
+      final fetched = _images[image];
+      if (fetched == null || _surface == null) continue;
+      if (pixels == null) {
+        _images.remove(image);
+        _bytes -= fetched.bytes;
+        continue;
+      }
+      _surface!.addImage(image, pixels[place]);
+      fetched.isThere = true;
+    }
+    if (pixels == null) stop();
+    if (_surface == null) _disposeSources(_frame);
   }
 
   bool _baseIsMissing = false;
