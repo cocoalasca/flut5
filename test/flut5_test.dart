@@ -633,6 +633,8 @@ void main() {
         engine.containerOverflow(mode);
         engine.beginLayout();
         engine.beginContainer(100, 60);
+        // Without anything that sticks out, the clip may be left out.
+        engine.rect(80, 40, 40, 40);
         engine.endContainer();
         engine.endLayout();
         engine.renderQueue.flushPending();
