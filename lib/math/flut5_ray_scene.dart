@@ -504,83 +504,141 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
     final wallLen = _walls.length;
     if (wallLen == 0 && !hasCap) return const [];
 
-    const eps = 1e-5;
-    final angles = <double>[];
-
-    // Collect angles to every wall endpoint, plus ±eps offsets to see past
-    // silhouette corners.
+    _angleCount = 0;
+    final arcSteps = hasCap ? math.max(openArcSteps, 0) : 0;
+    _reserveAngles(6 * wallLen + arcSteps);
+    var lastX = double.nan, lastY = double.nan;
     for (var i = 0; i < wallLen; i++) {
-      final w = _walls[i];
-      final ax = w.start.x - originX;
-      final ay = w.start.y - originY;
-      if (ax != 0.0 || ay != 0.0) {
-        final a = math.atan2(ay, ax);
-        angles
-          ..add(a - eps)
-          ..add(a)
-          ..add(a + eps);
+      final start = _walls[i].start, end = _walls[i].end;
+      final startX = start.x, startY = start.y;
+      // Walls in a row share their corners, and one ray fan each is enough.
+      if (startX != lastX || startY != lastY) {
+        _addAnglesTo(startX - originX, startY - originY);
       }
-      final bx = w.end.x - originX;
-      final by = w.end.y - originY;
-      if (bx != 0.0 || by != 0.0) {
-        final b = math.atan2(by, bx);
-        angles
-          ..add(b - eps)
-          ..add(b)
-          ..add(b + eps);
-      }
+      lastX = end.x;
+      lastY = end.y;
+      _addAnglesTo(lastX - originX, lastY - originY);
     }
-
-    if (hasCap && openArcSteps > 0) {
-      final step = (math.pi * 2.0) / openArcSteps;
-      for (var i = 0; i < openArcSteps; i++) {
-        angles.add(-math.pi + i * step);
-      }
+    for (var i = 0; i < arcSteps; i++) {
+      _addAngle(-math.pi + i * (math.pi * 2.0 / arcSteps));
     }
-
-    if (angles.isEmpty) return const [];
-
-    // Wrap into [-pi, pi) so angles near ±pi sort cleanly across the seam.
-    for (var i = 0; i < angles.length; i++) {
-      var a = angles[i];
-      if (a >= math.pi) {
-        a -= math.pi * 2.0;
-      } else if (a < -math.pi) {
-        a += math.pi * 2.0;
-      }
-      angles[i] = a;
-    }
-    angles.sort();
+    if (_angleCount == 0) return const [];
+    _sortAngles();
 
     final polygon = <Flut5Vector>[];
     var lastAngle = double.nan;
-    for (var i = 0; i < angles.length; i++) {
+    final angles = _angles;
+    for (var i = 0; i < _angleCount; i++) {
       final a = angles[i];
       if (lastAngle == lastAngle && (a - lastAngle).abs() < 1e-9) continue;
       lastAngle = a;
       final dx = math.cos(a);
       final dy = math.sin(a);
-      final hit = _castClosestNormalized(originX, originY, dx, dy, maxRadius);
-      if (hit != null) {
-        polygon.add(hit.point);
-      } else if (hasCap) {
-        polygon.add(
-          Flut5Vector(originX + dx * maxRadius, originY + dy * maxRadius),
-        );
-      }
+      final hits = _findClosest(originX, originY, dx, dy, maxRadius);
+      if (!hits && !hasCap) continue;
+      final reach = hits ? _closestT : maxRadius;
+      polygon.add(Flut5Vector(originX + reach * dx, originY + reach * dy));
     }
     return polygon;
   }
 
-  /// Core closest-hit BVH traversal for an already-normalized ray direction.
+  // The angles of a visibility polygon, kept between calls.
+  Float64List _angles = Float64List(0);
+  Float64List _sortedAngles = Float64List(0);
+  Int32List _bucketEnds = Int32List(0);
+  int _angleCount = 0;
+
+  void _reserveAngles(int count) {
+    if (_angles.length >= count) return;
+    final capacity = math.max(count, 2 * _angles.length);
+    _angles = Float64List(capacity);
+    _sortedAngles = Float64List(capacity);
+    _bucketEnds = Int32List(capacity);
+  }
+
+  /// Adds the angle to a wall's end ([x], [y]) away from the origin, and one to
+  /// either side of it to see past the corner.
+  void _addAnglesTo(double x, double y) {
+    if (x == 0.0 && y == 0.0) return;
+    const aside = 1e-5;
+    final angle = math.atan2(y, x);
+    if (angle.isNaN) return;
+    _addAngle(angle - aside);
+    _addAngle(angle);
+    _addAngle(angle + aside);
+  }
+
+  /// Wraps into `[-pi, pi)` so angles near ±pi sort cleanly across the seam.
+  void _addAngle(double angle) {
+    _angles[_angleCount++] = angle >= math.pi
+        ? angle - math.pi * 2.0
+        : angle < -math.pi
+        ? angle + math.pi * 2.0
+        : angle;
+  }
+
+  /// Sorts by putting every angle into one of as many equal parts of the turn
+  /// as there are angles, which leaves only few to compare with each other.
+  void _sortAngles() {
+    final count = _angleCount, angles = _angles, sorted = _sortedAngles;
+    final ends = _bucketEnds..fillRange(0, count, 0);
+    final perRadian = count / (math.pi * 2.0);
+    int bucketOf(double angle) {
+      final bucket = ((angle + math.pi) * perRadian).toInt();
+      return bucket < count ? bucket : count - 1;
+    }
+
+    for (var i = 0; i < count; i++) {
+      ends[bucketOf(angles[i])]++;
+    }
+    for (var bucket = 1; bucket < count; bucket++) {
+      ends[bucket] += ends[bucket - 1];
+    }
+    for (var i = 0; i < count; i++) {
+      final angle = angles[i];
+      sorted[--ends[bucketOf(angle)]] = angle;
+    }
+    _sortNearlySorted(sorted, count);
+    _angles = sorted;
+    _sortedAngles = angles;
+  }
+
+  static void _sortNearlySorted(Float64List values, int count) {
+    for (var i = 1; i < count; i++) {
+      final value = values[i];
+      var at = i;
+      while (at > 0 && values[at - 1] > value) {
+        values[at] = values[at - 1];
+        at--;
+      }
+      values[at] = value;
+    }
+  }
+
   Flut5RayHit? _castClosestNormalized(
     double rayX,
     double rayY,
     double ndx,
     double ndy,
     double maxDistance,
+  ) => _findClosest(rayX, rayY, ndx, ndy, maxDistance)
+      ? _buildHit(rayX, rayY, ndx, ndy, _closestSlot, _closestT, _closestU)
+      : null;
+
+  // What [_findClosest] found last.
+  int _closestSlot = -1;
+  double _closestT = 0.0, _closestU = 0.0;
+
+  /// Core closest-hit BVH traversal for an already-normalized ray direction.
+  /// Returns whether there is a hit.
+  bool _findClosest(
+    double rayX,
+    double rayY,
+    double ndx,
+    double ndy,
+    double maxDistance,
   ) {
-    if (_nodeCount == 0) return null;
+    if (_nodeCount == 0) return false;
     final invDx = ndx == 0.0 ? double.infinity : 1.0 / ndx;
     final invDy = ndy == 0.0 ? double.infinity : 1.0 / ndy;
     final bounds = _nodeBounds;
@@ -597,7 +655,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
       bounds[3],
       bestT,
     ).isInfinite) {
-      return null;
+      return false;
     }
 
     var bestSlot = -1;
@@ -720,8 +778,11 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
       }
     }
 
-    if (bestSlot < 0) return null;
-    return _buildHit(rayX, rayY, ndx, ndy, bestSlot, bestT, bestU);
+    if (bestSlot < 0) return false;
+    _closestSlot = bestSlot;
+    _closestT = bestT;
+    _closestU = bestU;
+    return true;
   }
 
   Flut5RayHit _buildHit(
@@ -774,7 +835,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
   ) {
     var tMin = 0.0;
     var tMax = maxDist;
-    if (invDx.isFinite) {
+    if (invDx.abs() < double.infinity) {
       final t1 = (minX - rayX) * invDx;
       final t2 = (maxX - rayX) * invDx;
       final lo = t1 < t2 ? t1 : t2;
@@ -785,7 +846,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
     } else if (rayX < minX || rayX > maxX) {
       return double.infinity;
     }
-    if (invDy.isFinite) {
+    if (invDy.abs() < double.infinity) {
       final t1 = (minY - rayY) * invDy;
       final t2 = (maxY - rayY) * invDy;
       final lo = t1 < t2 ? t1 : t2;

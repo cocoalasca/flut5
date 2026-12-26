@@ -278,4 +278,57 @@ void main() {
       }
     });
   });
+
+  group('A visibility polygon', () {
+    test('has its corners in order of their angle', () {
+      final walls = _randomWalls(math.Random(8), 300, 60);
+      final scene = Flut5RayScene(walls);
+      for (final radius in [double.infinity, 250.0]) {
+        final polygon = scene.visibilityPolygon(610, 340, maxRadius: radius);
+        expect(polygon.length, greaterThan(300));
+        final angles = [
+          for (final corner in polygon)
+            math.atan2(corner.y - 340, corner.x - 610),
+        ];
+        for (var i = 1; i < angles.length; i++) {
+          // The turn from one to the next, as the first may be at -pi or pi.
+          final turn = angles[i] - angles[i - 1];
+          expect(math.sin(turn), greaterThan(-1e-9), reason: '$i');
+        }
+      }
+    });
+
+    test('is the same whether walls share their corners in a row or not', () {
+      final ring = [
+        for (var i = 0; i < 12; i++)
+          Flut5LineSegment(
+            400 + 90 * math.cos(i * math.pi / 6),
+            300 + 90 * math.sin(i * math.pi / 6),
+            400 + 90 * math.cos((i + 1) % 12 * math.pi / 6),
+            300 + 90 * math.sin((i + 1) % 12 * math.pi / 6),
+          ),
+      ];
+      final apart = [for (var i = 0; i < 12; i++) ring[i * 5 % 12]];
+      final expected = Flut5RayScene(apart).visibilityPolygon(200, 180);
+      final polygon = Flut5RayScene(ring).visibilityPolygon(200, 180);
+      expect(polygon.length, expected.length);
+      for (var i = 0; i < polygon.length; i++) {
+        expect(polygon[i].x, closeTo(expected[i].x, 1e-9));
+        expect(polygon[i].y, closeTo(expected[i].y, 1e-9));
+      }
+    });
+
+    test('leaves out a wall without a place', () {
+      final walls = _randomWalls(math.Random(9), 20, 80);
+      final scene = Flut5RayScene([
+        ...walls,
+        Flut5LineSegment(double.nan, 0, 10, double.nan),
+      ]);
+      final polygon = scene.visibilityPolygon(600, 350, maxRadius: 300);
+      expect(polygon, isNotEmpty);
+      for (final corner in polygon) {
+        expect(corner.x.isFinite && corner.y.isFinite, isTrue);
+      }
+    });
+  });
 }
