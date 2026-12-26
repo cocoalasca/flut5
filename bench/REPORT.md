@@ -12,64 +12,82 @@ phones and other browsers could not be measured here.
 ## Result
 
 The goal was three times the fps in the whole library, without a change that anyone can
-see. **Four kinds of sketch reach it on CanvasKit: shapes with shadows and glow, blurred
-shapes, bent lines, and custom shapes with outlines. The first two reach it in web debug as
-well.** Demo 8 does on CanvasKit. **The others gain between 0 and 2.7x, so the goal isn't met everywhere.**
+see. **It isn't met everywhere.** Of the 30 scenes below, compared with the version from
+before this pass:
 
-What keeps them from it:
+| | 3x or more | 2 to 3x | 1.2 to 2x | level |
+| --- | --- | --- | --- | --- |
+| Web debug | 4 | 9 | 14 | 3 |
+| CanvasKit | 9 | 9 | 5 | 7 |
+
+| | Web debug | CanvasKit |
+| --- | --- | --- |
+| 900 blurred shapes | 41 → 186 (**4.6x**) | 40 → 177 (**4.4x**) |
+| 500 shapes with shadows, glow and blur, all moving | 30 → 116 (**3.9x**) | 30 → 185 (**6.1x**) |
+| 5,000 particles, all different | 38 → 134 (**3.5x**) | 120 → 446 (**3.7x**) |
+| Demo 8, arcs with a trail | 133 → 416 (**3.1x**) | 383 → 2,472 (**6.5x**) |
+| 8,000 bent lines | 78 → 220 (2.8x) | 88 → 567 (**6.4x**) |
+| 20,000 points of many colours | 41 → 102 (2.5x) | 109 → 320 (2.9x) |
+| 12,000 rects of many colours | 64 → 159 (2.5x) | 145 → 576 (**4.0x**) |
+| 3,000 turned rects | 92 → 222 (2.4x) | 250 → 813 (**3.3x**) |
+| 2,600 custom shapes and outlines in runs | 37 → 85 (2.3x) | 49 → 193 (**3.9x**) |
+| 6,000 glowing particles | 78 → 177 (2.3x) | 322 → 663 (2.1x) |
+| 800 small figures | 56 → 126 (2.2x) | 109 → 389 (**3.6x**) |
+| 3,000 shapes, all different | 59 → 126 (2.2x) | 158 → 327 (2.1x) |
+| 3,000 different shapes in `MULTIPLY` | 60 → 119 (2.0x) | 156 → 324 (2.1x) |
+| A tree of 4,000 branches | 128 → 248 (1.9x) | 368 → 850 (2.3x) |
+| 6,000 flow lines | 60 → 108 (1.8x) | 184 → 381 (2.1x) |
+| Constellation, 450 stars and their lines | 221 → 390 (1.8x) | 714 → 1,020 (1.4x) |
+| 9,000 cells of noise | 48 → 85 (1.8x) | 120 → 280 (2.3x) |
+| 180 cards in containers (new scene) | 122 → 215 (1.8x) | 221 → 538 (2.4x) |
+| 4,000 outlined circles | 152 → 253 (1.7x) | 482 → 754 (1.6x) |
+| Outlines of 120 letters | 155 → 236 (1.5x) | 259 → 607 (2.3x) |
+| 500 texts that change | 116 → 174 (1.5x) | 381 → 580 (1.5x) |
+| Physics, 2,000 particles | 143 → 197 (1.4x) | 480 → 697 (1.5x) |
+| 800 game units (sprite, bar, name) | 107 → 142 (1.3x) | 264 → 294 (1.1x) |
+| 600 texts | 163 → 216 (1.3x) | 420 → 466 (1.1x) |
+| Graph of 1,000 nodes with labels | 82 → 106 (1.3x) | 196 → 202 |
+| A flock of 300 | 215 → 271 (1.3x) | 743 → 961 (1.3x) |
+| 7,000 plain shapes | 95 → 114 (1.2x) | 234 → 264 (1.1x) |
+| 300 cards that a clip cuts | 95 → 108 (1.1x) | 178 → 181 |
+| Scroll container, 2,000 elements | 101 → 109 | 183 → 188 |
+| 3,000 mixed elements | 37 → 38 | 58 → 59 |
+
+Frames per second without a cap, before → now, for the finished version. **One round
+each,** so differences below about 10 % say nothing; the scenes at the bottom of the
+table were measured twice on CanvasKit. The gains of the larger steps were each measured
+in three rounds by turns when they were built, and agree with these. Demo 8 on CanvasKit is from the
+first part of the day, over 1,200 frames, because 120 are over in a twentieth of a second.
+
+The other 25 scenes were compared in web debug before the last three steps, one round each.
+The mixed scene with a trail gains 1.8x once its trail is on the GPU, glowing circles with a
+trail 1.6x, a ray scene 1.4x. Gradients, images, tiles, pixels and physics bodies are level.
+
+What keeps the others from 3x:
 
 - **Web debug spends most of its time in Dart,** the sketch's own code included. Drawing
-  with fewer calls doesn't shorten that.
-- **3,000 mixed elements without a trail gain nothing,** and lose 2 % in web debug. Nearly
-  every element changes the blend mode, and a canvas call can only draw in one. The way out
-  would slow other sketches down, see "Decided against".
-- **400 texts that get new letters and a new size in every frame stay at 19 fps,** see
-  "Tried and left out".
-- Text, sprites, tiles, physics and containers are level. They had their gain in earlier
-  passes, and most run above 150 fps on CanvasKit.
+  with fewer calls doesn't shorten that. Noise, flow lines and the flock mostly compute.
+- **3,000 mixed elements without a trail gain nothing.** Nearly every element changes the
+  blend mode, and a canvas call can only draw in one. The ways out slow other sketches
+  down, see "Tried and left out" and "Decided against".
+- **Gradients, sprites that change their picture or blend mode, and shapes that a clip
+  really cuts** still take a call each.
+- **400 texts that get new letters and a new size in every frame** stay at 17 fps in web
+  debug, see "Tried and left out".
+- Images, tiles and physics bodies are level. They had their gain in earlier passes.
 
-Below 60 fps in web debug are still: mixed elements, with and without a trail, 5,000 particles that are all different,
-20,000 points, 9,000 cells of noise, 800 small figures (just), changing texts with a trail, and Demo 11.
+Below 60 fps in web debug are still: 3,000 mixed elements (38, with a trail 43), changing
+texts with a trail (17) and Demo 11 (25, nearly all of it the demo's own code).
 
-Frames per second, before → now. Median of five rounds in web debug and on CanvasKit, three for the mixed
-scene in web debug, for Demo 8 and on macOS. Both versions took turns. A gain in
-brackets means that every round of one version was ahead of every round of the other.
-Without brackets they are level, or closer together than their rounds.
+**macOS:** a text scene takes 1.8 ms per frame instead of 2.6, 500 changing texts 1.6
+instead of 2.0, shapes are level. The shapes of the second part only change in browsers. 500 soft shapes
+took 11.2 ms instead of 17.5 after the first part.
 
-| | Web debug | CanvasKit | macOS |
-| --- | --- | --- | --- |
-| Demo 8, arcs with a trail | 153 → 407 (2.7x) | 383 → 2,472 (**6.4x**) |  |
-| 500 shapes with shadows, glow and blur, all moving | 30 → 112 (**3.8x**) | 30 → 174 (**5.8x**) | 17.5 → 11.2 ms |
-| 8,000 bent lines | 74 → 166 (2.2x) | 91 → 444 (**4.9x**) |  |
-| 2,600 custom shapes and outlines in runs | 37 → 83 (2.2x) | 50 → 216 (**4.4x**) |  |
-| 900 blurred shapes | 40 → 170 (**4.3x**) | 41 → 175 (**4.3x**) | 6.2 → 6.3 ms |
-| 3,000 mixed elements with a trail | 24 → 29 (1.2x) | 29 → 79 (2.7x) |  |
-| Outlines of 120 letters | 157 → 232 (1.5x) | 256 → 611 (2.4x) |  |
-| 12,000 rects of many colours | 63 → 91 (1.5x) | 153 → 322 (2.1x) |  |
-| A tree of 4,000 branches | 124 → 181 (1.5x) | 369 → 676 (1.8x) |  |
-| 20,000 points of many colours | 41 → 56 (1.4x) | 110 → 193 (1.8x) |  |
-| 800 small figures | 55 → 59 (+6 %) | 110 → 191 (1.7x) |  |
-| 9,000 cells of noise | 47 → 55 (1.2x) | 125 → 170 (1.4x) |  |
-| 5 lights with rays | 54 → 71 (1.3x) | 131 → 138 | 4.3 → 4.0 ms |
-| 6,000 flow lines | 60 → 67 (1.1x) | 182 → 225 (1.2x) |  |
-| 3,000 shapes, all different | 59 → 65 (+9 %) | 157 → 192 (1.2x) |  |
-| 5,000 particles, all different | 37 → 43 (1.2x) | 120 → 132 (1.1x) |  |
-| 3,000 mixed elements | 37 → 36 | 57 → 57 | 8.1 → 8.1 ms |
+**`--wasm`:** one round of eight scenes. 900 blurred shapes 42 → 104 fps, the others level,
+most of them near 90 fps. The browser holds them there, as in the last pass.
 
-macOS shows its display's 120 fps at most, so the table has the time that a frame takes
-there, in the app and its renderer together.
-
-Demo 8 was measured over 1,200 frames, because 120 are over in a twentieth of a second.
-One of its three rounds came to 604 fps, the others to about 2,500.
-
-The other scenes, one round each on CanvasKit, are between 6 % slower and 29 % faster. A
-single round scatters that much, so I count them as level.
-
-**Not measured well: `--wasm`.** The Mac went to sleep during the final timings, and an hour
-was lost. One round of six scenes is all there is: 500 soft
-shapes 30 → 95 fps, 900 blurred shapes 41 → 104, the mixed scene with a trail 46 → 69, and
-bent lines, custom shapes and small figures level, held near 100 fps by the browser as in
-the last pass. The pictures were compared with `--wasm` in full.
+The Mac was asleep for part of the final timings, twice, because its lid was closed. What
+was measured then is left out and was measured again.
 
 ## What changed
 
@@ -81,6 +99,20 @@ the last pass. The pictures were compared with `--wasm` in full.
 | `41e4552` | **Points, lines and rects that change their colour all the time stay one item,** in the order they are drawn. The queue used to search for ones of the same colour that could be drawn together, for nothing | browsers |
 | `3e3b54c` | Repair of `41e4552`: shapes with ever new colours go the way they went before. The final timings had shown a loss of 45 % for 2,000 shapes over a see-through background | browsers |
 | `305adab` | **A ray scene looks at every corner once.** Walls share their corners, so half of the work came twice | everywhere |
+
+The second part of the day (09:05 to 13:05) was about the Dart code that runs once per
+shape, which is where web debug spends its time:
+
+| Commit | Change | Where |
+| --- | --- | --- |
+| `612527a`, `8a9a91f` | **Plain points, lines, rects, circles and ellipses are a few numbers until they are drawn,** instead of an object with one or two paints each. `fill()` and `stroke()` only make a colour object if someone asks for it | browsers |
+| `a003d99` | Ellipses, outlines and triangles take far fewer corners | browsers |
+| `cde5098` | Where a line crosses itself is found without going over it each time | browsers |
+| `457b316` | **Outlines of narrow ellipses join the others, and are as wide everywhere as they should be** | browsers |
+| `7451b75`, `c70f7d8` | Turned rects, rects with round corners and triangles are numbers too | browsers |
+| `8d8fe40` | Shapes in `BlendMode.multiply` are numbers too, where the canvas below is opaque | browsers |
+| `99c6979` | **Changing texts are found and laid out with far less work:** no type checks on every use of the cache, no words kept that nobody asks for, the raster of each plain character at hand | everywhere |
+| `f8dc772` | **A container's clip is left out if nothing in it reaches its edge,** so that cards are drawn together | browsers |
 
 ## Compared with exact pictures
 
@@ -106,6 +138,14 @@ Pies and leaves are a little further off, by about one level of 255 per edge pix
 The corners and hits of 1,500 random ray scenes, 1.4 million in all, are the same to
 the last bit.
 
+After the second part the same 307 pictures were compared with the state before it. On
+CanvasKit 273 are the same to the last bit, 20 are off by one of 255 somewhere, and 14 by
+more. Most of these hold outlines of narrow ellipses (up to 43), which are closer to the
+exact picture now: their error fell from 3,967 to 851, where the plain canvas has 2,783.
+The rest are edges of small ellipses and triangles (up to 9) and colours of nearly
+transparent pixels (up to 13). With `--wasm` it is 265, 25 and 17, where three have a
+larger difference in one to five single pixels.
+
 Your twelve demos went through the same 640 frames with the same chance, clock and
 mouse, six pictures each. Eleven look the same (at most 3 of 255 off, in Demo 11 13,
 which it also differs by from itself). Demo 8 changes, see below.
@@ -123,6 +163,7 @@ which it also differs by from itself). Demo 8 changes, see below.
   64 pixels the browser blurred them about 15 % more than asked. They now have the
   softness of `blur()` and `shadow()`, the same as larger ones.
 - **Edges of curves and outlines are smoother,** with fewer dark or doubled pixels.
+  Outlines of narrow ellipses are as wide at their tips as they should be.
 
 ## Nothing flickers
 
@@ -142,9 +183,11 @@ which it also differs by from itself). Demo 8 changes, see below.
   without use.
 - **A blurred shape that is new in every frame** gains nothing. There is no image to
   use again.
+- **Plain shapes as numbers** make less garbage: 1.5 MB per frame instead of 5.6 for 5,000
+  particles. Over 2,000 frames the heap stays in the same range as before or below it.
 - **Mixed sketches with a trail** need one to two seconds until the trail is on the
   GPU. Until then they run as before.
-- **Code:** about 5,900 new lines in the library and 1,300 in its tests.
+- **Code:** about 7,500 new lines in the library and 1,900 in its tests.
 
 ## Tried and left out
 
@@ -154,8 +197,15 @@ which it also differs by from itself). Demo 8 changes, see below.
   again, but would be softer. Texts that change and keep their size are quick.
 - **Images of blurred shapes from two sizes away:** more hits, but up to 4 levels off in
   quick pulses.
-- **Shapes inside clips in the same call:** at most 1.5x in scenes that are quick
-  already, and round corners would need a new way of clipping.
+- **Shapes that a clip really cuts, in the same call:** at most 1.5x in scenes that are
+  quick already, and round corners would need a new way of clipping. Clips that cut
+  nothing are left out now.
+- **Drawing in layers where the blend mode changes all the time:** each layer in one call,
+  as long as nothing in it lies on top of something in another. Mixed elements gained 1.19x
+  on CanvasKit but lost 11 % in web debug, where finding the layers takes longer than the
+  calls they save.
+- **Noise with fewer table reads:** 5 % at most in web debug, and one way was half as fast
+  in native apps.
 - **Simple gradients in the same call:** about 200 fps already.
 
 ## Decided against: whole frames in WebGL
@@ -182,7 +232,7 @@ make the library harder to work with.
 ## Tests
 
 - `flutter analyze` finds nothing in the library and its tests.
-- All 1,842 tests pass on the Dart VM (one is skipped).
+- All tests pass on the Dart VM (one is skipped).
 - In Chrome, everything that passed before still passes. The tests that fail there
   failed before as well, most of them because Chrome's test page has no shaders.
 - On Impeller, everything that native apps draw passes as before.
@@ -191,11 +241,14 @@ make the library harder to work with.
 
 ## Next steps
 
-- **Clips in the same call,** for cards and scroll containers.
 - **The mesh for native apps,** as before.
+- **An idea that would change the architecture, not measured:** in web debug, run the
+  library's own geometry code as code compiled ahead of time. The same scenes are two to
+  four times as fast on CanvasKit in a profile build, so that is the most it could give. It would
+  need a build step and a second copy that has to stay in step with the source. Sketches
+  that are published don't need it, as they are compiled anyway.
 
 ## How to repeat this
 
-See [README.md](README.md). `baseline.json` is `fb37f1d`, `after.json` is `4582176`,
-with 2,000 shapes over a see-through background and Demo 8 from `3e3b54c`, both with all
-rounds. The random scenes and `contour_kinds` are only for pictures.
+See [README.md](README.md). `baseline.json` is `fb37f1d`, `after.json` is `4582176`, the
+state after the first part, both with all rounds. The random scenes and `contour_kinds` are only for pictures.
