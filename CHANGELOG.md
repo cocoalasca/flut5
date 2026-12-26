@@ -14,10 +14,21 @@
   background. The edges of circles, lines and points are smoother than before.
   With `--wasm`, a sketch that is busy computing goes without that where it
   would take the app's thread longer.
+* The same goes for arcs, stars, curves, bent lines, small figures and custom
+  shapes in the browser. Their edges are closer to the exact ones than before.
+  Points, lines and rects that change their colour all the time are much
+  quicker to queue.
 * Trails are much faster in the browser and look better. Sketches of simple
   shapes, images and text over a see-through background keep their trail on the
   GPU, at the full resolution of the screen and with 16 bits per colour, so
-  hardly anything of it stays behind for good.
+  hardly anything of it stays behind for good. Sketches that also draw arcs,
+  curves, custom shapes, many labels or in other blend modes do so too.
+* Blurred shapes, glows and soft shadows are kept as small images and used
+  again while they move, turn and slowly change their size, on every platform.
+  Small ones are now as soft as `blur()` and `shadow()` ask for. In the browser
+  they came out about 15 % too soft and jumped when they grew past 64 pixels.
+* `visibilityPolygon()` looks at every corner of a ray scene once and no longer
+  makes an object for each.
 * Less memory for sketches with many letters and for trails, at the same speed.
   Letters lie closer together in the cache, and the browser gives back GPU
   memory it only kept in case it was needed again.
