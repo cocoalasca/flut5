@@ -531,8 +531,8 @@ class Flut5ShapeMesh({
   /// The y coordinate for a distance to the nearest edge above or below.
   static double _high(double distance) => -distance - 16;
 
-  /// Adds the outline of a rect: a band whose distance to its nearest edge
-  /// grows up to the middle of the line.
+  /// Adds the outline of a rect: a band that has the distances to its outer and
+  /// its inner edge.
   bool _addFrame(
     double x,
     double y,
@@ -553,25 +553,28 @@ class Flut5ShapeMesh({
       return false;
     }
     _turn(x, y, 1, 0);
-    _reserve(24);
-    final deep = _high(half * _scale), edge = _high(-0.5);
-    for (var side = -1.0; side <= 1; side += 2) {
-      final far = side * (half + fringe);
-      _startStrip();
-      for (var i = 0; i <= 4; i++) {
-        final wayX = i == 1 || i == 2 ? 1.0 : -1.0;
-        final wayY = i == 2 || i == 3 ? 1.0 : -1.0;
-        _corner(
-          wayX * (halfWidth + far),
-          wayY * (halfHeight + far),
-          _far,
-          edge,
-          color,
-        );
-        _corner(wayX * halfWidth, wayY * halfHeight, _far, deep, color);
-      }
-      _endStrip();
+    _reserve(12);
+    final across = width * _scale + 0.5, reach = half + fringe;
+    _startStrip();
+    for (var i = 0; i <= 4; i++) {
+      final wayX = i == 1 || i == 2 ? 1.0 : -1.0;
+      final wayY = i == 2 || i == 3 ? 1.0 : -1.0;
+      _corner(
+        wayX * (halfWidth + reach),
+        wayY * (halfHeight + reach),
+        -0.5,
+        _high(across),
+        color,
+      );
+      _corner(
+        wayX * (halfWidth - reach),
+        wayY * (halfHeight - reach),
+        across,
+        _high(-0.5),
+        color,
+      );
     }
+    _endStrip();
     return true;
   }
 
@@ -696,18 +699,18 @@ class Flut5ShapeMesh({
   }
 
   void _addDiscQuad(double x, double y, double radius, int color) {
-    final reach = radius + 0.5 / _scale;
-    final units = reach * _units;
-    final left = _cellX - units, right = _cellX + units;
-    final top = _cellY - units, bottom = _cellY + units;
-    _turn(x, y, 1, 0);
-    _reserve(6);
-    _startStrip();
-    _corner(-reach, -reach, left, top, color);
-    _corner(reach, -reach, right, top, color);
-    _corner(-reach, reach, left, bottom, color);
-    _corner(reach, reach, right, bottom, color);
-    _endStrip();
+    final reach = radius + 0.5 / _scale, units = reach * _units;
+    _writeQuad(
+      x,
+      y,
+      reach,
+      reach,
+      _cellX - units,
+      _cellY - units,
+      _cellX + units,
+      _cellY + units,
+      color,
+    );
   }
 
   bool _addRing(double x, double y, double radius, double width, int color) {
@@ -886,17 +889,8 @@ class Flut5ShapeMesh({
   static const int _mostContourPoints = 512;
 
   /// Per point: where it is, and where it goes.
-  Float64List _contour = Float64List(4 * _mostContourPoints);
+  final Float64List _contour = Float64List(4 * _mostContourPoints);
   int _contourLength = 0;
-
-  /// Another contour with as many points, for what lies between two.
-  Float64List _otherContour = Float64List(4 * _mostContourPoints);
-
-  void _swapContours() {
-    final contour = _contour;
-    _contour = _otherContour;
-    _otherContour = contour;
-  }
 
   /// The cosine and the sine of every step of a turn in [pieces] steps.
   static Float64List _circleOf(int pieces) {
@@ -981,9 +975,41 @@ class Flut5ShapeMesh({
     double radiusY,
     int color,
   ) {
-    _traceEllipse(x, y, radiusX, radiusY);
-    return _addArea(color, bendsGently: true);
+    final wide = radiusX * _scale, high = radiusY * _scale;
+    if (math.max(wide, high) > _largestOval) {
+      _traceEllipse(x, y, radiusX, radiusY);
+      return _addArea(color, bendsGently: true);
+    }
+    final column = (math.log(wide) * _ovalCells).round();
+    final row = (math.log(high) * _ovalCells).round();
+    final cellX = -(column + 0.5) * _ovalCell;
+    final cellY = _discsEnd + (row + 0.5) * _ovalCell;
+    final unitsX = 64 + 32 / wide, unitsY = 64 + 32 / high;
+    _writeQuad(
+      x,
+      y,
+      radiusX + 0.5 / _scale,
+      radiusY + 0.5 / _scale,
+      cellX - unitsX,
+      cellY - unitsY,
+      cellX + unitsX,
+      cellY + unitsY,
+      color,
+    );
+    return true;
   }
+
+  // Filled ellipses have cells too. There the radius is 64 units each way, and
+  // the cell only says how long a pixel is: up to 1.1 % more or less than it
+  // should be, which makes the edge that much softer or sharper.
+
+  static const double _ovalCell = 200;
+
+  /// The largest radius with a cell, in device pixels. The smallest is 1.
+  static const double _largestOval = 128;
+
+  /// Cells from one radius to another that is e times as long.
+  static const double _ovalCells = 32 / math.ln2;
 
   /// Adds what is between two ellipses, one larger and one smaller by [half]
   /// each way: that is what Skia takes for the outline.
@@ -1003,65 +1029,37 @@ class Flut5ShapeMesh({
     final thinnest =
         4 * half * _scale * math.sqrt(radiusX * radiusY) / (radiusX + radiusY);
     if (thinnest < 0.9) return false;
-    final hasMiddle = thinnest >= 1.05;
     final pieces = _piecesFor(math.max(radiusX, radiusY) + half);
-    _turn(0, 0, 1, 0);
-    _reserve((hasMiddle ? 3 : 2) * (2 * pieces + 4));
-    _traceEllipse(x, y, radiusX + half, radiusY + half, pieces: pieces);
-    _swapContours();
-    _traceEllipse(x, y, innerX, innerY, pieces: pieces);
-    final inner = _contour, outer = _otherContour;
-    if (hasMiddle) {
-      _addBand(outer, fringe, -0.5, outer, -fringe, 0.5, color);
-      _addBand(outer, -fringe, 0.5, inner, fringe, 0.5, color);
-      _addBand(inner, fringe, 0.5, inner, -fringe, -0.5, color);
-    } else {
-      // The edges are too close for a covered band to fit between them.
-      _addThinBand(outer, fringe, x, y, radiusX, radiusY, half, color);
-      _addThinBand(inner, -fringe, x, y, radiusX, radiusY, half, color);
-    }
-    return true;
-  }
-
-  /// Adds half of a thin outline between two ellipses: from its edge, which is
-  /// [outwards] from [contour], to the ellipse in its middle. That is [half] of
-  /// the width away at the ends of the axes and less in between.
-  void _addThinBand(
-    Float64List contour,
-    double outwards,
-    double x,
-    double y,
-    double radiusX,
-    double radiusY,
-    double half,
-    int color,
-  ) {
-    final pieces = _contourLength, circle = _circleOf(pieces);
-    final bulge = _bulgeOf(pieces);
+    final circle = _circleOf(pieces), bulge = _bulgeOf(pieces);
+    final outerX = radiusX + half, outerY = radiusY + half;
+    final width = 2 * half * _scale;
+    _turn(x, y, 1, 0);
+    _reserve(2 * pieces + 4);
     _startStrip();
     for (var i = 0; i <= pieces; i++) {
-      final point = i % pieces, at = 4 * point;
-      final cos = circle[2 * point], sin = circle[2 * point + 1];
-      final growX = cos * radiusY, growY = sin * radiusX;
+      final at = i == pieces ? 0 : 2 * i;
+      final cos = circle[at], sin = circle[at + 1];
+      // Where the way out from each of the three ellipses leads.
+      var growX = cos * outerY, growY = sin * outerX;
+      final out = fringe / math.sqrt(growX * growX + growY * growY);
+      final farX = outerX * bulge * cos + out * growX;
+      final farY = outerY * bulge * sin + out * growY;
+      growX = cos * innerY;
+      growY = sin * innerX;
+      final back = fringe / math.sqrt(growX * growX + growY * growY);
+      final nearX = innerX * bulge * cos - back * growX;
+      final nearY = innerY * bulge * sin - back * growY;
+      growX = cos * radiusY;
+      growY = sin * radiusX;
       final share =
           (cos * growX + sin * growY) /
           math.sqrt(growX * growX + growY * growY);
-      _corner(
-        contour[at] + outwards * contour[at + 2],
-        contour[at + 1] + outwards * contour[at + 3],
-        _far,
-        _high(-0.5),
-        color,
-      );
-      _corner(
-        x + radiusX * bulge * cos,
-        y + radiusY * bulge * sin,
-        _far,
-        _high(half * _scale * share),
-        color,
-      );
+      final across = width * share + 0.5;
+      _corner(farX, farY, -0.5, _high(across), color);
+      _corner(nearX, nearY, across, _high(-0.5), color);
     }
     _endStrip();
+    return true;
   }
 
   void _traceCard(
@@ -1181,20 +1179,20 @@ class Flut5ShapeMesh({
     return true;
   }
 
-  /// Adds what is between two contours, moved outwards by [moveA] and [moveB]
-  /// to where the edge is [distanceA] and [distanceB] pixels away. Returns where
-  /// its corners start, by turns on [a] and [b].
+  /// Adds what is between the contour moved outwards by [outwards] and by
+  /// [inwards], where the coordinates are ([farU], [farV]) and ([nearU],
+  /// [nearV]). Returns where its corners start, first an outer one, then an inner
+  /// one, and so on.
   int _addBand(
-    Float64List a,
-    double moveA,
-    double distanceA,
-    Float64List b,
-    double moveB,
-    double distanceB,
+    double outwards,
+    double farU,
+    double farV,
+    double inwards,
+    double nearU,
+    double nearV,
     int color,
   ) {
-    final end = 4 * _contourLength;
-    final highA = _high(distanceA), highB = _high(distanceB);
+    final contour = _contour, end = 4 * _contourLength;
     final positions = _positions, coordinates = _coordinates, colors = _colors;
     final xx = _shapeXx, xy = _shapeXy, dx = _shapeX;
     final yx = _shapeYx, yy = _shapeYy, dy = _shapeY;
@@ -1202,18 +1200,18 @@ class Flut5ShapeMesh({
     var vertex = _vertexCount;
     for (var i = 0; i <= end; i += 4) {
       final from = i == end ? 0 : i, at = 2 * vertex;
-      final ax = a[from] + moveA * a[from + 2];
-      final ay = a[from + 1] + moveA * a[from + 3];
-      final bx = b[from] + moveB * b[from + 2];
-      final by = b[from + 1] + moveB * b[from + 3];
-      positions[at] = xx * ax + xy * ay + dx;
-      positions[at + 1] = yx * ax + yy * ay + dy;
-      positions[at + 2] = xx * bx + xy * by + dx;
-      positions[at + 3] = yx * bx + yy * by + dy;
-      coordinates[at] = _far;
-      coordinates[at + 1] = highA;
-      coordinates[at + 2] = _far;
-      coordinates[at + 3] = highB;
+      final x = contour[from], y = contour[from + 1];
+      final growX = contour[from + 2], growY = contour[from + 3];
+      final farX = x + outwards * growX, farY = y + outwards * growY;
+      final nearX = x + inwards * growX, nearY = y + inwards * growY;
+      positions[at] = xx * farX + xy * farY + dx;
+      positions[at + 1] = yx * farX + yy * farY + dy;
+      positions[at + 2] = xx * nearX + xy * nearY + dx;
+      positions[at + 3] = yx * nearX + yy * nearY + dy;
+      coordinates[at] = farU;
+      coordinates[at + 1] = farV;
+      coordinates[at + 2] = nearU;
+      coordinates[at + 3] = nearV;
       colors[vertex] = color;
       colors[vertex + 1] = color;
       vertex += 2;
@@ -1234,13 +1232,25 @@ class Flut5ShapeMesh({
   bool _addArea(int color, {bool bendsGently = false}) {
     final fringe = 0.5 / _scale;
     if (!bendsGently && !_canShrink(fringe)) return false;
-    final count = _contourLength, contour = _contour;
+    final count = _contourLength;
     _turn(0, 0, 1, 0);
+    if (count == 3) {
+      _addTriangle(color);
+      return true;
+    }
     _reserve(3 * count + 6);
-    final band = _addBand(contour, fringe, -0.5, contour, -fringe, 0.5, color);
+    final inside = _high(0.5);
+    final band = _addBand(
+      fringe,
+      _far,
+      _high(-0.5),
+      -fringe,
+      _far,
+      inside,
+      color,
+    );
     _startStrip();
     final positions = _positions, coordinates = _coordinates, colors = _colors;
-    final inside = _high(0.5);
     var vertex = _vertexCount;
     for (var i = 0; i < count; i++, vertex++) {
       // The inner side of the band has the same corners.
@@ -1256,17 +1266,54 @@ class Flut5ShapeMesh({
     return true;
   }
 
+  /// Adds the inside of a contour with three corners: three triangles around
+  /// the point that is as far from every side.
+  void _addTriangle(int color) {
+    final contour = _contour, fringe = 0.5 / _scale;
+    final ax = contour[0], ay = contour[1];
+    final bx = contour[4], by = contour[5];
+    final cx = contour[8], cy = contour[9];
+    final sideA = _distance(bx, by, cx, cy);
+    final sideB = _distance(cx, cy, ax, ay);
+    final sideC = _distance(ax, ay, bx, by);
+    final around = sideA + sideB + sideC;
+    final middleX = (sideA * ax + sideB * bx + sideC * cx) / around;
+    final middleY = (sideA * ay + sideB * by + sideC * cy) / around;
+    final area = ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)).abs();
+    final deep = area / around * _scale, away = _high(_far);
+    void addCorner(int at) => _corner(
+      contour[at] + fringe * contour[at + 2],
+      contour[at + 1] + fringe * contour[at + 3],
+      -0.5,
+      away,
+      color,
+    );
+
+    _reserve(7);
+    _startStrip();
+    addCorner(0);
+    addCorner(4);
+    _corner(middleX, middleY, deep, away, color);
+    addCorner(8);
+    addCorner(0);
+    _endStrip();
+  }
+
+  static double _distance(double x1, double y1, double x2, double y2) {
+    final x = x2 - x1, y = y2 - y1;
+    return math.sqrt(x * x + y * y);
+  }
+
   /// Adds a line along the contour that reaches [half] to either side.
   bool _addOutline(double half, int color) {
     final fringe = 0.5 / _scale;
     if (!(2 * half * _scale >= _thinnest) || !_canShrink(half + fringe)) {
       return false;
     }
-    final contour = _contour, reach = half + fringe, deep = half * _scale;
+    final reach = half + fringe, across = 2 * half * _scale + 0.5;
     _turn(0, 0, 1, 0);
-    _reserve(4 * _contourLength + 8);
-    _addBand(contour, reach, -0.5, contour, 0, deep, color);
-    _addBand(contour, 0, deep, contour, -reach, -0.5, color);
+    _reserve(2 * _contourLength + 4);
+    _addBand(reach, -0.5, _high(across), -reach, across, _high(-0.5), color);
     return true;
   }
 
@@ -1522,6 +1569,28 @@ class Flut5ShapeMesh({
     _shapeYy = _yy * cos - _yx * sin;
     _shapeX = _xx * x + _xy * y + _dx;
     _shapeY = _yx * x + _yy * y + _dy;
+  }
+
+  /// Adds a rect around ([x], [y]) that reaches [reachX] and [reachY] each way.
+  void _writeQuad(
+    double x,
+    double y,
+    double reachX,
+    double reachY,
+    double left,
+    double top,
+    double right,
+    double bottom,
+    int color,
+  ) {
+    _turn(x, y, 1, 0);
+    _reserve(6);
+    _startStrip();
+    _corner(-reachX, -reachY, left, top, color);
+    _corner(reachX, -reachY, right, top, color);
+    _corner(-reachX, reachY, left, bottom, color);
+    _corner(reachX, reachY, right, bottom, color);
+    _endStrip();
   }
 
   void _corner(double x, double y, double u, double v, int color) {

@@ -219,6 +219,7 @@ const float kDiscCell = 392.0;
 const float kDiscsEnd = 3920.0;
 const float kRingCell = 136.0;
 const float kThinnestRing = 60.0;
+const float kOvalCell = 200.0;
 
 float covered(float distance_inside) {
   return clamp(distance_inside + 0.5, 0.0, 1.0);
@@ -244,6 +245,14 @@ float ring_coverage(vec2 coords) {
   return covered(inside) - covered(inside - width);
 }
 
+float oval_coverage(vec2 coords) {
+  vec2 cell = floor(coords / kOvalCell);
+  vec2 place = (coords - (cell + 0.5) * kOvalCell) / 64.0;
+  vec2 slope = place * exp2(cell / -32.0);
+  float steepness = max(length(slope), 0.0001);
+  return covered(0.5 * (1.0 - dot(place, place)) / steepness);
+}
+
 float shape_coverage(vec2 coords) {
   float coverage;
   if (coords.y < 0.0) {
@@ -251,7 +260,11 @@ float shape_coverage(vec2 coords) {
   } else if (coords.y < kDiscsEnd) {
     coverage = disc_coverage(coords);
   } else {
-    coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
+    if (coords.x < 0.0) {
+      coverage = oval_coverage(vec2(-coords.x, coords.y - kDiscsEnd));
+    } else {
+      coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
+    }
   }
   return coverage;
 }

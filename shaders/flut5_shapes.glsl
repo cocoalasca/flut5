@@ -10,7 +10,9 @@
 //           cell for each radius of a filled circle, enlarged so that every one
 //           has the same precision. Where x < 0, everything but the circle is
 //           covered. Below are the outlines around circles, at their own size:
-//           a column for each radius, and a row for each width.
+//           a column for each radius, and a row for each width. And where
+//           x < 0 there, filled ellipses, all as a circle of one size: a column
+//           for each radius from side to side, a row for each up and down.
 
 precision highp float;
 
@@ -18,6 +20,7 @@ const float kDiscCell = 392.0;
 const float kDiscsEnd = 3920.0;
 const float kRingCell = 136.0;
 const float kThinnestRing = 60.0;
+const float kOvalCell = 200.0;
 
 float covered(float distance_inside) {
   return clamp(distance_inside + 0.5, 0.0, 1.0);
@@ -43,6 +46,16 @@ float ring_coverage(vec2 coords) {
   return covered(inside) - covered(inside - width);
 }
 
+// Skia's way: the distance to the edge is how far the value of the ellipse's
+// equation is from that of the edge, by how fast it changes there.
+float oval_coverage(vec2 coords) {
+  vec2 cell = floor(coords / kOvalCell);
+  vec2 place = (coords - (cell + 0.5) * kOvalCell) / 64.0;
+  vec2 slope = place * exp2(cell / -32.0);
+  float steepness = max(length(slope), 0.0001);
+  return covered(0.5 * (1.0 - dot(place, place)) / steepness);
+}
+
 float shape_coverage(vec2 coords) {
   float coverage;
   if (coords.y < 0.0) {
@@ -50,7 +63,11 @@ float shape_coverage(vec2 coords) {
   } else if (coords.y < kDiscsEnd) {
     coverage = disc_coverage(coords);
   } else {
-    coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
+    if (coords.x < 0.0) {
+      coverage = oval_coverage(vec2(-coords.x, coords.y - kDiscsEnd));
+    } else {
+      coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
+    }
   }
   return coverage;
 }
