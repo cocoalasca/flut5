@@ -54,6 +54,15 @@ class Flut5MeshReplay() {
   /// false: both have to draw the same items.
   bool get usesMeshes => _usesMeshes;
   bool _usesMeshes = false;
+
+  /// Whether a mesh could have taken [BlendMode.multiply] at the end of the last
+  /// frame, so the next one likely can too.
+  bool get multiplies => _multiplies;
+  bool _multiplies = false;
+
+  static bool _canMultiply(Canvas canvas) =>
+      canvas is Flut5BlendCanvas && canvas.multipliesInOneCall;
+
   int _framesToCount = 0;
   int _framesBetweenCounts = 0;
   static const int _firstFramesBetweenCounts = 30;
@@ -105,6 +114,7 @@ class Flut5MeshReplay() {
     if (balance == null || _isResting) {
       _drawMeshes(canvas, items, pixelRatio, skips);
       _usesMeshes = balance == null && !_isResting;
+      _multiplies = _canMultiply(canvas);
       return;
     }
     _stopwatch
@@ -233,7 +243,7 @@ class Flut5MeshReplay() {
     _now = _Placement.none;
     _saved.clear();
     final isComplete = _collectAll(items);
-    _usesMeshes = isComplete;
+    _usesMeshes = _multiplies = isComplete;
     _mesh = mesh;
     return isComplete;
   }
@@ -282,7 +292,7 @@ class Flut5MeshReplay() {
     _mesh
       ..clear()
       ..takesImages = _takesImages
-      ..canMultiply = canvas is Flut5BlendCanvas && canvas.multipliesInOneCall;
+      ..canMultiply = _canMultiply(canvas);
     var at = start;
     for (; toStart != null && at < items.length; at++) {
       final item = items[at];

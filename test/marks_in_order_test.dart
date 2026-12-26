@@ -196,6 +196,14 @@ void main() {
       ..fill(colorOf(i ~/ 2 % 200))
       ..circle(xOf(i), yOf(i), 9)
       ..blendMode(BlendMode.srcOver),
+    'multiplied': (e, i) {
+      e
+        ..blendMode(BlendMode.multiply)
+        ..fill(colorOf(i % 200));
+      i.isEven ? e.noStroke() : e.stroke(colorOf((i + 1) % 200));
+      i % 3 == 0 ? e.rect(xOf(i), yOf(i), 14, 9) : e.circle(xOf(i), yOf(i), 12);
+      e.blendMode(BlendMode.srcOver);
+    },
     'all of them': (e, i) {
       e.fill(colorOf(i % 200));
       switch (i ~/ 5 % 4) {
@@ -250,6 +258,22 @@ void main() {
     });
   }
 
+  test(
+    'nothing multiplied is a mark where the canvas is not covered',
+    () async {
+      final sketch = _Sketch((e) {
+        for (var i = 0; i < 900; i++) {
+          scenes['multiplied']!(e, i);
+        }
+      }, background: const Color(0x40FFFFFF));
+      final first = await sketch.frame();
+      for (var frame = 0; frame < 3; frame++) {
+        expect(_worst(first, await sketch.frame()), 0);
+        expect(sketch.marksInLastFrame, 0);
+      }
+    },
+  );
+
   test('a shadow, a blur or another blend mode keeps its place', () async {
     final sketch = _Sketch((e) {
       e.strokeWeight(6);
@@ -279,7 +303,10 @@ int _worst(Uint8List a, Uint8List b, {int strays = 0}) {
   return apart[apart.length - 1 - strays];
 }
 
-class _Sketch(final void Function(Flut5Engine e) draw) {
+class _Sketch(
+  final void Function(Flut5Engine e) draw, {
+  final Color background = const Color(0xFFFFFFFF),
+}) {
   final Flut5Engine _engine = Flut5Engine();
   int marksInLastFrame = 0;
 
@@ -288,7 +315,7 @@ class _Sketch(final void Function(Flut5Engine e) draw) {
       ..pixelRatio = 2
       ..liesOnScreenPixels = true
       ..trailKeepsScreenPixels = true;
-    _engine.background(const Color(0xFFFFFFFF));
+    _engine.background(background);
     draw(_engine);
     queue.flushPending();
     marksInLastFrame = queue.items.whereType<MarksRenderItem>().fold(

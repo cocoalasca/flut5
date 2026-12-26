@@ -695,7 +695,8 @@ class Flut5RenderQueue() {
       _pendingTextEntries.isEmpty &&
       (_blendMode == BlendMode.srcOver ||
           _blendMode == BlendMode.plus ||
-          _blendMode == BlendMode.screen);
+          _blendMode == BlendMode.screen ||
+          _blendMode == BlendMode.multiply && _meshReplay.multiplies);
 
   // Larger shapes, in device pixels, have triangles of another kind, and
   // smaller ones are worked out pixel by pixel. They stay items.
