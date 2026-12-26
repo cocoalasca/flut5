@@ -1,3 +1,12 @@
+// Points, lines, circles and rects that change their colour all the time go to
+// a mesh in the order they are drawn, as one item.
+//
+// `flutter test --platform chrome` has no shaders, so this only runs on the VM.
+// In a browser the scenes `point_cloud_20000` and `hue_wheel_12000` of `bench/`
+// draw this way.
+@TestOn('vm')
+library;
+
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -8,8 +17,6 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Points, lines, circles and rects that change their colour all the time go to
-/// a mesh in the order they are drawn, as one item.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {

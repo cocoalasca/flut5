@@ -6,6 +6,7 @@ import 'package:flut5/core/render/flut5_shape_mesh.dart';
 import 'package:flut5/core/render/flut5_soft_fill.dart';
 import 'package:flut5/core/render/flut5_soft_stamps.dart';
 import 'package:flut5/flut5.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -59,9 +60,15 @@ void main() {
     }
   }
 
-  // No browser draws with Impeller, which rounds some blurs differently.
-  Matcher isAsGoodAs(int levels) =>
-      lessThanOrEqualTo(Flut5SoftFill.onImpeller ? 12 : levels);
+  // Impeller and the browser, on its GPU, round some blurs differently. No
+  // browser draws with Impeller.
+  Matcher isAsGoodAs(int levels) => lessThanOrEqualTo(
+    Flut5SoftFill.onImpeller
+        ? 12
+        : kIsWeb
+        ? levels + 2
+        : levels,
+  );
 
   for (final shape in shapes.entries) {
     for (final edge in edges.entries) {
@@ -106,7 +113,7 @@ void main() {
         final stamped = await sketch.pixels((e) => draw(e, 12));
         Flut5SoftStamps.clear();
         final blurred = await fresh.pixels((e) => draw(e, 12));
-        expect(_worst(stamped, blurred), lessThanOrEqualTo(4));
+        expect(_worst(stamped, blurred), isAsGoodAs(4));
       }
     }
   });
@@ -125,7 +132,7 @@ void main() {
       }
       expect(
         _worst(await sketch.pixels((e) => draw(e, zoom)), before),
-        lessThanOrEqualTo(4),
+        isAsGoodAs(4),
       );
     }
     expectStamps(equals(2));
@@ -265,7 +272,7 @@ void main() {
     expect(sketch.collects(draw, mesh), isTrue);
     expect(mesh.partCount, 1);
     expect(_worst(await sketch.pixels(draw), before), lessThanOrEqualTo(6));
-  });
+  }, skip: kIsWeb ? 'needs the shaders, which are assets' : false);
 }
 
 /// The largest difference between two pictures, of 255.

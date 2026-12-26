@@ -86,10 +86,10 @@ void main() {
   Path drawnBy(Flut5Engine engine) {
     engine.renderQueue.flushPending();
     final items = engine.renderQueue.items.cast<PathRenderItem>();
-    if (items.length == 1) return items.single.path;
+    if (items.length == 1) return items.single.outline;
     final all = Path();
     for (final item in items) {
-      all.addPath(item.path, Offset.zero);
+      all.addPath(item.outline, Offset.zero);
     }
     return all;
   }
@@ -182,8 +182,8 @@ void main() {
             );
             engine.renderQueue.flushPending();
             final item = engine.renderQueue.items.single as PathRenderItem;
-            expect(outlineOf(item.path), outlineOf(expected));
-            expect(await pixelsOf(item.path), await pixelsOf(expected));
+            expect(outlineOf(item.outline), outlineOf(expected));
+            expect(await pixelsOf(item.outline), await pixelsOf(expected));
           });
         }
       }
@@ -221,7 +221,7 @@ void main() {
         draw(engine, corners, close: false);
         engine.renderQueue.flushPending();
         final item = engine.renderQueue.items.single as PathRenderItem;
-        final contour = item.path.computeMetrics().single;
+        final contour = item.outline.computeMetrics().single;
         expect(contour.isClosed, isFalse);
         expect(contour.length, closeTo(60, 1e-6));
         expect(contour.getTangentForOffset(0)!.position, corners.first);
