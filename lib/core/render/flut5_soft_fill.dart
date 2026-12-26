@@ -148,6 +148,22 @@ sealed class const Flut5SoftFill() {
       card.tlRadius == card.brRadius &&
       card.tlRadius == card.blRadius;
 
+  /// [path] with a second contour that encloses nothing, too far away for Skia
+  /// to take it for a small shape. Those it blurs on the CPU, up to 15 % wider
+  /// than asked for, and rounded rects by a formula for whole pixels. A pixel is
+  /// [pixel] units large.
+  static Path enlarged(Path path, double pixel) {
+    final box = path.getBounds();
+    final far = box.left + (smallToSkia + 16) * pixel;
+    return Path.from(path)
+      ..moveTo(far, box.top)
+      ..lineTo(far, box.top + pixel / 8)
+      ..close();
+  }
+
+  /// What fits into so many device pixels each way.
+  static const double smallToSkia = 64;
+
   /// [path] with a second contour that encloses nothing: Impeller blurs
   /// whatever has more than one contour for real. Only for fills, a stroke
   /// would draw that contour.

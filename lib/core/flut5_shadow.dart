@@ -45,6 +45,7 @@ class Flut5ShadowSpec(
 ) {
   /// CSS blur radius → Gaussian sigma, matching [BoxShadow.toPaint].
   double get _blurSigma => Shadow.convertRadiusToSigma(blur);
+  double get sigma => blur > 0 ? _blurSigma : 0;
 
   MaskFilter? get _blurFilter =>
       blur > 0 ? MaskFilter.blur(BlurStyle.normal, _blurSigma) : null;

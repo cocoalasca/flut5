@@ -92,6 +92,16 @@ final List<BenchScenarioSpec> featureScenarioCatalog = [
     captureSteps: _movingCaptureSteps,
     create: () => SmallFiguresBenchScenario(),
   ),
+  BenchScenarioSpec(
+    id: 'soft_shapes_500',
+    title: 'Shapes of all kinds with shadows, a glow or a blur, all moving',
+    category: 'feature',
+    seed: 29,
+    elementCount: 500,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => SoftShapesBenchScenario(),
+  ),
 ];
 
 /// Blur by each of its routes: a mask filter for shapes with only a plain
@@ -901,5 +911,134 @@ class SmallFiguresBenchScenario({super.flut5}) extends BenchScenario {
     fill(const Color(0xFFFFD166));
     circle(0, 0, 9);
     pop();
+  }
+}
+
+/// What soft edges are used for: cards with a shadow, glowing outlines and
+/// lines, blurred shapes that drift and turn, and some that pulse.
+class SoftShapesBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _cards = 100;
+  static const int _drifting = 150;
+  static const int _badges = 100;
+  static const int _outlines = 50;
+  static const int _lines = 50;
+  static const int _pulsing = 50;
+
+  late List<Offset> _spots;
+  late List<double> _turns;
+  late List<Color> _colours;
+
+  @override
+  String get id => 'soft_shapes_500';
+
+  @override
+  int get seed => 29;
+
+  @override
+  int get elementCount =>
+      _cards + _drifting + _badges + _outlines + _lines + _pulsing;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble() * width, rng.nextDouble() * height),
+    );
+    _turns = List.generate(elementCount, (_) => rng.nextDouble() * math.pi * 2);
+    _colours = List.generate(
+      24,
+      (_) => Color.fromARGB(
+        160 + rng.nextInt(96),
+        rng.nextInt(256),
+        rng.nextInt(256),
+        rng.nextInt(256),
+      ),
+    );
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFE8ECF2));
+    final phase = step * 0.05;
+    var next = 0;
+    void each(int count, void Function(int i, double x, double y) draw) {
+      for (final end = next + count; next < end; next++) {
+        final spot = _spots[next];
+        draw(next, spot.dx + math.sin(phase + next) * 9, spot.dy);
+      }
+    }
+
+    noStroke();
+    shadow(0, 4, 14, const Color(0x59000000));
+    each(_cards, (i, x, y) {
+      fill(const Color(0xFFFFFFFF));
+      i.isEven ? rect(x, y, 90, 56, 10) : rect(x, y, 34, 34, 8);
+    });
+    noShadow();
+
+    each(_drifting, (i, x, y) {
+      blur(2.0 + i % 3);
+      fill(_colours[i % _colours.length]);
+      push();
+      translate(x, y);
+      rotate(_turns[i] + phase * 0.4);
+      switch (i % 4) {
+        case 0:
+          ellipse(0, 0, 54, 26);
+        case 1:
+          triangle(-20, 16, 22, 10, 2, -22);
+        case 2:
+          star(0, 0, 10, 24, 5);
+        default:
+          beginShape();
+          vertex(-24, 0);
+          quadraticVertex(0, -22, 24, 0);
+          quadraticVertex(0, 22, -24, 0);
+          endShape(close: true);
+      }
+      pop();
+    });
+    noBlur();
+
+    each(_badges, (i, x, y) {
+      shadow(2, 3, i % 3 * 5, const Color(0x73102040));
+      fill(_colours[i % _colours.length].withAlpha(255));
+      switch (i % 3) {
+        case 0:
+          circle(x, y, 26);
+        case 1:
+          ellipse(x, y, 40, 24);
+        default:
+          triangle(x - 14, y + 12, x + 14, y + 12, x, y - 14);
+      }
+    });
+
+    noFill();
+    strokeWeight(3);
+    shadow(0, 0, 12, const Color(0xCC00B8FF));
+    stroke(const Color(0xFF80E0FF));
+    each(_outlines, (i, x, y) {
+      i.isEven ? circle(x, y, 40) : rect(x, y, 44, 30, 6);
+    });
+    shadow(0, 0, 12, const Color(0xCCFF2D95));
+    stroke(const Color(0xFFFF9CCB));
+    each(_lines, (i, x, y) {
+      final reach = 30.0 + i % 5 * 6;
+      line(
+        x,
+        y,
+        x + math.cos(_turns[i]) * reach,
+        y + math.sin(_turns[i]) * reach,
+      );
+    });
+    noStroke();
+    shadow(0, 2, 10, const Color(0x66000000));
+    each(_pulsing, (i, x, y) {
+      final size = 26 + math.sin(phase * 2 + i) * 5;
+      fill(_colours[i % _colours.length].withAlpha(255));
+      ellipse(x, y, size, size * 0.7);
+    });
+    noShadow();
   }
 }

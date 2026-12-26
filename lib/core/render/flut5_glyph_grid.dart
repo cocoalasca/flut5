@@ -121,6 +121,10 @@ final class Flut5GlyphGrid._() {
   /// device pixel.
   int phase = 0;
 
+  /// Device pixels per unit of the canvas, or 0 if a circle on it isn't round
+  /// on the screen or the screen's pixels aren't those of the canvas.
+  double devicePixelsPerUnit = 0;
+
   double _scale = 1;
   double _translateX = 0;
   double _translateY = 0;
@@ -156,6 +160,10 @@ final class Flut5GlyphGrid._() {
     final baseIsLogical = (base - 1).abs() < 1e-3;
     final baseIsDevice = (base - pixelRatio).abs() < 1e-3;
     _canvasToDevice = baseIsLogical ? pixelRatio : 1;
+    devicePixelsPerUnit =
+        isSimilarity && !pixelating && (baseIsLogical || baseIsDevice)
+        ? magnitude * _canvasToDevice
+        : 0;
     _deviceToCanvas = 1 / (_canvasToDevice * a);
     _originX = _translateX / a;
     _isUpright =

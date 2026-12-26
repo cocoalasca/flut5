@@ -57,6 +57,7 @@ const FEATURE_SCENARIOS = [
   'shape_runs_2600',
   'plain_fills_7000',
   'small_figures_800',
+  'soft_shapes_500',
 ];
 
 // Sketches as they are commonly written: lines, points, recursion, polylines,

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import '../flut5_shape_mesh.dart';
+import '../flut5_soft_stamps.dart';
 import '../flut5_traced_path.dart';
 import 'flut5_shape_render_item.dart';
 
@@ -24,7 +25,25 @@ class PathRenderItem(
   late final Rect? bounds = path.getBounds();
 
   @override
-  Path get outline => path;
+  Path get outline => Flut5TracedPath.realOf(path);
+
+  @override
+  Flut5SoftLook? get look {
+    final corners = this.corners, path = this.path;
+    if (corners != null) return Flut5SoftLook.polygon(7, corners);
+    return path is Flut5TracedPath ? path.look : null;
+  }
+
+  /// The queue fills its paths anew in every frame.
+  @override
+  PathRenderItem get kept => PathRenderItem(
+    Path.from(Flut5TracedPath.realOf(path)),
+    fillPaint,
+    strokePaint,
+    shadow: shadow,
+    soft: soft,
+    fillBlur: fillBlur,
+  );
 
   @override
   void draw(Canvas canvas, Paint paint) =>

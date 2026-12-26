@@ -8,6 +8,7 @@ import 'flut5_chain_finder.dart';
 import 'flut5_edge_index.dart';
 import 'flut5_mesh_contour.dart';
 import 'flut5_shape_mesh.dart';
+import 'flut5_soft_stamps.dart';
 import 'flut5_turned_outline.dart';
 
 /// A path that writes down what is added to it, for browsers.
@@ -75,6 +76,114 @@ class Flut5TracedPath() implements Path {
         math.max(2 * _numbers.length, _numberCount + numbers),
       )..setAll(0, _numbers);
     }
+  }
+
+  /// Paths with more numbers than this take too long to compare.
+  static const int _mostLookNumbers = 128;
+
+  /// What it looks like, `null` if that isn't known or takes many numbers. One
+  /// that is turned as a whole looks the same as before.
+  Flut5SoftLook? get look {
+    if (!_isTraceable || _stepCount == 0 || _numberCount > _mostLookNumbers) {
+      return null;
+    }
+    final numbers = _numbers;
+    var step = 0, at = 0;
+    var a = 1.0, b = 0.0, dx = 0.0, dy = 0.0;
+    if (_steps[0] == _group) {
+      if (1 + numbers[4].toInt() != _stepCount) return null;
+      a = numbers[0];
+      b = numbers[1];
+      dx = numbers[2];
+      dy = numbers[3];
+      step = 1;
+      at = 6;
+    }
+    final scale = math.sqrt(a * a + b * b);
+    if (step == _stepCount || !(scale > 0)) return null;
+    if (step == _stepCount - 1 && _steps[step] >= _rect) {
+      final signs = switch (_steps[step]) {
+        _rect => Flut5SoftLook.rect,
+        _oval => Flut5SoftLook.ellipse,
+        _card => Flut5SoftLook.card,
+        _ => null,
+      };
+      final left = numbers[at], top = numbers[at + 1];
+      if (signs != null) {
+        return Flut5SoftLook(
+          a * left - b * top + dx,
+          b * left + a * top + dy,
+          a / scale,
+          b / scale,
+          (numbers[at + 2] - left) * scale,
+          (numbers[at + 3] - top) * scale,
+          signs,
+          details: [
+            if (_steps[step] == _card)
+              for (var i = at + 4; i < at + 12; i++) numbers[i] * scale,
+          ],
+        );
+      }
+    }
+    final start = at + (_steps[step] == _polygon ? 2 : 0);
+    final x = numbers[start], y = numbers[start + 1];
+    final signs = <int>[], lengths = <double>[];
+    void addPoints(int count) {
+      for (final end = at + 2 * count; at < end; at += 2) {
+        lengths
+          ..add((numbers[at] - x) * scale)
+          ..add((numbers[at + 1] - y) * scale);
+      }
+    }
+
+    // Angles, weights and choices.
+    var isKnown = true;
+    void addSigns(int count) {
+      for (final end = at + count; at < end; at++) {
+        final sign = numbers[at] * 4096;
+        isKnown &= sign.isFinite;
+        signs.add(isKnown ? sign.round() : 0);
+      }
+    }
+
+    for (; step < _stepCount; step++) {
+      final kind = _steps[step];
+      signs.add(16 + kind);
+      switch (kind) {
+        case _move || _line:
+          addPoints(1);
+        case _quad || _rect || _oval:
+          addPoints(2);
+        case _cubic:
+          addPoints(3);
+        case _conic:
+          addPoints(2);
+          addSigns(1);
+        case _arc:
+          addPoints(2);
+          addSigns(3);
+        case _card:
+          addPoints(2);
+          for (final end = at + 8; at < end; at++) {
+            lengths.add(numbers[at] * scale);
+          }
+        case _polygon:
+          final count = numbers[at].toInt();
+          addSigns(2);
+          addPoints(count);
+        case _turnedOval || _group:
+          return null;
+      }
+    }
+    if (!isKnown) return null;
+    return Flut5SoftLook.free(
+      a * x - b * y + dx,
+      b * x + a * y + dy,
+      a / scale,
+      b / scale,
+      signs,
+      lengths,
+    );
   }
 
   // ── The real path ─────────────────────────────────────────────────────

@@ -26,6 +26,7 @@ import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
 import 'flut5_shape_mesh.dart';
 import 'flut5_soft_fill.dart';
+import 'flut5_soft_stamps.dart';
 import 'flut5_traced_path.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
@@ -512,7 +513,7 @@ class Flut5RenderQueue() {
 
   /// The first [n] poly scratch points, moved by the fold, for a mesh.
   Float32List? _polyForMesh(int n) {
-    if (!Flut5ShapeMesh.isUsed || n > Flut5ShapeMesh.mostCorners) return null;
+    if (!_usesCorners || n > Flut5ShapeMesh.mostCorners) return null;
     final corners = Float32List(2 * n);
     for (var i = 0; i < n; i++) {
       corners[2 * i] = _polyXs[i] + _foldDx;
@@ -521,9 +522,13 @@ class Flut5RenderQueue() {
     return corners;
   }
 
+  /// Whether anything goes by the corners of a polygon: a mesh, or the search
+  /// for a stamp.
+  bool get _usesCorners => Flut5ShapeMesh.isUsed || _fillSigma > 0;
+
   /// The first [count] corners of [corners], moved by [off], for a mesh.
   Float32List? _cornersForMesh(List<double> corners, int count, Offset off) {
-    if (!Flut5ShapeMesh.isUsed ||
+    if (!_usesCorners ||
         count < 3 ||
         count > Flut5ShapeMesh.mostCorners) {
       return null;
@@ -5026,6 +5031,7 @@ class Flut5RenderQueue() {
     _usedBlendModes = Flut5BlendModes.bitOf(_blendMode);
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
+    Flut5SoftStamps.noteFrameEnded();
     if (Flut5ShapeMesh.isUsed) _meshReplay.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
       for (final image in _heldImages) {

@@ -267,6 +267,8 @@ class Flut5MeshReplay() {
     var restEnd = start;
     var restCalls = 0;
     var isPlaced = false;
+    // The first item, if only a part of it goes into the mesh.
+    Flut5RenderItem? split;
     _mesh
       ..clear()
       ..takesImages = _takesImages
@@ -282,7 +284,11 @@ class Flut5MeshReplay() {
         if (skips != null && skips(item)) break;
         if (!isPlaced && !_place(_now.after(toStart))) break;
         isPlaced = true;
-        final saves = _addItem(item);
+        var saves = _addItem(item);
+        if (saves == 0 && at == start && !_isResting) {
+          saves = _addItem(item, onlyRest: true);
+          split = item;
+        }
         if (saves == 0) break;
         calls += saves;
         end = at + 1;
@@ -317,13 +323,13 @@ class Flut5MeshReplay() {
       _mesh.goBackTo(_atRest);
       end = restEnd;
       _noteGain(restGain);
-      _drawMesh(canvas);
+      _drawMesh(canvas, split);
       _goBack(before, depth);
       return end;
     } else if (isDrawn) {
       // It ends in the middle of a push().
       _noteGain(gain!);
-      _drawMesh(canvas);
+      _drawMesh(canvas, split);
       _goBack(before, depth);
       Flut5GlyphGrid.beforeItem(false);
       for (var i = start; i < end; i++) {
@@ -367,18 +373,19 @@ class Flut5MeshReplay() {
     }
   }
 
-  void _drawMesh(Canvas canvas) {
+  void _drawMesh(Canvas canvas, Flut5RenderItem? split) {
     Flut5GlyphGrid.beforeItem(true);
+    split?.executeUnderRest(canvas);
     _mesh.draw(canvas);
   }
 
   void noteFrameEnded() => _mesh.noteFrameEnded();
 
-  int _addItem(Flut5RenderItem item) {
+  int _addItem(Flut5RenderItem item, {bool onlyRest = false}) {
     _beforeItem.take(_mesh);
-    final saves = item.addToMesh(_mesh);
+    final saves = onlyRest ? item.addRestToMesh(_mesh) : item.addToMesh(_mesh);
     if (saves == 0) {
-      _refusals++;
+      if (!onlyRest) _refusals++;
       _mesh.goBackTo(_beforeItem);
       if (_mesh.canvas.takeFailure()) _wastedCalls += _callsPerFailure;
     }

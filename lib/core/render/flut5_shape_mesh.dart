@@ -9,6 +9,7 @@ import 'flut5_mesh_contour.dart';
 import 'flut5_mesh_paints.dart';
 import 'flut5_pixel_coverage.dart';
 import 'flut5_shaders.dart';
+import 'flut5_soft_stamps.dart';
 import 'flut5_traced_path.dart';
 
 part 'flut5_shape_mesh_contours.dart';
@@ -105,6 +106,7 @@ class Flut5ShapeMesh({
   double _xx = 1, _yx = 0, _xy = 0, _yy = 1, _dx = 0, _dy = 0;
 
   /// Device pixels per unit of the shapes' coordinates.
+  double get scale => _scale;
   double _scale = 1;
 
   /// Places the shapes to come: their x axis points along ([xx], [yx]) on the
@@ -128,14 +130,14 @@ class Flut5ShapeMesh({
     _scale = scale;
   }
 
-  _Place? _outerPlace;
+  final List<_Place> _outerPlaces = [];
 
   /// Moves on to the coordinates of a shape that is drawn on a canvas turned
   /// and scaled for it: its x axis points along ([a], [b]), and its origin is
   /// at ([dx], [dy]). [leave] goes back.
   void enter(double a, double b, double dx, double dy) {
-    assert(_outerPlace == null);
-    final outer = _outerPlace = _Place(_xx, _yx, _xy, _yy, _dx, _dy, _scale);
+    final outer = _Place(_xx, _yx, _xy, _yy, _dx, _dy, _scale);
+    _outerPlaces.add(outer);
     _xx = outer.xx * a + outer.xy * b;
     _yx = outer.yx * a + outer.yy * b;
     _xy = outer.xy * a - outer.xx * b;
@@ -146,8 +148,7 @@ class Flut5ShapeMesh({
   }
 
   void leave() {
-    final outer = _outerPlace!;
-    _outerPlace = null;
+    final outer = _outerPlaces.removeLast();
     place(
       outer.xx,
       outer.yx,
@@ -1394,6 +1395,34 @@ class Flut5ShapeMesh({
     _corner(target.right, target.top, u2, v1, color);
     _corner(target.left, target.bottom, u1, v2, color);
     _corner(target.right, target.bottom, u2, v2, color);
+    _endStrip();
+    return true;
+  }
+
+  /// Adds [stamp] for a shape with this [look], moved by [offset].
+  bool addStamp(
+    Flut5SoftStamp stamp,
+    Flut5SoftLook look,
+    Offset offset,
+    Color color,
+    BlendMode mode,
+  ) {
+    if (!takesMode(mode) || !_startImage(stamp.image, FilterQuality.low)) {
+      return false;
+    }
+    final source = stamp.source, box = stamp.box;
+    final left = box.left * look.unitX, right = box.right * look.unitX;
+    final top = box.top * look.unitY, bottom = box.bottom * look.unitY;
+    final u1 = -source.left - _imageLeft, u2 = -source.right - _imageLeft;
+    final v1 = -source.top - _imageTop, v2 = -source.bottom - _imageTop;
+    final argb = color.toARGB32();
+    _turn(look.x + offset.dx, look.y + offset.dy, look.cos, look.sin);
+    _reserve(6);
+    _startStrip();
+    _corner(left, top, u1, v1, argb);
+    _corner(right, top, u2, v1, argb);
+    _corner(left, bottom, u1, v2, argb);
+    _corner(right, bottom, u2, v2, argb);
     _endStrip();
     return true;
   }

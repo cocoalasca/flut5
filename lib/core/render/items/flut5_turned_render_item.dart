@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui';
 
+import '../flut5_glyph_grid.dart';
 import '../flut5_render_item.dart';
 import '../flut5_shape_mesh.dart';
 
@@ -55,12 +56,28 @@ class TurnedRenderItem(
     ..[13] = dy;
 
   @override
-  void execute(Canvas canvas) {
+  void execute(Canvas canvas) => _onTurned(canvas, shape.execute);
+
+  void _onTurned(Canvas canvas, void Function(Canvas canvas) draw) {
     canvas.save();
     canvas.transform(matrix);
-    shape.execute(canvas);
+    // What the shape reads of the canvas is only true for the shape.
+    Flut5GlyphGrid.beforeItem(false);
+    draw(canvas);
     canvas.restore();
   }
+
+  @override
+  int addRestToMesh(Flut5ShapeMesh mesh) {
+    mesh.enter(a, b, dx, dy);
+    final saves = shape.addRestToMesh(mesh);
+    mesh.leave();
+    return saves;
+  }
+
+  @override
+  void executeUnderRest(Canvas canvas) =>
+      _onTurned(canvas, shape.executeUnderRest);
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) {

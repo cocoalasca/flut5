@@ -36,4 +36,12 @@ abstract class Flut5RenderItem() {
   /// saves. `0` if [mesh] can't take all of it; it is then put back to what
   /// it was before.
   int addToMesh(Flut5ShapeMesh mesh) => 0;
+
+  /// Adds what this item draws on top of [executeUnderRest] to [mesh], like
+  /// [addToMesh]. For items that a mesh can't take all of: the rest of them
+  /// should still look the way it does in meshes. `0` if there is no such part.
+  int addRestToMesh(Flut5ShapeMesh mesh) => 0;
+
+  /// Draws what [addRestToMesh] leaves out.
+  void executeUnderRest(Canvas canvas) {}
 }

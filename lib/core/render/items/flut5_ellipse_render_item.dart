@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../flut5_shape_mesh.dart';
+import '../flut5_soft_stamps.dart';
 import 'flut5_shape_render_item.dart';
 
 class EllipseRenderItem(
@@ -16,6 +17,17 @@ class EllipseRenderItem(
 
   @override
   Path get outline => Path()..addOval(rect);
+
+  @override
+  Flut5SoftLook get look => Flut5SoftLook(
+    rect.left,
+    rect.top,
+    1,
+    0,
+    rect.width.abs(),
+    rect.height.abs(),
+    Flut5SoftLook.ellipse,
+  );
 
   @override
   void draw(Canvas canvas, Paint paint) => canvas.drawOval(rect, paint);

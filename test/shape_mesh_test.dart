@@ -196,6 +196,13 @@ void _blurredCircle(Flut5Engine e, double x, double y) {
   e.noBlur();
 }
 
+/// A mesh never takes this one.
+void _darkeningCircle(Flut5Engine e, double x, double y) {
+  e.blendMode(BlendMode.darken);
+  e.circle(x, y, 20);
+  e.blendMode(BlendMode.srcOver);
+}
+
 /// How many triangles of [mesh] lie over [point]. Those that only touch it with
 /// an edge count [withEdges].
 int _trianglesAt(Flut5ShapeMesh mesh, Offset point, {required bool withEdges}) {
@@ -899,6 +906,7 @@ void main() {
           e.text('between', 20, 45);
         },
         'blurred circle': (e) => _blurredCircle(e, 100, 50),
+        'darkening circle': (e) => _darkeningCircle(e, 100, 50),
         'background': (e) => e.background(const Color(0x40FFFFFF)),
         'clip': (e) => e.clipRect(0, 0, 200, 200),
       };
@@ -980,7 +988,6 @@ void main() {
       final special = <String, _Scene>{
         'blend mode': (e) => e.blendMode(BlendMode.darken),
         'blur': (e) => e.blur(3),
-        'shadow': (e) => e.shadow(2, 2, 4, const Color(0xFF000000)),
       };
       special.forEach((kind, change) {
         final calls = _calls((e) {
@@ -989,6 +996,26 @@ void main() {
         });
         expect(calls, isNot(contains(#drawVertices)), reason: kind);
       });
+    });
+
+    test('of a shape with a soft shadow only the shape', () {
+      final calls = _calls((e) {
+        e.noStroke();
+        e.shadow(2, 2, 4, const Color(0xFF000000));
+        for (var i = 0; i < 3; i++) {
+          e.fill(_colorOf(i));
+          e.circle(20.0 + 9 * i, 50, 20);
+        }
+      });
+      final drawn = [
+        for (final call in calls)
+          if ('$call'.contains('draw')) call == #drawVertices,
+      ];
+      // The background, then a shadow by the engine and what lies on it.
+      expect(drawn, [
+        false,
+        for (var i = 0; i < 3; i++) ...[false, true],
+      ]);
     });
   });
 
@@ -1228,7 +1255,7 @@ void main() {
       for (var i = 0; i < count; i++) {
         e.fill(_colorOf(i));
         e.circle(20.0 + i, 50, 20);
-        if (i % apart == apart - 1) _blurredCircle(e, 100, 50);
+        if (i % apart == apart - 1) _darkeningCircle(e, 100, 50);
       }
     }
 
