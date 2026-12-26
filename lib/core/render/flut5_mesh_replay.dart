@@ -55,6 +55,9 @@ class Flut5MeshReplay() {
   bool get usesMeshes => _usesMeshes;
   bool _usesMeshes = false;
 
+  /// Whether the next frame is tried with meshes: always, except in a rest.
+  bool get triesMeshes => !_isResting || _framesToCount <= 1;
+
   /// Whether a mesh could have taken [BlendMode.multiply] at the end of the last
   /// frame, so the next one likely can too.
   bool get multiplies => _multiplies;

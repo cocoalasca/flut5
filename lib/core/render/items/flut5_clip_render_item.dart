@@ -95,6 +95,16 @@ class ClipRenderItem._({
          antiAlias: antiAlias,
        );
 
+  /// The area this clip leaves, if that is a rect, with round corners or
+  /// without, and `null` if it is anything else.
+  RRect? get keepsWithin => invert
+      ? null
+      : switch (kind) {
+          .rect => RRect.fromRectAndRadius(rect!, Radius.zero),
+          .rounded => rrect,
+          .path => null,
+        };
+
   @override
   bool get keepsCanvasTransform => true;
 

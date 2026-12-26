@@ -20,6 +20,10 @@ class MarksRenderItem(
   @override
   late final Rect? bounds = _bounds();
 
+  /// The strokes are in [bounds] already.
+  @override
+  Rect? get inkBounds => bounds;
+
   @override
   bool get keepsCanvasTransform => true;
 

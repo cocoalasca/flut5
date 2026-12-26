@@ -202,6 +202,16 @@ final List<BenchScenarioSpec> combinedScenarioCatalog = [
     create: () => ClippedCardsBenchScenario(),
   ),
   BenchScenarioSpec(
+    id: 'container_cards_180',
+    title: 'Containers: 180 cards with a clip that nothing reaches',
+    category: 'combined',
+    seed: 58,
+    elementCount: 180,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => ContainerCardsBenchScenario(),
+  ),
+  BenchScenarioSpec(
     id: 'pixel_plasma_360',
     title: 'Pixels: a 360 x 200 image written pixel by pixel every frame',
     category: 'combined',
@@ -562,6 +572,61 @@ class ClippedCardsBenchScenario({super.flut5}) extends BenchScenario {
       }
       pop();
     }
+  }
+}
+
+/// Cards as a dashboard has them: a container with round corners each, which
+/// clips what is in it, although all of it fits.
+class ContainerCardsBenchScenario({super.flut5}) extends BenchScenario {
+  static const double _cardWidth = 78;
+  static const double _cardHeight = 44;
+
+  @override
+  String get id => 'container_cards_180';
+
+  @override
+  int get seed => 58;
+
+  @override
+  int get elementCount => 180;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFFF1F5F9));
+    // Where they don't all find room, the last ones lie on top of the first.
+    final columns = width ~/ (_cardWidth + 6);
+    final rows = height ~/ (_cardHeight + 6);
+    containerOverflow(Flut5ContainerOverflow.hidden);
+    textSize(10);
+    textAlign(TextAlign.left);
+    for (var i = 0; i < elementCount; i++) {
+      final hue = i * 1.2 % 360;
+      fill(const Color(0xFFFFFFFF));
+      stroke(const Color(0xFFCBD5E1));
+      strokeWeight(1);
+      beginContainer(
+        i % columns * (_cardWidth + 6) + 3 + i ~/ (columns * rows) * 9,
+        i ~/ columns % rows * (_cardHeight + 6) + 3,
+        _cardWidth,
+        _cardHeight,
+        const {'borderRadius': 6},
+      );
+      final level = 0.5 + 0.5 * math.sin(step * 0.05 + i);
+      noStroke();
+      fill(HSVColor.fromAHSV(1, hue, 0.6, 0.9).toColor());
+      circle(12, 13, 9);
+      fill(const Color(0xFFE2E8F0));
+      rect(8, _cardHeight - 13, _cardWidth - 16, 5);
+      fill(HSVColor.fromAHSV(1, hue, 0.8, 0.8).toColor());
+      rect(8, _cardHeight - 13, (_cardWidth - 16) * level, 5);
+      stroke(const Color(0xFF94A3B8));
+      line(8, _cardHeight - 18, _cardWidth - 8, _cardHeight - 18);
+      noStroke();
+      fill(const Color(0xFF0F172A));
+      text('Nr $i', 20, 8);
+      endContainer();
+    }
+    containerOverflow(Flut5ContainerOverflow.visible);
   }
 }
 

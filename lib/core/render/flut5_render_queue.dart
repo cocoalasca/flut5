@@ -134,6 +134,7 @@ class Flut5RenderQueue() {
   set liesOnScreenPixels(bool value) {
     _liesOnScreenPixels = value;
     _isFrameForMarks = null;
+    _clipsSeen = 0;
   }
 
   /// Whether a frame that joins the trail is stored with the very pixels it
@@ -4832,6 +4833,82 @@ class Flut5RenderQueue() {
     if (bottom > _chunkBottom) _chunkBottom = bottom;
   }
 
+  // A clip that nothing in it reaches changes nothing, but what is inside can't
+  // be drawn together with what comes before and after. So it is taken away
+  // again. Where something does reach it, looking is a waste: that clip, told by
+  // its number within the frame, is left alone for a while.
+
+  int _clipsSeen = 0;
+
+  /// For each clip of a frame, how many more frames it is left alone.
+  final List<int> _clipRests = [];
+  static const int _framesClipRests = 60;
+
+  /// The number of the clip recorded last, for [dropClipIfIdle].
+  int get lastClipNumber => _clipsSeen - 1;
+
+  /// Where the clip recorded last is, for [dropClipIfIdle], or -1 if it is to be
+  /// left alone. The edge of a turned or scaled one is not as many pixels away
+  /// as the numbers say.
+  int findClipToDrop() {
+    if (!Flut5ShapeMesh.isUsed || !_meshReplay.triesMeshes) return -1;
+    final number = _clipsSeen++;
+    if (number == _clipRests.length) _clipRests.add(0);
+    if (_clipRests[number] > 0) {
+      _clipRests[number]--;
+      return -1;
+    }
+    if (_items.isEmpty || _canvasLinear || _foldScale != 1) return -1;
+    final clip = _items.last;
+    return clip is ClipRenderItem && clip.keepsWithin != null
+        ? _items.length - 1
+        : -1;
+  }
+
+  /// With more items than this in a clip, taking it away saves little.
+  static const int _mostItemsInIdleClip = 48;
+
+  /// Takes the clip at [index] with that [number] away, see [findClipToDrop], if
+  /// everything drawn since stays clear of its edge.
+  void dropClipIfIdle(int index, int number) {
+    flushPending();
+    if (_isClipIdle(index)) {
+      _items.removeAt(index);
+    } else {
+      // Not all of them are looked at again in the same frame.
+      _clipRests[number] = _framesClipRests + number % 16;
+    }
+  }
+
+  bool _isClipIdle(int index) {
+    final items = _items;
+    if (items.length - index > _mostItemsInIdleClip) return false;
+    final area = (items[index] as ClipRenderItem).keepsWithin!;
+    final stack = <Matrix4>[];
+    Matrix4? current;
+    for (var i = index + 1; i < items.length; i++) {
+      final item = items[i];
+      if (item is TransformRenderItem) {
+        current = _appliedTo(current, item, stack);
+        continue;
+      }
+      // A clip inside only takes more away.
+      if (item is ClipRenderItem) continue;
+      final box = flut5PaintBounds(item, 1);
+      if (box == null) return false;
+      final placed = current == null
+          ? box
+          : MatrixUtils.transformRect(current, box);
+      if (!(area.contains(placed.topLeft) &&
+          area.contains(placed.topRight) &&
+          area.contains(placed.bottomLeft) &&
+          area.contains(placed.bottomRight))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Drops the items from [startIndex] on that can't show through [viewport]
   /// — a rect in the coordinates active at [startIndex], the content's clip.
   /// Call it with nothing pending. Text batches are filtered entry by entry.
@@ -5514,6 +5591,7 @@ class Flut5RenderQueue() {
     _marks.clear();
     _lastFillArgb = -1;
     _isFrameForMarks = null;
+    _clipsSeen = 0;
     _pendingPointPaint = null;
     _pendingPointShadow = null;
     _circlesAmongPoints = false;

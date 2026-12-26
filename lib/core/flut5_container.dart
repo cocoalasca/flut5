@@ -339,6 +339,13 @@ class _Flut5ContainerFrame({
   /// `endContainer()`. Only meaningful in [Flut5ContainerOverflow.scroll] mode.
   required final int slot,
 
+  /// Render-queue index of the clip, if `endContainer()` can take it away again
+  /// because nothing reaches its edge. Otherwise -1.
+  required final int clipAt,
+
+  /// Its number within the frame.
+  required final int clipNumber,
+
   /// The `id` arg identifying the scroll state, or `null` for a container
   /// that gave none — see [Flut5ContainerMixin._autoScrollState].
   required final String? scrollId,
@@ -1459,8 +1466,13 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     }
 
     final overflow = _containerOverflow;
+    var clipAt = -1, clipNumber = -1;
     if (overflow != Flut5ContainerOverflow.visible) {
       clipRect(0, 0, w, h, radius: rounded ? radius : null);
+      if (overflow == Flut5ContainerOverflow.hidden) {
+        clipAt = renderQueue.findClipToDrop();
+        clipNumber = renderQueue.lastClipNumber;
+      }
       _countClippingContainer();
     }
 
@@ -1490,6 +1502,8 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
         overflow: overflow,
         overscroll: _containerOverscroll,
         slot: slot,
+        clipAt: clipAt,
+        clipNumber: clipNumber,
         scrollId: scrollId,
         layoutManaged: layoutManaged,
         singleScope: singleScope,
@@ -1597,6 +1611,9 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
         frame.slot,
         TransformRenderItem.translate(state.offsetX, state.offsetY),
       );
+    }
+    if (frame.clipAt >= 0) {
+      renderQueue.dropClipIfIdle(frame.clipAt, frame.clipNumber);
     }
 
     pop(); // balance the container push() (also removes the clip)
