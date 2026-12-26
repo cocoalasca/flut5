@@ -93,6 +93,22 @@ void main() {
         ..rect(-6, -4, 12.3, 7.1 + i % 9)
         ..pop();
     },
+    'triangles': (e, i) {
+      i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
+      i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));
+      final x = xOf(i), y = yOf(i), size = 3 + i % 17;
+      e
+        ..strokeWeight(0.3 + i % 5 / 2)
+        ..triangle(x, y - size, x + size * (i % 7 - 2) / 3, y + size, x - 8, y);
+    },
+    'a few triangles of one colour': (e, i) {
+      final x = xOf(i), y = yOf(i);
+      e
+        ..noStroke()
+        ..fill(HSVColor.fromAHSV(1, i * 37 % 360, 0.7, 0.9).toColor())
+        ..triangle(x, y, x + 9, y, x, y + 9);
+      if (i % 90 == 0) e.triangle(x + 9, y, x + 9, y + 9, x, y + 9);
+    },
     // These share a path where they touch.
     'a few cards and turned rects of one colour': (e, i) {
       e

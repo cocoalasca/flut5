@@ -33,7 +33,8 @@ class MarksRenderItem(
       final kind = words[word], size = Flut5MarkList.sizes[kind];
       final x = numbers[at], y = numbers[at + 1];
       double farX = x, farY = y, reach = 0;
-      final isTurned = kind >= Flut5MarkList.turnedBox;
+      final isTriangle = kind >= Flut5MarkList.triangle;
+      final isTurned = kind >= Flut5MarkList.turnedBox && !isTriangle;
       if (kind == Flut5MarkList.dot || kind == Flut5MarkList.ring) {
         reach = numbers[at + 2];
       } else if (isTurned) {
@@ -48,6 +49,14 @@ class MarksRenderItem(
       }
       if (kind == Flut5MarkList.ring) {
         reach += numbers[at + 3] / 2;
+      } else if (isTriangle) {
+        // As far as a corner reaches out that isn't cut off.
+        if (size == 7) reach = numbers[at + 6] * 2;
+        final lastX = numbers[at + 4], lastY = numbers[at + 5];
+        left = math.min(left, lastX - reach);
+        top = math.min(top, lastY - reach);
+        right = math.max(right, lastX + reach);
+        bottom = math.max(bottom, lastY + reach);
       } else if (size == 6 || size == 5 && kind < Flut5MarkList.card) {
         // Square ends and sharp corners reach this far.
         reach += numbers[at + size - 1] * math.sqrt1_2;
@@ -99,6 +108,19 @@ class MarksRenderItem(
                     ..color = color
                     ..strokeWidth = numbers[at + 5]),
           );
+        case Flut5MarkList.triangle || Flut5MarkList.triangleFrame:
+          canvas.drawPath(
+            Path()
+              ..moveTo(a, b)
+              ..lineTo(c, numbers[at + 3])
+              ..lineTo(numbers[at + 4], numbers[at + 5])
+              ..close(),
+            kind == Flut5MarkList.triangle
+                ? (fill..color = color)
+                : (stroke
+                    ..color = color
+                    ..strokeWidth = numbers[at + 6]),
+          );
         case Flut5MarkList.turnedBox || Flut5MarkList.turnedFrame:
           final sideY = numbers[at + 3];
           final down = numbers[at + 4] / math.sqrt(c * c + sideY * sideY);
@@ -134,8 +156,7 @@ class MarksRenderItem(
               canvas.drawRawPoints(
                 PointMode.lines,
                 Float32List.sublistView(numbers, at, at + 4),
-                stroke
-                  ..strokeCap = StrokeCap.values[kind - Flut5MarkList.line],
+                stroke..strokeCap = StrokeCap.values[kind - Flut5MarkList.line],
               );
             }
           }

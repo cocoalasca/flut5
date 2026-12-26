@@ -166,8 +166,7 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
     }
     if (renderQueue.takesMarks) {
       final color = plainStrokeArgb;
-      if (color > 0 &&
-          renderQueue.markPoint(x, y, color, plainStrokeWeight)) {
+      if (color > 0 && renderQueue.markPoint(x, y, color, plainStrokeWeight)) {
         return;
       }
     }
@@ -271,15 +270,7 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       final fill = plainFillArgb, stroke = plainStrokeArgb;
       if (_areMarkColors(fill, stroke) &&
           (stroke == 0 || plainStrokeJoin == StrokeJoin.miter) &&
-          renderQueue.markRect(
-            x,
-            y,
-            w,
-            h,
-            fill,
-            stroke,
-            plainStrokeWeight,
-          )) {
+          renderQueue.markRect(x, y, w, h, fill, stroke, plainStrokeWeight)) {
         return;
       }
     } else if (tl != null &&
@@ -363,6 +354,24 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
       batchPath!.close();
       markBatchDirty();
       return;
+    }
+    if (renderQueue.takesMarks) {
+      final fill = plainFillArgb, stroke = plainStrokeArgb;
+      if (_areMarkColors(fill, stroke) &&
+          (stroke == 0 || plainStrokeJoin == StrokeJoin.miter) &&
+          renderQueue.markTriangle(
+            x1,
+            y1,
+            x2,
+            y2,
+            x3,
+            y3,
+            fill,
+            stroke,
+            plainStrokeWeight,
+          )) {
+        return;
+      }
     }
     final Paint? fill;
     final Paint? stroke;

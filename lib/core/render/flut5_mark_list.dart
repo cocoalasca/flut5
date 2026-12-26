@@ -49,10 +49,16 @@ class Flut5MarkList() {
   /// The outline of one with sharp corners: the same and the width.
   static const int turnedFrame = 12;
 
-  /// How many numbers each of them takes.
-  static const List<int> sizes = [3, 4, 5, 5, 5, 4, 5, 4, 5, 5, 6, 5, 6];
+  /// A filled triangle: x and y of its three corners.
+  static const int triangle = 13;
 
-  static const int _mostNumbers = 6;
+  /// The outline of one with sharp corners: the same and the width.
+  static const int triangleFrame = 14;
+
+  /// How many numbers each of them takes.
+  static const List<int> sizes = [3, 4, 5, 5, 5, 4, 5, 4, 5, 5, 6, 5, 6, 6, 7];
+
+  static const int _mostNumbers = 7;
 
   /// Marks in one item. A mesh that is full is only drawn between two items.
   static const int _mostMarks = 8192;
@@ -176,6 +182,29 @@ class Flut5MarkList() {
     numbers[at + 4] = e;
     if (size == 6) numbers[at + 5] = width;
     _number = at + size;
+  }
+
+  /// Adds a triangle, or its outline if it has a [width].
+  void addTriangle(
+    double ax,
+    double ay,
+    double bx,
+    double by,
+    double cx,
+    double cy,
+    double width,
+    int color,
+  ) {
+    _start(width == 0 ? triangle : triangleFrame, color);
+    final numbers = _numbers, at = _number;
+    numbers[at] = ax;
+    numbers[at + 1] = ay;
+    numbers[at + 2] = bx;
+    numbers[at + 3] = by;
+    numbers[at + 4] = cx;
+    numbers[at + 5] = cy;
+    if (width != 0) numbers[at + 6] = width;
+    _number = width == 0 ? at + 6 : at + 7;
   }
 
   /// Adds one of the kinds with four numbers.

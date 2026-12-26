@@ -889,6 +889,53 @@ class Flut5RenderQueue() {
     return true;
   }
 
+  bool markTriangle(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
+    if (!_isMark(fill, stroke)) return false;
+    final ax = _foldX(x1, y1), ay = _foldY(x1, y1);
+    final bx = _foldX(x2, y2), by = _foldY(x2, y2);
+    final cx = _foldX(x3, y3), cy = _foldY(x3, y3);
+    final abX = bx - ax, abY = by - ay, acX = cx - ax, acY = cy - ay;
+    final bcX = cx - bx, bcY = cy - by;
+    final sideA = math.sqrt(bcX * bcX + bcY * bcY);
+    final sideB = math.sqrt(acX * acX + acY * acY);
+    final sideC = math.sqrt(abX * abX + abY * abY);
+    // An outline is cut off at corners with a larger cosine than this.
+    const most = 0.874;
+    if (!(abX * acX + abY * acY <= most * sideB * sideC &&
+        -abX * bcX - abY * bcY <= most * sideA * sideC &&
+        acX * bcX + acY * bcY <= most * sideA * sideB)) {
+      return false;
+    }
+    final around = sideA + sideB + sideC, pixel = 1 / pixelRatio;
+    final radius = (abX * acY - abY * acX).abs() / around;
+    final outline = stroke == 0 ? 0.0 : weight * _foldScale;
+    final reach =
+        (stroke == 0 ? pixel : pixel + math.max(outline, pixel)) / 2;
+    if (!(radius >= reach * 1.001 && around * pixelRatio <= _longestLine) ||
+        stroke != 0 && !(outline > 0)) {
+      return false;
+    }
+    _startMark();
+    _noteFill(fill, stroke);
+    if (fill != 0) _marks.addTriangle(ax, ay, bx, by, cx, cy, 0, fill);
+    if (stroke != 0) {
+      _marks.addTriangle(ax, ay, bx, by, cx, cy, outline, stroke);
+    }
+    return true;
+  }
+
+  static final Float64List _markCorners = Float64List(6);
+
   /// A rect whose corners are all rounded by [radius].
   bool markCard(
     double x,
@@ -992,6 +1039,14 @@ class Flut5RenderQueue() {
           final halfWidth = math.sqrt(c * c + d * d), high = marks.lastNumber(4);
           final cos = c / halfWidth, sin = d / halfWidth;
           _fillRun.addRect(-halfWidth, -high, halfWidth, high, cos, sin, a, b);
+        case Flut5MarkList.triangle:
+          final corners = _markCorners;
+          for (var i = 0; i < 6; i++) {
+            corners[i] = marks.lastNumber(i);
+          }
+          final turn =
+              (c - a) * (corners[5] - b) - (d - b) * (corners[4] - a);
+          _fillRun.addPolygon(corners, 6, reversed: turn < 0);
         case Flut5MarkList.card:
           final radius = Radius.circular(marks.lastNumber(4));
           final card = RRect.fromLTRBR(a, b, c, d, radius);

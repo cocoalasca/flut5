@@ -43,6 +43,11 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
             ? _addCardMark(x, y, size, c, d, 0, color)
             : _addTurnedMark(x, y, size, c, d, 0, color);
         at += 5;
+      } else if (kind == Flut5MarkList.triangle) {
+        final by = numbers[at + 3];
+        final cx = numbers[at + 4], cy = numbers[at + 5];
+        isAdded = _writeTriangle(x, y, size, by, cx, cy, color);
+        at += 6;
       } else {
         final isRing = kind == Flut5MarkList.ring;
         final takes = Flut5MarkList.sizes[kind];
@@ -59,6 +64,10 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
         } else if (takes == 5) {
           final d = numbers[at + 3];
           isAdded = _addWideMark(kind, x, y, size, d, width, faded);
+        } else if (takes == 7) {
+          final by = numbers[at + 3];
+          final cx = numbers[at + 4], cy = numbers[at + 5];
+          isAdded = _addTriangleFrame(x, y, size, by, cx, cy, width, faded);
         } else {
           final c = numbers[at + 3], d = numbers[at + 4];
           isAdded = kind == Flut5MarkList.cardFrame
@@ -254,6 +263,126 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
       colors[vertex++] = color;
     }
     _vertexCount = end;
+    return true;
+  }
+
+  // The sides of a triangle all move out by the same when it grows around the
+  // middle of the circle in it, which is as far from each of them.
+
+  static double _innerX = 0, _innerY = 0, _innerRadius = 0;
+
+  static void _findInnerCircle(
+    double ax,
+    double ay,
+    double bx,
+    double by,
+    double cx,
+    double cy,
+  ) {
+    final abX = bx - ax, abY = by - ay, acX = cx - ax, acY = cy - ay;
+    final bcX = cx - bx, bcY = cy - by;
+    final sideA = math.sqrt(bcX * bcX + bcY * bcY);
+    final sideB = math.sqrt(acX * acX + acY * acY);
+    final sideC = math.sqrt(abX * abX + abY * abY);
+    final around = sideA + sideB + sideC;
+    _innerX = (sideA * ax + sideB * bx + sideC * cx) / around;
+    _innerY = (sideA * ay + sideB * by + sideC * cy) / around;
+    _innerRadius = (abX * acY - abY * acX).abs() / around;
+  }
+
+  /// Adds what [_addTriangle] adds: three triangles around the middle of the
+  /// circle in it, as one strip.
+  bool _writeTriangle(
+    double ax,
+    double ay,
+    double bx,
+    double by,
+    double cx,
+    double cy,
+    int color,
+  ) {
+    _findInnerCircle(ax, ay, bx, by, cx, cy);
+    final x = _innerX, y = _innerY, fringe = 0.5 / _scale;
+    if (!(_innerRadius > fringe)) return false;
+    _reserve(7);
+    final positions = _positions, coordinates = _coordinates, colors = _colors;
+    final deep = _innerRadius * _scale, grown = 1 + fringe / _innerRadius;
+    final middleX = _xx * x + _xy * y + _dx, middleY = _yx * x + _yy * y + _dy;
+    final xx = _xx * grown, xy = _xy * grown, yx = _yx * grown;
+    final yy = _yy * grown;
+    final firstX = middleX + xx * (ax - x) + xy * (ay - y);
+    final firstY = middleY + yx * (ax - x) + yy * (ay - y);
+    // See [_high].
+    const away = -Flut5ShapeMesh._far - 16;
+    var vertex = _vertexCount, to = 2 * vertex;
+    if (vertex != _part.firstVertex || _followsCorners) {
+      positions[to] = positions[to - 2];
+      positions[to + 1] = positions[to - 1];
+      coordinates[to] = coordinates[to - 2];
+      coordinates[to + 1] = coordinates[to - 1];
+      colors[vertex] = colors[vertex - 1];
+      positions[to + 2] = firstX;
+      positions[to + 3] = firstY;
+      coordinates[to + 2] = -0.5;
+      coordinates[to + 3] = away;
+      colors[vertex + 1] = color;
+      vertex += 2;
+      to += 4;
+    }
+    positions[to] = firstX;
+    positions[to + 1] = firstY;
+    positions[to + 2] = middleX + xx * (bx - x) + xy * (by - y);
+    positions[to + 3] = middleY + yx * (bx - x) + yy * (by - y);
+    positions[to + 4] = middleX;
+    positions[to + 5] = middleY;
+    positions[to + 6] = middleX + xx * (cx - x) + xy * (cy - y);
+    positions[to + 7] = middleY + yx * (cx - x) + yy * (cy - y);
+    positions[to + 8] = firstX;
+    positions[to + 9] = firstY;
+    coordinates[to] = -0.5;
+    coordinates[to + 1] = away;
+    coordinates[to + 2] = -0.5;
+    coordinates[to + 3] = away;
+    coordinates[to + 4] = deep;
+    coordinates[to + 5] = away;
+    coordinates[to + 6] = -0.5;
+    coordinates[to + 7] = away;
+    coordinates[to + 8] = -0.5;
+    coordinates[to + 9] = away;
+    final end = vertex + 5;
+    while (vertex < end) {
+      colors[vertex++] = color;
+    }
+    _vertexCount = end;
+    return true;
+  }
+
+  bool _addTriangleFrame(
+    double ax,
+    double ay,
+    double bx,
+    double by,
+    double cx,
+    double cy,
+    double width,
+    int color,
+  ) {
+    _findInnerCircle(ax, ay, bx, by, cx, cy);
+    final radius = _innerRadius, reach = width / 2 + 0.5 / _scale;
+    if (!(radius > reach)) return false;
+    final outer = reach / radius, across = width * _scale + 0.5;
+    final high = Flut5ShapeMesh._high(across);
+    final edge = Flut5ShapeMesh._high(-0.5);
+    _turn(_innerX, _innerY, 1, 0);
+    _reserve(10);
+    _startStrip();
+    for (var i = 0; i <= 3; i++) {
+      final x = (i == 1 ? bx : (i == 2 ? cx : ax)) - _innerX;
+      final y = (i == 1 ? by : (i == 2 ? cy : ay)) - _innerY;
+      _corner(x + x * outer, y + y * outer, -0.5, high, color);
+      _corner(x - x * outer, y - y * outer, across, edge, color);
+    }
+    _endStrip();
     return true;
   }
 
