@@ -33,17 +33,24 @@ class MarksRenderItem(
       final kind = words[word], size = Flut5MarkList.sizes[kind];
       final x = numbers[at], y = numbers[at + 1];
       double farX = x, farY = y, reach = 0;
+      final isTurned = kind >= Flut5MarkList.turnedBox;
       if (kind == Flut5MarkList.dot || kind == Flut5MarkList.ring) {
         reach = numbers[at + 2];
+      } else if (isTurned) {
+        final sideX = numbers[at + 2], sideY = numbers[at + 3];
+        final halfHeight = numbers[at + 4];
+        reach = math.sqrt(
+          sideX * sideX + sideY * sideY + halfHeight * halfHeight,
+        );
       } else {
         farX = numbers[at + 2];
         farY = numbers[at + 3];
       }
       if (kind == Flut5MarkList.ring) {
         reach += numbers[at + 3] / 2;
-      } else if (size == 5) {
-        // Square ends reach as far as their corners.
-        reach = numbers[at + 4] * math.sqrt1_2;
+      } else if (size == 6 || size == 5 && kind < Flut5MarkList.card) {
+        // Square ends and sharp corners reach this far.
+        reach += numbers[at + size - 1] * math.sqrt1_2;
       }
       left = math.min(left, math.min(x, farX) - reach);
       top = math.min(top, math.min(y, farY) - reach);
@@ -76,6 +83,38 @@ class MarksRenderItem(
             stroke
               ..color = color
               ..strokeWidth = numbers[at + 3],
+          );
+        case Flut5MarkList.card || Flut5MarkList.cardFrame:
+          canvas.drawRRect(
+            RRect.fromLTRBR(
+              a,
+              b,
+              c,
+              numbers[at + 3],
+              Radius.circular(numbers[at + 4]),
+            ),
+            kind == Flut5MarkList.card
+                ? (fill..color = color)
+                : (stroke
+                    ..color = color
+                    ..strokeWidth = numbers[at + 5]),
+          );
+        case Flut5MarkList.turnedBox || Flut5MarkList.turnedFrame:
+          final sideY = numbers[at + 3];
+          final down = numbers[at + 4] / math.sqrt(c * c + sideY * sideY);
+          final downX = -sideY * down, downY = c * down;
+          canvas.drawPath(
+            Path()
+              ..moveTo(a - c - downX, b - sideY - downY)
+              ..lineTo(a + c - downX, b + sideY - downY)
+              ..lineTo(a + c + downX, b + sideY + downY)
+              ..lineTo(a - c + downX, b - sideY + downY)
+              ..close(),
+            kind == Flut5MarkList.turnedBox
+                ? (fill..color = color)
+                : (stroke
+                    ..color = color
+                    ..strokeWidth = numbers[at + 5]),
           );
         default:
           final d = numbers[at + 3];

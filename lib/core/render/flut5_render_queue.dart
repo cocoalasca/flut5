@@ -822,7 +822,10 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
-    if (_foldHasLinear || !_isMark(fill, stroke)) return false;
+    if (!_isMark(fill, stroke)) return false;
+    if (_foldHasLinear) {
+      return _markTurnedRect(x, y, width, height, fill, stroke, weight);
+    }
     // What is left inside the outline.
     final pixel = 1 / pixelRatio;
     final least = stroke == 0 ? pixel : pixel * 1.001 + math.max(weight, pixel);
@@ -849,6 +852,75 @@ class Flut5RenderQueue() {
         weight,
         stroke,
       );
+    }
+    return true;
+  }
+
+  bool _markTurnedRect(
+    double x,
+    double y,
+    double width,
+    double height,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
+    final scale = _foldScale, pixel = 1 / pixelRatio, outline = weight * scale;
+    final least = stroke == 0
+        ? pixel
+        : pixel * 1.001 + math.max(outline, pixel);
+    if (!(width * scale >= least && height * scale >= least) ||
+        !((width + height) * scale * pixelRatio <= _longestLine) ||
+        stroke != 0 && !(outline > 0)) {
+      return false;
+    }
+    final halfWidth = width / 2, halfHeight = height * scale / 2;
+    final middleX = x + halfWidth, middleY = y + height / 2;
+    final px = _foldX(middleX, middleY), py = _foldY(middleX, middleY);
+    if ((px + py) * 0 != 0) return false;
+    final sideX = _foldA * halfWidth, sideY = _foldB * halfWidth;
+    _startMark();
+    _noteFill(fill, stroke);
+    const box = Flut5MarkList.turnedBox, frame = Flut5MarkList.turnedFrame;
+    if (fill != 0) _marks.addFive(box, px, py, sideX, sideY, halfHeight, 0, fill);
+    if (stroke != 0) {
+      _marks.addFive(frame, px, py, sideX, sideY, halfHeight, outline, stroke);
+    }
+    return true;
+  }
+
+  /// A rect whose corners are all rounded by [radius].
+  bool markCard(
+    double x,
+    double y,
+    double width,
+    double height,
+    double radius,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
+    if (_foldHasLinear || !_isMark(fill, stroke)) return false;
+    radius = math.min(radius, math.min(width, height) / 2);
+    final pixel = 1 / pixelRatio;
+    // How round the outline still is on its inner side.
+    final inner = stroke == 0 ? radius : radius - math.max(weight, pixel) / 2;
+    if (!(inner >= pixel * 1.001 && radius <= _largestMark * pixel) ||
+        !((width + height) * pixelRatio <= _longestLine) ||
+        stroke != 0 && !(weight > 0)) {
+      return false;
+    }
+    final left = x + _foldDx, top = y + _foldDy;
+    if ((left + top) * 0 != 0) return false;
+    final right = left + width, bottom = top + height;
+    _startMark();
+    _noteFill(fill, stroke);
+    const card = Flut5MarkList.card, frame = Flut5MarkList.cardFrame;
+    if (fill != 0) {
+      _marks.addFive(card, left, top, right, bottom, radius, 0, fill);
+    }
+    if (stroke != 0) {
+      _marks.addFive(frame, left, top, right, bottom, radius, weight, stroke);
     }
     return true;
   }
@@ -913,13 +985,25 @@ class Flut5RenderQueue() {
       _fillRun.addCircle(a, b, c);
     } else {
       final d = marks.lastNumber(3);
-      if (marks.lastKind == Flut5MarkList.box) {
-        _fillRun.addRect(a, b, c, d, 1, 0, 0, 0);
-      } else {
-        _fillRun.addOther(
-          EllipseRenderItem(Rect.fromLTRB(a, b, c, d), fill, null),
-          c - a + d - b,
-        );
+      switch (marks.lastKind) {
+        case Flut5MarkList.box:
+          _fillRun.addRect(a, b, c, d, 1, 0, 0, 0);
+        case Flut5MarkList.turnedBox:
+          final halfWidth = math.sqrt(c * c + d * d), high = marks.lastNumber(4);
+          final cos = c / halfWidth, sin = d / halfWidth;
+          _fillRun.addRect(-halfWidth, -high, halfWidth, high, cos, sin, a, b);
+        case Flut5MarkList.card:
+          final radius = Radius.circular(marks.lastNumber(4));
+          final card = RRect.fromLTRBR(a, b, c, d, radius);
+          _fillRun.addOther(
+            RectRenderItem(Rect.zero, card, fill, null),
+            c - a + d - b,
+          );
+        default:
+          _fillRun.addOther(
+            EllipseRenderItem(Rect.fromLTRB(a, b, c, d), fill, null),
+            c - a + d - b,
+          );
       }
     }
     marks.removeLast();

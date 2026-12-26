@@ -375,6 +375,8 @@ class Flut5ShapeMesh({
           y,
           halfWidth,
           halfHeight,
+          1,
+          0,
           _lastStrokeWidth,
           _lastStrokeColor,
         );
@@ -403,23 +405,53 @@ class Flut5ShapeMesh({
     final x = card.left + halfWidth, y = card.top + halfHeight;
     if (paint.style == PaintingStyle.fill) {
       return _takesFill(paint) &&
-          _startDisc(radius) &&
-          _addRoundBox(
-            x,
-            y,
-            halfWidth - radius,
-            halfHeight - radius,
-            radius,
-            1,
-            0,
-            _lastFillColor,
-          );
+          _addFilledCard(x, y, halfWidth, halfHeight, radius, _lastFillColor);
     }
-    if (!_takesStroke(paint)) return false;
-    final width = _lastStrokeWidth, reach = radius + width / 2;
+    return _takesStroke(paint) &&
+        _addCardOutline(
+          x,
+          y,
+          halfWidth,
+          halfHeight,
+          radius,
+          _lastStrokeWidth,
+          _lastStrokeColor,
+        );
+  }
+
+  bool _addFilledCard(
+    double x,
+    double y,
+    double halfWidth,
+    double halfHeight,
+    double radius,
+    int color,
+  ) =>
+      _startDisc(radius) &&
+      _addRoundBox(
+        x,
+        y,
+        halfWidth - radius,
+        halfHeight - radius,
+        radius,
+        1,
+        0,
+        color,
+      );
+
+  bool _addCardOutline(
+    double x,
+    double y,
+    double halfWidth,
+    double halfHeight,
+    double radius,
+    double width,
+    int color,
+  ) {
+    final reach = radius + width / 2;
     if (width * _scale > _widestRing || reach * _scale > _largestRing) {
       _traceCard(x, y, halfWidth, halfHeight, radius, reach: reach);
-      return _addOutline(width / 2, _lastStrokeColor);
+      return _addOutline(width / 2, color);
     }
     // The middle has to be clear of the outline.
     if (!((reach - width) * _scale >= 1)) return false;
@@ -433,7 +465,7 @@ class Flut5ShapeMesh({
           reach,
           1,
           0,
-          _lastStrokeColor,
+          color,
         );
   }
 
@@ -539,6 +571,8 @@ class Flut5ShapeMesh({
     double y,
     double halfWidth,
     double halfHeight,
+    double cos,
+    double sin,
     double width,
     int color,
   ) {
@@ -553,7 +587,7 @@ class Flut5ShapeMesh({
         halfHeight * _scale > _longest) {
       return false;
     }
-    _turn(x, y, 1, 0);
+    _turn(x, y, cos, sin);
     _reserve(12);
     final across = width * _scale + 0.5, reach = half + fringe;
     _startStrip();

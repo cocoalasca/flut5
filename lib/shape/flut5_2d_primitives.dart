@@ -282,6 +282,25 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
           )) {
         return;
       }
+    } else if (tl != null &&
+        (tr ?? tl) == tl &&
+        (br ?? tl) == tl &&
+        (bl ?? tl) == tl &&
+        renderQueue.takesMarks) {
+      final fill = plainFillArgb, stroke = plainStrokeArgb;
+      if (_areMarkColors(fill, stroke) &&
+          renderQueue.markCard(
+            x,
+            y,
+            w,
+            h,
+            tl,
+            fill,
+            stroke,
+            plainStrokeWeight,
+          )) {
+        return;
+      }
     }
     final bounds = Rect.fromLTWH(x, y, w, h);
     final fill = _queuedFillForBounds(bounds);

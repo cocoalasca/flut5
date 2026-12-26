@@ -36,10 +36,23 @@ class Flut5MarkList() {
   /// The outline of an ellipse: left, top, right, bottom and width.
   static const int hoop = 8;
 
-  /// How many numbers each of them takes.
-  static const List<int> sizes = [3, 4, 5, 5, 5, 4, 5, 4, 5];
+  /// A filled rect with round corners: left, top, right, bottom and radius.
+  static const int card = 9;
 
-  static const int _mostNumbers = 5;
+  /// The outline of one: left, top, right, bottom, radius and width.
+  static const int cardFrame = 10;
+
+  /// A filled rect that is turned: x and y of its middle, the way from there to
+  /// the middle of its right side, and half its height.
+  static const int turnedBox = 11;
+
+  /// The outline of one with sharp corners: the same and the width.
+  static const int turnedFrame = 12;
+
+  /// How many numbers each of them takes.
+  static const List<int> sizes = [3, 4, 5, 5, 5, 4, 5, 4, 5, 5, 6, 5, 6];
+
+  static const int _mostNumbers = 6;
 
   /// Marks in one item. A mesh that is full is only drawn between two items.
   static const int _mostMarks = 8192;
@@ -141,6 +154,28 @@ class Flut5MarkList() {
     numbers[at + 3] = d;
     numbers[at + 4] = width;
     _number = at + 5;
+  }
+
+  /// Adds one of the kinds with five numbers, and a [width] if it is an outline.
+  void addFive(
+    int kind,
+    double a,
+    double b,
+    double c,
+    double d,
+    double e,
+    double width,
+    int color,
+  ) {
+    _start(kind, color);
+    final numbers = _numbers, at = _number, size = sizes[kind];
+    numbers[at] = a;
+    numbers[at + 1] = b;
+    numbers[at + 2] = c;
+    numbers[at + 3] = d;
+    numbers[at + 4] = e;
+    if (size == 6) numbers[at + 5] = width;
+    _number = at + size;
   }
 
   /// Adds one of the kinds with four numbers.

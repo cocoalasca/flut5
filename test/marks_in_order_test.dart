@@ -74,6 +74,43 @@ void main() {
         ..strokeWeight(1 + i % 3)
         ..ellipse(xOf(i), yOf(i), 12.3 + i % 5, 7.1 + i % 9);
     },
+    'cards': (e, i) {
+      i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
+      i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));
+      e
+        ..strokeWeight(0.3 + i % 9 / 2)
+        ..rect(xOf(i), yOf(i), 12.3 + i % 25, 7.1 + i % 9, 0.4 + i % 11 / 2);
+    },
+    'turned rects': (e, i) {
+      i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
+      i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));
+      e
+        ..strokeWeight(0.3 + i % 5 / 2)
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..rotate(i * 0.37)
+        ..scale(0.5 + i % 4 / 3)
+        ..rect(-6, -4, 12.3, 7.1 + i % 9)
+        ..pop();
+    },
+    // These share a path where they touch.
+    'a few cards and turned rects of one colour': (e, i) {
+      e
+        ..noStroke()
+        ..fill(HSVColor.fromAHSV(1, i * 37 % 360, 0.7, 0.9).toColor());
+      if (i.isEven) {
+        e.rect(xOf(i), yOf(i), 9.3, 7.3, 2);
+        if (i % 90 == 0) e.rect(xOf(i) + 7.3, yOf(i), 9.3, 7.3, 2);
+      } else {
+        e
+          ..push()
+          ..translate(xOf(i), yOf(i))
+          ..rotate(i * 0.3)
+          ..rect(0, 0, 9.3, 7.3);
+        if (i % 45 == 0) e.rect(9.3, 0, 7.3, 7.3);
+        e.pop();
+      }
+    },
     'ends of lines': (e, i) => e
       ..stroke(colorOf(i % 200))
       ..strokeWeight(0.2 + i % 7)
@@ -187,7 +224,13 @@ void main() {
       expect(sketch.marksInLastFrame, greaterThan(0));
       Flut5ShapeMesh.debugIsUsed = false;
       final plain = await _Sketch(sketch.draw).frame();
-      expect(_worst(apart, plain), lessThanOrEqualTo(1));
+      // The corners of a turned rect come from its middle. That rounds them
+      // another way, which moves an edge pixel here and there.
+      final turns = scene.key.contains('turned');
+      expect(
+        _worst(apart, plain, strays: turns ? 400 : 0),
+        lessThanOrEqualTo(turns ? 16 : 1),
+      );
     });
   }
 

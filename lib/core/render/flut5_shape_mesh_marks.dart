@@ -36,9 +36,17 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
       } else if (kind == Flut5MarkList.oval) {
         isAdded = _addOvalMark(x, y, size, numbers[at + 3], color);
         at += 4;
+      } else if (kind == Flut5MarkList.card ||
+          kind == Flut5MarkList.turnedBox) {
+        final c = numbers[at + 3], d = numbers[at + 4];
+        isAdded = kind == Flut5MarkList.card
+            ? _addCardMark(x, y, size, c, d, 0, color)
+            : _addTurnedMark(x, y, size, c, d, 0, color);
+        at += 5;
       } else {
         final isRing = kind == Flut5MarkList.ring;
-        var width = numbers[isRing ? at + 3 : at + 4], faded = color;
+        final takes = Flut5MarkList.sizes[kind];
+        var width = numbers[at + takes - 1], faded = color;
         final pixels = width * _scale;
         if (pixels < Flut5ShapeMesh._thinnest) {
           // See [_takesStroke].
@@ -46,10 +54,18 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
           faded = alpha << 24 | color & 0xFFFFFF;
           width = Flut5ShapeMesh._thinnest / _scale * (1 + 1e-12);
         }
-        isAdded = isRing
-            ? _addRing(x, y, size, width, faded)
-            : _addWideMark(kind, x, y, size, numbers[at + 3], width, faded);
-        at += isRing ? 4 : 5;
+        if (isRing) {
+          isAdded = _addRing(x, y, size, width, faded);
+        } else if (takes == 5) {
+          final d = numbers[at + 3];
+          isAdded = _addWideMark(kind, x, y, size, d, width, faded);
+        } else {
+          final c = numbers[at + 3], d = numbers[at + 4];
+          isAdded = kind == Flut5MarkList.cardFrame
+              ? _addCardMark(x, y, size, c, d, width, faded)
+              : _addTurnedMark(x, y, size, c, d, width, faded);
+        }
+        at += takes;
       }
       if (!isAdded) return 0;
       if (kind == lastKind && color == lastColor && size == lastSize) {
@@ -259,6 +275,42 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
         );
   }
 
+  /// Adds a rect with round corners, or its outline if it has a [width].
+  bool _addCardMark(
+    double left,
+    double top,
+    double right,
+    double bottom,
+    double radius,
+    double width,
+    int color,
+  ) {
+    final x = (left + right) / 2, y = (top + bottom) / 2;
+    final halfWidth = (right - left) / 2, halfHeight = (bottom - top) / 2;
+    // They are rounded: a radius of half a side may be a little more than that.
+    radius = math.min(radius, math.min(halfWidth, halfHeight));
+    return width == 0
+        ? _addFilledCard(x, y, halfWidth, halfHeight, radius, color)
+        : _addCardOutline(x, y, halfWidth, halfHeight, radius, width, color);
+  }
+
+  /// Adds a turned rect, or its outline if it has a [width].
+  bool _addTurnedMark(
+    double x,
+    double y,
+    double sideX,
+    double sideY,
+    double halfHeight,
+    double width,
+    int color,
+  ) {
+    final halfWidth = math.sqrt(sideX * sideX + sideY * sideY);
+    final cos = sideX / halfWidth, sin = sideY / halfWidth;
+    return width == 0
+        ? _writeBox(x, y, halfWidth, halfHeight, cos, sin, color)
+        : _addFrame(x, y, halfWidth, halfHeight, cos, sin, width, color);
+  }
+
   /// Adds a mark of one of the kinds with four numbers and a [width].
   bool _addWideMark(
     int kind,
@@ -275,6 +327,8 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
         (b + d) / 2,
         (c - a) / 2,
         (d - b) / 2,
+        1,
+        0,
         width,
         color,
       );
