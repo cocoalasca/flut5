@@ -16,6 +16,7 @@ import 'dart:ui' as ui;
 import 'package:flut5/core/render/flut5_mesh_paints.dart';
 import 'package:flut5/core/render/flut5_mesh_replay.dart';
 import 'package:flut5/core/render/flut5_shape_mesh.dart';
+import 'package:flut5/core/render/flut5_traced_path.dart';
 import 'package:flut5/flut5.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -108,15 +109,23 @@ class _CountingItem() extends Flut5RenderItem {
   void execute(Canvas canvas) => timesDrawn++;
 }
 
-({int worst, double mean}) _compare(Uint8List a, Uint8List b) {
+({int worst, double mean, int pixelsOff}) _compare(
+  Uint8List a,
+  Uint8List b, {
+  int tolerance = 255,
+}) {
   expect(a.length, b.length);
-  var worst = 0, sum = 0;
+  var worst = 0, sum = 0, pixelsOff = 0, lastOff = -1;
   for (var i = 0; i < a.length; i++) {
     final off = (a[i] - b[i]).abs();
     sum += off;
     worst = math.max(worst, off);
+    if (off > tolerance && i ~/ 4 != lastOff) {
+      lastOff = i ~/ 4;
+      pixelsOff++;
+    }
   }
-  return (worst: worst, mean: sum / a.length);
+  return (worst: worst, mean: sum / a.length, pixelsOff: pixelsOff);
 }
 
 /// How far a channel of an edge pixel may be off what the shape gives by
@@ -126,17 +135,28 @@ class _CountingItem() extends Flut5RenderItem {
 /// are to the truth takes a browser to see.
 const int _edgeTolerance = 110;
 
+/// Joins and ends lie at every angle, and that renderer is further off there.
+/// It also leaves out a pixel now and then where triangles meet: 'An outline has
+/// no gaps' checks that nothing is missing there.
+const int _joinTolerance = 160;
+const int _mostJoinPixelsOff = 2;
+
 Future<void> _expectSamePicture(
   _Scene scene, {
   double pixelRatio = 2,
   double meanTolerance = 1,
+  int edgeTolerance = _edgeTolerance,
+  int mostPixelsOff = 0,
   String? reason,
 }) async {
   final off = _compare(
     await _draw(scene, meshes: true, pixelRatio: pixelRatio),
     await _draw(scene, meshes: false, pixelRatio: pixelRatio),
+    tolerance: edgeTolerance,
   );
-  expect(off.worst, lessThanOrEqualTo(_edgeTolerance), reason: reason);
+  if (off.pixelsOff > mostPixelsOff) {
+    expect(off.worst, lessThanOrEqualTo(edgeTolerance), reason: reason);
+  }
   expect(off.mean, lessThanOrEqualTo(meanTolerance), reason: reason);
 }
 
@@ -151,15 +171,37 @@ void _grid(void Function(int i, double x, double y) drawAt) {
   }
 }
 
-Float32List _corners(int count, double turn, double x, double y) {
+/// The corners of a polygon. With a [depth] below 1 it is a star.
+Float32List _corners(
+  int count,
+  double turn,
+  double x,
+  double y, {
+  double depth = 1,
+}) {
   final corners = Float32List(2 * count);
   for (var i = 0; i < count; i++) {
     final angle = turn + i * 2 * math.pi / count;
-    corners[2 * i] = x + 12 * math.cos(angle);
-    corners[2 * i + 1] = y + 12 * math.sin(angle);
+    final reach = i.isEven ? 12 : 12 * depth;
+    corners[2 * i] = x + reach * math.cos(angle);
+    corners[2 * i + 1] = y + reach * math.sin(angle);
   }
   return corners;
 }
+
+/// Something no mesh can take.
+void _blurredCircle(Flut5Engine e, double x, double y) {
+  e.blur(2);
+  e.circle(x, y, 20);
+  e.noBlur();
+}
+
+/// An open line that turns by less than a right angle at each corner.
+Flut5TracedPath _bentLine(int i, double x, double y) => Flut5TracedPath()
+  ..moveTo(x - 13, y - 4)
+  ..lineTo(x - 5, y + 4 * math.sin(i * 0.3))
+  ..lineTo(x + 4, y - 4 * math.sin(i * 0.5))
+  ..lineTo(x + 13, y + 3);
 
 Future<void> _loadFont() async {
   final bytes = await File('agent_assets/Gambarino-Regular.otf').readAsBytes();
@@ -354,6 +396,69 @@ void main() {
           e.pop();
         });
       },
+      'arcs of every kind': (e) {
+        _grid((i, x, y) {
+          e.fill(_colorOf(i));
+          i % 4 == 0 ? e.noStroke() : e.stroke(_colorOf(i + 5));
+          e.strokeWeight(0.8 + i % 5);
+          e.strokeCap(StrokeCap.values[i % 3]);
+          final mode = ArcMode.values[i % ArcMode.values.length];
+          e.arc(x, y, 26, 14.0 + i % 13, i * 0.3, 0.4 + i % 11 * 0.5, mode);
+        });
+      },
+      'stars': (e) {
+        _grid((i, x, y) {
+          e.fill(_colorOf(i));
+          i.isEven ? e.noStroke() : e.stroke(_colorOf(i + 5));
+          e.strokeWeight(1 + i % 3);
+          e.strokeJoin(StrokeJoin.values[i % 3]);
+          final corners = _corners(10, i * 0.3, x, y, depth: 0.5);
+          e.beginShape();
+          for (var at = 0; at < corners.length; at += 2) {
+            e.vertex(corners[at], corners[at + 1]);
+          }
+          e.endShape(close: true);
+        });
+      },
+      'open lines with every join': (e) {
+        e.noFill();
+        _grid((i, x, y) {
+          e.stroke(_colorOf(i));
+          e.strokeWeight(1 + i % 4 * 0.7);
+          e.strokeJoin(StrokeJoin.values[i % 3]);
+          e.strokeCap(StrokeCap.values[i ~/ 3 % 3]);
+          e.beginShape();
+          for (var corner = 0; corner < 6; corner++) {
+            e.vertex(x - 12 + corner * 5, y + math.sin(i + corner * 1.8) * 11);
+          }
+          e.endShape();
+        });
+      },
+      'curves': (e) {
+        _grid((i, x, y) {
+          i.isEven ? e.noFill() : e.fill(_colorOf(i));
+          e.stroke(_colorOf(i + 5));
+          e.strokeWeight(1 + i % 3);
+          final bend = 14 * math.sin(i.toDouble());
+          e.beginShape();
+          e.vertex(x - 13, y);
+          e.quadraticVertex(x + bend, y - 15, x + 13, y);
+          if (i.isOdd) e.quadraticVertex(x + bend, y + 15, x - 13, y);
+          e.endShape(close: i.isOdd);
+        });
+      },
+      'small figures of one colour': (e) {
+        e.noStroke();
+        _grid((i, x, y) {
+          e.push();
+          e.translate(x, y);
+          e.rotate(i * 0.3);
+          e.fill(_colorOf(i));
+          e.ellipse(0, 0, 22, 11);
+          e.triangle(-8, 0, -17, -6, -17, 6);
+          e.pop();
+        });
+      },
       'translucent shapes on top of each other': (e) {
         for (var i = 0; i < 60; i++) {
           e.fill(_colorOf(i, alpha: 0.35));
@@ -364,6 +469,12 @@ void main() {
         }
       },
     };
+    const withJoins = {
+      'arcs of every kind',
+      'stars',
+      'open lines with every join',
+      'curves',
+    };
     for (final MapEntry(key: kind, value: scene) in kinds.entries) {
       test(kind, () async {
         expect(_calls(scene), contains(#drawVertices));
@@ -371,12 +482,146 @@ void main() {
           await _expectSamePicture(
             scene,
             pixelRatio: pixelRatio,
+            edgeTolerance: withJoins.contains(kind)
+                ? _joinTolerance
+                : _edgeTolerance,
+            mostPixelsOff: withJoins.contains(kind) ? _mostJoinPixelsOff : 0,
             reason: '$pixelRatio pixels per unit',
           );
         }
       });
     }
   });
+
+  // Checked on the triangles themselves: the renderer of these tests rounds
+  // where they meet, and may leave out a pixel there that a GPU doesn't.
+  group('An outline has no gaps:', () {
+    final random = math.Random(7);
+    Paint outline(int i) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1 + i % 9 * 0.8
+      ..strokeJoin = StrokeJoin.values[i % 3]
+      ..strokeCap = StrokeCap.values[i ~/ 3 % 3];
+
+    /// Points along the line from [from] to [to], up to nearly half the width of
+    /// [paint] beside it.
+    List<Offset> besideLine(Offset from, Offset to, Paint paint) {
+      final along = to - from;
+      final across = Offset(-along.dy, along.dx) / along.distance;
+      return [
+        for (var k = 0; k < 60; k++)
+          from +
+              along * random.nextDouble() +
+              across * ((random.nextDouble() - 0.5) * 0.98 * paint.strokeWidth),
+      ];
+    }
+
+    Flut5ShapeMesh newMesh() =>
+        Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 2.625);
+
+    void expectCovered(Flut5ShapeMesh mesh, List<Offset> points, String shape) {
+      final corners = mesh.positions;
+      double side(int a, int b, Offset point) {
+        final x = corners[2 * a], y = corners[2 * a + 1];
+        return (corners[2 * b] - x) * (point.dy - y) -
+            (corners[2 * b + 1] - y) * (point.dx - x);
+      }
+
+      bool isCovered(Offset point) {
+        for (var i = 0; i + 2 < mesh.vertexCount; i++) {
+          final a = side(i, i + 1, point), b = side(i + 1, i + 2, point);
+          final c = side(i + 2, i, point);
+          if (a == 0 && b == 0 && c == 0) continue;
+          if (a >= 0 && b >= 0 && c >= 0 || a <= 0 && b <= 0 && c <= 0) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      for (final point in points) {
+        expect(isCovered(point), isTrue, reason: '$shape at $point');
+      }
+    }
+
+    test('stars', () {
+      for (var i = 0; i < 200; i++) {
+        final mesh = newMesh(), paint = outline(i);
+        final corners = _corners(10, i * 0.3, 50, 50, depth: 0.2 + i % 8 * 0.1);
+        expect(mesh.addPolygon(corners, paint), isTrue, reason: '$i');
+        Offset corner(int k) =>
+            Offset(corners[2 * (k % 10)], corners[2 * (k % 10) + 1]);
+        for (var k = 0; k < 10; k++) {
+          final points = besideLine(corner(k), corner(k + 1), paint);
+          expectCovered(mesh, points, 'star $i');
+        }
+      }
+    });
+
+    test('open lines', () {
+      for (var i = 0; i < 200; i++) {
+        final mesh = newMesh(), paint = outline(i);
+        final corners = [
+          for (var k = 0; k < 6; k++)
+            Offset(
+              40 + random.nextDouble() * 30,
+              40 + random.nextDouble() * 30,
+            ),
+        ];
+        final path = Flut5TracedPath()..moveTo(corners[0].dx, corners[0].dy);
+        for (final corner in corners.skip(1)) {
+          path.lineTo(corner.dx, corner.dy);
+        }
+        expect(mesh.addPath(path, paint), isTrue, reason: '$i');
+        for (var k = 0; k < 5; k++) {
+          final points = besideLine(corners[k], corners[k + 1], paint);
+          expectCovered(mesh, points, 'line $i');
+        }
+      }
+    });
+
+    test('pies', () {
+      const middle = Offset(50, 50);
+      for (var i = 0; i < 200; i++) {
+        final mesh = newMesh(), paint = outline(i);
+        final start = i * 0.3, sweep = 0.4 + i % 11 * 0.5;
+        const wide = 13.0;
+        final high = 7.0 + i % 7;
+        final rect = Rect.fromCenter(
+          center: middle,
+          width: 2 * wide,
+          height: 2 * high,
+        );
+        expect(mesh.addArc(rect, start, sweep, true, paint), isTrue);
+        Offset rim(double angle) =>
+            middle + Offset(wide * math.cos(angle), high * math.sin(angle));
+        final points = [
+          ...besideLine(middle, rim(start), paint),
+          ...besideLine(middle, rim(start + sweep), paint),
+        ];
+        for (var k = 0; k < 400; k++) {
+          final angle = start + sweep * random.nextDouble();
+          final out = Offset(high * math.cos(angle), wide * math.sin(angle));
+          final far = (random.nextDouble() - 0.5) * 0.96 * paint.strokeWidth;
+          points.add(rim(angle) + out / out.distance * far);
+        }
+        expectCovered(mesh, points, 'pie $i');
+      }
+    });
+  });
+
+  test(
+    'An outlined pie of a full turn keeps the lines to its middle',
+    () async {
+      void scene(Flut5Engine e) {
+        e.fill(Colors.amber);
+        e.strokeWeight(3);
+        e.arc(100, 100, 80, 60, 0.4, 0.4 + 2 * math.pi, ArcMode.pie);
+      }
+
+      await _expectSamePicture(scene);
+    },
+  );
 
   // Where two triangles of a shape overlap, a translucent one gets too dark.
   group('A mesh paints no pixel of a shape twice:', () {
@@ -428,6 +673,32 @@ void main() {
       'outlined polygons': (mesh, i, x, y) => mesh.addPolygon(
         _corners(3 + i % 6, i * 0.3, x, y),
         outline(widths[i % 4]),
+      ),
+      'pies': (mesh, i, x, y) => mesh.addArc(
+        Rect.fromCenter(center: Offset(x, y), width: 24, height: 13 + i * 0.2),
+        i * 0.3,
+        0.5 + i * 0.11,
+        true,
+        fill,
+      ),
+      'open arcs': (mesh, i, x, y) => mesh.addArc(
+        Rect.fromCenter(center: Offset(x, y), width: 24, height: 21),
+        i * 0.3,
+        0.5 + i * 0.09,
+        false,
+        outline(widths[i % 5])..strokeCap = StrokeCap.values[i % 3],
+      ),
+      'stars': (mesh, i, x, y) =>
+          mesh.addPolygon(_corners(10, i * 0.3, x, y, depth: 0.6), fill),
+      'outlined stars': (mesh, i, x, y) => mesh.addPolygon(
+        _corners(10, i * 0.3, x, y, depth: 0.7),
+        outline(widths[i % 3])..strokeJoin = StrokeJoin.values[i % 3],
+      ),
+      'bent lines': (mesh, i, x, y) => mesh.addPath(
+        _bentLine(i, x, y),
+        outline(widths[i % 5])
+          ..strokeJoin = StrokeJoin.values[i % 3]
+          ..strokeCap = StrokeCap.values[i ~/ 3 % 3],
       ),
       'lines': (mesh, i, x, y) => mesh.addLine(
         x - 6 * math.cos(i * 0.3),
@@ -524,13 +795,13 @@ void main() {
       expect(calls, isNot(contains(#drawVertices)));
     });
 
-    test('arcs, clips, backgrounds and gradient text end it', () {
+    test('blurred shapes, clips, backgrounds and gradient text end it', () {
       final others = <String, _Scene>{
         'gradient text': (e) {
           e.fill(const LinearGradient(colors: [Colors.red, Colors.blue]));
           e.text('between', 20, 45);
         },
-        'arc': (e) => e.arc(100, 50, 60, 20, 0, 2),
+        'blurred circle': (e) => _blurredCircle(e, 100, 50),
         'background': (e) => e.background(const Color(0x40FFFFFF)),
         'clip': (e) => e.clipRect(0, 0, 200, 200),
       };
@@ -860,7 +1131,7 @@ void main() {
       for (var i = 0; i < count; i++) {
         e.fill(_colorOf(i));
         e.circle(20.0 + i, 50, 20);
-        if (i % apart == apart - 1) e.arc(100, 50, 60, 20, 0, 2);
+        if (i % apart == apart - 1) _blurredCircle(e, 100, 50);
       }
     }
 
@@ -875,7 +1146,7 @@ void main() {
             e.noStroke();
             e.fill(_colorOf(i + others));
             i % 3 == 0
-                ? e.arc(150.0 + i, 40, 30, 30, 0, 2)
+                ? _blurredCircle(e, 150.0 + i, 40)
                 : e.circle(150.0 + i, 60, 20);
             goBackToStyle();
           }

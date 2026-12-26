@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_shape_mesh.dart';
 import 'flut5_shape_render_item.dart';
 
 class ArcRenderItem(
@@ -18,4 +19,8 @@ class ArcRenderItem(
   @override
   void draw(Canvas canvas, Paint paint) =>
       canvas.drawArc(rect, start, sweepAngle, useCenter, paint);
+
+  @override
+  bool addShapeTo(Flut5ShapeMesh mesh, Paint paint) =>
+      mesh.addArc(rect, start, sweepAngle, useCenter, paint);
 }

@@ -5,8 +5,12 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 
 import 'flut5_mesh_canvas.dart';
+import 'flut5_mesh_contour.dart';
 import 'flut5_mesh_paints.dart';
 import 'flut5_shaders.dart';
+import 'flut5_traced_path.dart';
+
+part 'flut5_shape_mesh_contours.dart';
 
 /// Simple shapes of any colours, in the order they are drawn, as one mesh of
 /// triangles that takes a single canvas call.
@@ -390,18 +394,21 @@ class Flut5ShapeMesh({
   }
 
   /// Adds the polygon with these [corners], `x, y` pairs, filled or outlined
-  /// as [paint] says. It has to be convex.
+  /// as [paint] says.
   bool addPolygon(Float32List corners, Paint paint) {
     _ownEdges++;
     if (paint.style == PaintingStyle.fill) {
-      return _takesFill(paint) &&
+      if (!_takesFill(paint)) return false;
+      if (_tracePolygon(corners) && _addArea(_lastFillColor)) return true;
+    } else {
+      if (!_takesStroke(paint)) return false;
+      if (paint.strokeJoin == StrokeJoin.miter &&
           _tracePolygon(corners) &&
-          _addArea(_lastFillColor);
+          _addOutline(paint.strokeWidth / 2, _lastStrokeColor)) {
+        return true;
+      }
     }
-    return paint.strokeJoin == StrokeJoin.miter &&
-        _takesStroke(paint) &&
-        _tracePolygon(corners) &&
-        _addOutline(paint.strokeWidth / 2, _lastStrokeColor);
+    return _addAnyPolygon(corners, paint);
   }
 
   // ── Straight edges ────────────────────────────────────────────────────
@@ -888,7 +895,7 @@ class Flut5ShapeMesh({
     int color,
   ) {
     _traceEllipse(x, y, radiusX, radiusY);
-    return _addArea(color);
+    return _addArea(color, bendsGently: true);
   }
 
   /// Adds what is between two ellipses, one larger and one smaller by [half]
@@ -1088,8 +1095,9 @@ class Flut5ShapeMesh({
   }
 
   /// Adds what is between two contours, moved outwards by [moveA] and [moveB]
-  /// to where the edge is [distanceA] and [distanceB] pixels away.
-  void _addBand(
+  /// to where the edge is [distanceA] and [distanceB] pixels away. Returns where
+  /// its corners start, by turns on [a] and [b].
+  int _addBand(
     Float64List a,
     double moveA,
     double distanceA,
@@ -1123,8 +1131,10 @@ class Flut5ShapeMesh({
       colors[vertex + 1] = color;
       vertex += 2;
     }
+    final first = _vertexCount;
     _vertexCount = vertex;
     _endStrip();
+    return first;
   }
 
   /// The corner that comes [i]th when a strip goes from one side of a polygon
@@ -1132,25 +1142,29 @@ class Flut5ShapeMesh({
   static int _acrossFrom(int i, int count) =>
       i.isOdd ? (i + 1) >> 1 : (count - (i >> 1)) % count;
 
-  /// Adds the inside of the contour.
-  bool _addArea(int color) {
+  /// Adds the inside of the contour. [bendsGently] if nowhere on it a circle
+  /// that follows it has a radius below half a pixel.
+  bool _addArea(int color, {bool bendsGently = false}) {
     final fringe = 0.5 / _scale;
-    if (!_canShrink(fringe)) return false;
+    if (!bendsGently && !_canShrink(fringe)) return false;
     final count = _contourLength, contour = _contour;
     _turn(0, 0, 1, 0);
     _reserve(3 * count + 6);
-    _addBand(contour, fringe, -0.5, contour, -fringe, 0.5, color);
+    final band = _addBand(contour, fringe, -0.5, contour, -fringe, 0.5, color);
     _startStrip();
-    for (var i = 0; i < count; i++) {
-      final at = 4 * _acrossFrom(i, count);
-      _corner(
-        contour[at] - fringe * contour[at + 2],
-        contour[at + 1] - fringe * contour[at + 3],
-        _far,
-        _high(0.5),
-        color,
-      );
+    final positions = _positions, coordinates = _coordinates, colors = _colors;
+    final inside = _high(0.5);
+    var vertex = _vertexCount;
+    for (var i = 0; i < count; i++, vertex++) {
+      // The inner side of the band has the same corners.
+      final from = 2 * (band + 2 * _acrossFrom(i, count) + 1), at = 2 * vertex;
+      positions[at] = positions[from];
+      positions[at + 1] = positions[from + 1];
+      coordinates[at] = _far;
+      coordinates[at + 1] = inside;
+      colors[vertex] = color;
     }
+    _vertexCount = vertex;
     _endStrip();
     return true;
   }

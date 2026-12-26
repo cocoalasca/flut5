@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/flut5_console.dart';
 import '../core/render/flut5_render_queue.dart';
+import '../core/render/flut5_traced_path.dart';
 import 'flut5_stroke.dart';
 import 'flut5_fill.dart';
 
@@ -249,12 +250,13 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
 
   /// Reused for every shape the render queue copies into a batch, so a frame
   /// of `beginShape`/`endShape` calls builds no [Path] objects of its own.
-  final Path _scratchPath = Path();
+  final Path _scratchPath = Flut5TracedPath.create();
 
   /// The path to build the current shape into: the scratch path when the
   /// queue will only copy from it, a pooled queue path when the queue keeps it.
   Path _shapePath(Paint? fill, Paint? stroke) =>
-      (!kIsWasm && renderQueue.mergesShapePath(fill, stroke))
+      ((!kIsWasm || _scratchPath is Flut5TracedPath) &&
+          renderQueue.mergesShapePath(fill, stroke))
       ? (_scratchPath..reset())
       : renderQueue.takeBatchPath();
 

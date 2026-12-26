@@ -1,0 +1,672 @@
+part of 'flut5_shape_mesh.dart';
+
+/// Shapes with any contour: arcs, custom shapes and lines with many corners.
+///
+/// What is filled has a band along its edge, half a device pixel to either
+/// side, and triangles inside. An outline is a strip with a pair of corners
+/// wherever it bends. Shapes whose parts would lie over each other are left to
+/// the canvas, unless their colour hides that.
+extension Flut5MeshContours on Flut5ShapeMesh {
+  static final Flut5MeshContour _followed = Flut5MeshContour();
+
+  /// How far straight pieces may be from a curve, in device pixels.
+  static const double _tolerance = 1 / 32;
+
+  /// Points closer than this to the one before, in device pixels, say nothing
+  /// about the shape.
+  static const double _apart = 1 / 64;
+
+  /// Outlines of contours that lie over themselves may be drawn in a colour
+  /// that looks the same twice.
+  bool get _strokeHidesItself =>
+      _lastStrokeColor >>> 24 == 0xFF && _lastStrokeMode == BlendMode.srcOver;
+  bool get _fillHidesItself =>
+      _lastFillColor >>> 24 == 0xFF && _lastFillMode == BlendMode.srcOver;
+
+  Flut5MeshContour _startContour(double reach) => _followed
+    ..start()
+    ..tolerance = _tolerance / _scale
+    ..reach = reach;
+
+  /// Adds a piece of the ellipse in [rect] from the angle [start] on, filled or
+  /// outlined as [paint] says. With [useCenter] it is a slice of a pie.
+  bool addArc(
+    Rect rect,
+    double start,
+    double sweep,
+    bool useCenter,
+    Paint paint,
+  ) {
+    final isFilled = paint.style == PaintingStyle.fill;
+    if (sweep.abs() >= 2 * math.pi) {
+      // Outlined, a pie still has the lines to its middle.
+      return (isFilled || !useCenter) && addEllipse(rect, paint);
+    }
+    _ownEdges++;
+    if (!(isFilled ? _takesFill(paint) : _takesStroke(paint))) return false;
+    final radiusX = rect.width / 2, radiusY = rect.height / 2;
+    if (!(radiusX * _scale >= 1 && radiusY * _scale >= 1) ||
+        !(math.max(radiusX, radiusY) * _scale <=
+            Flut5ShapeMesh._largestCurve)) {
+      return false;
+    }
+    final x = rect.left + radiusX, y = rect.top + radiusY;
+    final contour = _startContour(isFilled ? 0 : paint.strokeWidth / 2);
+    if (useCenter) contour.add(x, y);
+    contour
+      ..addArc(x, y, radiusX, radiusY, start, sweep)
+      ..isClosed = useCenter || isFilled;
+    return isFilled ? _fillContour() : _outlineContour(paint);
+  }
+
+  /// Adds the polygon with these [corners], `x, y` pairs, whatever its form.
+  bool _addAnyPolygon(Float32List corners, Paint paint) {
+    final isFilled = paint.style == PaintingStyle.fill;
+    if (!(isFilled ? _takesFill(paint) : _takesStroke(paint))) return false;
+    final contour = _startContour(0);
+    for (var i = 0; i + 1 < corners.length; i += 2) {
+      contour.add(corners[i], corners[i + 1]);
+    }
+    contour.isClosed = true;
+    return isFilled ? _fillContour() : _outlineContour(paint);
+  }
+
+  /// Adds the contours of [path], filled or outlined as [paint] says.
+  bool addPath(Flut5TracedPath path, Paint paint) {
+    _ownEdges++;
+    final isFilled = paint.style == PaintingStyle.fill;
+    if (!(isFilled ? _takesFill(paint) : _takesStroke(paint))) return false;
+    final half = isFilled ? 0.0 : paint.strokeWidth / 2;
+    // What the contours have to keep clear of each other.
+    final reach = isFilled ? 0.5 / _scale : 4 * half + 0.5 / _scale;
+    if (!path.canTrace(
+          apart: isFilled || !_strokeHidesItself ? 2 * reach : null,
+        ) &&
+        !(isFilled &&
+            _fillHidesItself &&
+            path.canTrace(apart: null) &&
+            path.crossesClearly)) {
+      return false;
+    }
+    return path.trace(
+      _startContour(half),
+      (contour, isClosed) {
+        contour.isClosed = isFilled || isClosed;
+        return isFilled ? _fillContour() : _outlineContour(paint);
+      },
+      takeOval: (oval, a, b, dx, dy) {
+        // The width of an outline doesn't scale along.
+        if (!isFilled && (a * a + b * b - 1).abs() > 1e-9) return false;
+        enter(a, b, dx, dy);
+        final isTaken = addEllipse(oval, paint);
+        leave();
+        return isTaken;
+      },
+    );
+  }
+
+  // ── Filled ────────────────────────────────────────────────────────────
+
+  static Float64List _outer = Float64List(2 * 64);
+  static Float64List _inner = Float64List(2 * 64);
+
+  bool _fillContour() {
+    final contour = _followed, fringe = 0.5 / _scale;
+    if (!contour.measure(_apart / _scale) || contour.count < 3) {
+      // A line or a dot has nothing inside.
+      return contour.count < 3;
+    }
+    if (contour.count <= Flut5ShapeMesh._mostContourPoints &&
+        contour.traceConvex(_contour)) {
+      _traced = null;
+      _contourLength = contour.count;
+      if (_addArea(_lastFillColor)) return true;
+    }
+    if (!contour.windsOnce()) return false;
+    final count = contour.count;
+    if (2 * count > _outer.length) {
+      _outer = Float64List(4 * count);
+      _inner = Float64List(4 * count);
+    }
+    final outer = _outer, inner = _inner;
+    if (!contour.move(fringe, outer) || !contour.move(-fringe, inner)) {
+      return false;
+    }
+    final points = contour.points, way = contour.way;
+    var sharpCorners = 0;
+    contour.startPolygon();
+    for (var i = 0; i < count; i++) {
+      final x = inner[2 * i], y = inner[2 * i + 1];
+      final side = contour.sharpSide(i);
+      if (side != 0) sharpCorners++;
+      if (side < 0 && x == points[2 * i] && y == points[2 * i + 1]) {
+        final before = i == 0 ? count - 1 : i - 1, far = fringe * way;
+        contour
+          ..addCorner(
+            x - far * contour.directionY(before),
+            y + far * contour.directionX(before),
+          )
+          ..addCorner(x, y)
+          ..addCorner(
+            x - far * contour.directionY(i),
+            y + far * contour.directionX(i),
+          );
+      } else {
+        contour.addCorner(x, y);
+      }
+    }
+    if (!contour.cut()) return false;
+    _turn(0, 0, 1, 0);
+    _reserve(2 * count + 4 * sharpCorners + 4 + 5 * contour.triangleCount);
+    _addEdge(sharpCorners > 0);
+    _addTriangles();
+    return true;
+  }
+
+  /// Adds the band along the edge of the contour, between the copies of it in
+  /// [_outer] and [_inner].
+  void _addEdge(bool hasSharpCorners) {
+    final contour = _followed, count = contour.count, points = contour.points;
+    final outer = _outer, inner = _inner, color = _lastFillColor;
+    final far = 0.5 / _scale * contour.way;
+    final outside = Flut5ShapeMesh._high(-0.5);
+    final inside = Flut5ShapeMesh._high(0.5);
+    const away = Flut5ShapeMesh._far;
+    _startStrip();
+    for (var i = 0; i <= count; i++) {
+      final at = i == count ? 0 : i;
+      final x = points[2 * at], y = points[2 * at + 1];
+      final outerX = outer[2 * at], outerY = outer[2 * at + 1];
+      final innerX = inner[2 * at], innerY = inner[2 * at + 1];
+      final side = hasSharpCorners ? contour.sharpSide(at) : 0;
+      final before = at == 0 ? count - 1 : at - 1;
+      if (side > 0 && outerX == x && outerY == y) {
+        _corner(
+          x + far * contour.directionY(before),
+          y - far * contour.directionX(before),
+          away,
+          outside,
+          color,
+        );
+        _corner(innerX, innerY, away, inside, color);
+        if (i == count) break;
+        _corner(x, y, away, outside, color);
+        _corner(innerX, innerY, away, inside, color);
+        _corner(
+          x + far * contour.directionY(at),
+          y - far * contour.directionX(at),
+          away,
+          outside,
+          color,
+        );
+        _corner(innerX, innerY, away, inside, color);
+      } else if (side < 0 && innerX == x && innerY == y) {
+        _corner(outerX, outerY, away, outside, color);
+        _corner(
+          x - far * contour.directionY(before),
+          y + far * contour.directionX(before),
+          away,
+          inside,
+          color,
+        );
+        if (i == count) break;
+        _corner(outerX, outerY, away, outside, color);
+        _corner(x, y, away, inside, color);
+        _corner(outerX, outerY, away, outside, color);
+        _corner(
+          x - far * contour.directionY(at),
+          y + far * contour.directionX(at),
+          away,
+          inside,
+          color,
+        );
+      } else {
+        _corner(outerX, outerY, away, outside, color);
+        _corner(innerX, innerY, away, inside, color);
+      }
+    }
+    _endStrip();
+  }
+
+  /// Adds the triangles inside, as strips where they are next to each other.
+  void _addTriangles() {
+    final contour = _followed, triangles = contour.triangles;
+    final end = 3 * contour.triangleCount;
+    if (end == 0) return;
+    var last = -1, beforeLast = -1;
+    for (var at = 0; at < end; at += 3) {
+      final a = triangles[at], b = triangles[at + 1], c = triangles[at + 2];
+      final int corner;
+      if (last == a) {
+        corner = beforeLast == b ? c : (beforeLast == c ? b : -1);
+      } else if (last == b) {
+        corner = beforeLast == a ? c : (beforeLast == c ? a : -1);
+      } else if (last == c) {
+        corner = beforeLast == a ? b : (beforeLast == b ? a : -1);
+      } else {
+        corner = -1;
+      }
+      if (corner >= 0) {
+        _addInside(corner);
+        beforeLast = last;
+        last = corner;
+        continue;
+      }
+      if (last >= 0) _endStrip();
+      // First the corner that the next triangle doesn't have.
+      var first = a, second = b, third = c;
+      if (at + 3 < end) {
+        final d = triangles[at + 3], e = triangles[at + 4];
+        final f = triangles[at + 5];
+        if (a == d || a == e || a == f) {
+          if (b == d || b == e || b == f) {
+            first = c;
+            second = a;
+            third = b;
+          } else {
+            first = b;
+            second = a;
+          }
+        }
+      }
+      _startStrip();
+      _addInside(first);
+      _addInside(second);
+      _addInside(third);
+      beforeLast = second;
+      last = third;
+    }
+    _endStrip();
+  }
+
+  void _addInside(int corner) {
+    final polygon = _followed.polygon;
+    _corner(
+      polygon[2 * corner],
+      polygon[2 * corner + 1],
+      Flut5ShapeMesh._far,
+      Flut5ShapeMesh._high(0.5),
+      _lastFillColor,
+    );
+  }
+
+  // ── Outlined ──────────────────────────────────────────────────────────
+  //
+  // The two coordinates of a corner are its distances to the two sides of the
+  // line. Only at an end one of them is the distance to that instead.
+
+  static Uint8List _kinds = Uint8List(64);
+  static Float64List _shares = Float64List(64);
+
+  /// What an outline has at a point. Both sides meet in one corner each.
+  static const int _isBend = 0;
+
+  /// The inner sides meet, and the outer ones have a join between them.
+  static const int _isJoin = 1;
+
+  /// The line lies over itself on the inner side.
+  static const int _isFold = 2;
+
+  bool _outlineContour(Paint paint) {
+    final contour = _followed, color = _lastStrokeColor;
+    final half = paint.strokeWidth / 2;
+    if (!(2 * half * _scale >= Flut5ShapeMesh._thinnest)) return false;
+    if (!contour.measure(_apart / _scale)) return false;
+    final count = contour.count, isClosed = contour.isClosed;
+    final cap = paint.strokeCap;
+    if (count == 2) {
+      final points = contour.points;
+      return !isClosed &&
+          _addLine(
+            points[0],
+            points[1],
+            points[2],
+            points[3],
+            half,
+            cap,
+            color,
+          );
+    }
+    final reach = half + 0.5 / _scale;
+    final hidesItself = _strokeHidesItself;
+    final pieces = _sortJoins(reach, paint.strokeJoin, cap, hidesItself);
+    if (pieces == null) return false;
+    if (!hidesItself && contour.comesBack(2 * reach)) return false;
+    _wide = 2 * half * _scale + 0.5;
+    _turn(0, 0, 1, 0);
+    _reserve(2 * count + pieces);
+    if (isClosed) {
+      _startStrip();
+      _findJointPair(0, reach, arrives: false);
+      _addPair();
+      for (var i = 1; i < count; i++) {
+        _addJoint(i, half, paint.strokeJoin, goesOn: true);
+      }
+      _addJoint(0, half, paint.strokeJoin, goesOn: false);
+      return true;
+    }
+    _addEnd(half, cap, isFirst: true);
+    _startStrip();
+    _addPair();
+    if (_kinds[1] != _isBend) {
+      _addJoint(1, half, paint.strokeJoin, goesOn: true);
+    }
+    for (var i = 2; i < count - 1; i++) {
+      _addJoint(i, half, paint.strokeJoin, goesOn: true);
+    }
+    _endStrip();
+    _addEnd(half, cap, isFirst: false);
+    return true;
+  }
+
+  /// Finds out what the outline has at each point. Returns how many corners
+  /// more than two per point it takes at most, or `null` if the line would lie
+  /// over itself and may not.
+  int? _sortJoins(
+    double reach,
+    StrokeJoin join,
+    StrokeCap cap,
+    bool mayOverlap,
+  ) {
+    final contour = _followed, count = contour.count;
+    if (count > _kinds.length) {
+      _kinds = Uint8List(2 * count);
+      _shares = Float64List(2 * count);
+    }
+    contour.findWays();
+    final kinds = _kinds, shares = _shares, isClosed = contour.isClosed;
+    final first = isClosed ? 0 : 1, last = isClosed ? count : count - 1;
+    // A bend this slight has no join that shows.
+    final slight = 4 * _tolerance / (reach * _scale);
+    var pieces = 64 + 4 * _roundPieces(math.pi, reach);
+    shares[0] = 0;
+    shares[count - 1] = 0;
+    for (var i = first; i < last; i++) {
+      final ax = contour.arrivalX(i), ay = contour.arrivalY(i);
+      final bx = contour.leaveX(i), by = contour.leaveY(i);
+      final cross = ax * by - ay * bx, open = 1 + ax * bx + ay * by;
+      if (open < 1e-6) {
+        // It goes back the way it came.
+        if (!mayOverlap) return null;
+        kinds[i] = _isFold;
+        shares[i] = 0;
+        pieces += 22 + 2 * _roundPieces(math.pi, reach);
+        continue;
+      }
+      // How much of the edges beside it the inner corner takes.
+      shares[i] = cross / open * reach;
+      final cut = 1 - math.sqrt(open / 2);
+      if (cut < slight ||
+          (join == StrokeJoin.miter && open >= Flut5ShapeMesh._sharpest)) {
+        kinds[i] = _isBend;
+      } else {
+        kinds[i] = _isJoin;
+        pieces += 16 + 2 * _roundPieces(math.pi, reach);
+      }
+    }
+    // The edges have to be long enough for the inner corners.
+    final atEnds = cap == StrokeCap.round ? 0.0 : 0.5 / _scale;
+    for (var i = 0; i < contour.edgeCount; i++) {
+      final next = i + 1 == count ? 0 : i + 1;
+      final a = shares[i], b = shares[next];
+      var needed = a * b > 0 ? (a + b).abs() : math.max(a.abs(), b.abs());
+      if (!isClosed && (i == 0 || next == count - 1)) {
+        needed += i == 0 && next == count - 1 ? 2 * atEnds : atEnds;
+        if (contour.lengthOf(i) < atEnds) return null;
+      }
+      if (needed <= contour.lengthOf(i)) continue;
+      if (!mayOverlap) return null;
+      for (final point in [i, next]) {
+        if (shares[point] == 0 || kinds[point] == _isFold) continue;
+        kinds[point] = _isFold;
+        shares[point] = 0;
+        pieces += 22 + 2 * _roundPieces(math.pi, reach);
+      }
+    }
+    return pieces;
+  }
+
+  /// How many straight pieces a turn by [angle] with this [radius] takes.
+  int _roundPieces(double angle, double radius) => math.max(
+    1,
+    (angle * math.sqrt(radius * _scale / (8 * _tolerance))).ceil(),
+  );
+
+  // Where the two sides of the line are at some point of it.
+  static double _leftX = 0;
+  static double _leftY = 0;
+  static double _rightX = 0;
+  static double _rightY = 0;
+
+  /// Finds the corners on both sides of ([x], [y]), at a right angle to the
+  /// direction ([alongX], [alongY]).
+  void _findPair(
+    double x,
+    double y,
+    double alongX,
+    double alongY,
+    double reach,
+  ) {
+    _leftX = x - reach * alongY;
+    _leftY = y + reach * alongX;
+    _rightX = x + reach * alongY;
+    _rightY = y - reach * alongX;
+  }
+
+  /// Finds the corners at point [i] on both sides of the edge that [arrives]
+  /// there, or of the one that leaves.
+  void _findJointPair(int i, double reach, {required bool arrives}) {
+    final contour = _followed, kind = _kinds[i];
+    final x = contour.points[2 * i], y = contour.points[2 * i + 1];
+    final ax = contour.arrivalX(i), ay = contour.arrivalY(i);
+    final bx = contour.leaveX(i), by = contour.leaveY(i);
+    _findPair(x, y, arrives ? ax : bx, arrives ? ay : by, reach);
+    if (kind == _isFold) return;
+    final far = reach / (1 + ax * bx + ay * by);
+    final meetX = far * (ay + by), meetY = far * (ax + bx);
+    // At a join only the inner side goes to where the edges meet.
+    if (kind == _isBend || _shares[i] > 0) {
+      _leftX = x - meetX;
+      _leftY = y + meetY;
+    }
+    if (kind == _isBend || _shares[i] < 0) {
+      _rightX = x + meetX;
+      _rightY = y - meetY;
+    }
+  }
+
+  void _addLeft() => _corner(
+    _leftX,
+    _leftY,
+    -0.5,
+    Flut5ShapeMesh._high(_wide),
+    _lastStrokeColor,
+  );
+
+  void _addRight() => _corner(
+    _rightX,
+    _rightY,
+    _wide,
+    Flut5ShapeMesh._high(-0.5),
+    _lastStrokeColor,
+  );
+
+  void _addPair() {
+    _addLeft();
+    _addRight();
+  }
+
+  /// How far a corner on one side is from the other one, in device pixels.
+  static double _wide = 0;
+
+  void _addJoint(int i, double half, StrokeJoin join, {required bool goesOn}) {
+    final reach = half + 0.5 / _scale;
+    if (_kinds[i] == _isBend) {
+      _findJointPair(i, reach, arrives: true);
+      _addPair();
+      if (!goesOn) _endStrip();
+      return;
+    }
+    // What leads up to the first point after an end is there already.
+    if (i != 1 || _followed.isClosed) {
+      _findJointPair(i, reach, arrives: true);
+      _addPair();
+    }
+    _endStrip();
+    _addJoin(i, half, join);
+    if (!goesOn) return;
+    _startStrip();
+    _findJointPair(i, reach, arrives: false);
+    _addPair();
+  }
+
+  /// Fills the gap on the outer side of a corner, with [join] in it.
+  void _addJoin(int i, double half, StrokeJoin join) {
+    final contour = _followed, color = _lastStrokeColor;
+    final fringe = 0.5 / _scale, reach = half + fringe;
+    final x = contour.points[2 * i], y = contour.points[2 * i + 1];
+    final ax = contour.arrivalX(i), ay = contour.arrivalY(i);
+    final bx = contour.leaveX(i), by = contour.leaveY(i);
+    final cross = ax * by - ay * bx, dot = ax * bx + ay * by, open = 1 + dot;
+    // Away from the turn, at a right angle to each edge.
+    final side = cross > 0 ? 1.0 : -1.0;
+    final fromX = side * ay, fromY = -side * ax;
+    final toX = side * by, toY = -side * bx;
+    final deep = half * _scale, wide = 2 * deep + 0.5;
+    void addMiddle(double depth) =>
+        _corner(x, y, depth, Flut5ShapeMesh._high(depth), color);
+    void addRim(double rimX, double rimY) =>
+        _corner(x + rimX, y + rimY, wide, Flut5ShapeMesh._high(-0.5), color);
+    if (_kinds[i] == _isFold) {
+      // The middle may lie a hair beside the straight ends of both edges.
+      for (final (awayX, awayY) in [(fromX, fromY), (toX, toY)]) {
+        _startStrip();
+        addRim(reach * awayX, reach * awayY);
+        addMiddle(deep);
+        addRim(-reach * awayX, -reach * awayY);
+        _endStrip();
+      }
+    }
+    if (_kinds[i] == _isJoin) {
+      // Up to the corner of the inner sides.
+      final far = reach / open;
+      _startStrip();
+      addRim(reach * fromX, reach * fromY);
+      addMiddle(deep);
+      _corner(
+        x - side * far * (ay + by),
+        y + side * far * (ax + bx),
+        -0.5,
+        Flut5ShapeMesh._high(wide),
+        color,
+      );
+      addRim(reach * toX, reach * toY);
+      _endStrip();
+    }
+    _startStrip();
+    addRim(reach * fromX, reach * fromY);
+    addMiddle(deep);
+    if (join == StrokeJoin.round) {
+      final angle = math.atan2(cross.abs(), dot);
+      final pieces = _roundPieces(angle, reach);
+      for (var piece = 1; piece < pieces; piece++) {
+        final turn = side * angle * piece / pieces;
+        final cos = reach * math.cos(turn), sin = reach * math.sin(turn);
+        addRim(fromX * cos - fromY * sin, fromX * sin + fromY * cos);
+        addMiddle(deep);
+      }
+    } else if (join == StrokeJoin.miter && open >= Flut5ShapeMesh._sharpest) {
+      final far = reach / open;
+      addRim(far * (fromX + toX), far * (fromY + toY));
+      addMiddle(deep);
+    } else {
+      // Cut off from the corner of one edge to that of the other.
+      final flat = math.sqrt(math.max(0, open / 2));
+      final outX = flat > 1e-3 ? (fromX + toX) / (2 * flat) : ax;
+      final outY = flat > 1e-3 ? (fromY + toY) / (2 * flat) : ay;
+      final far = fringe / (1 + fromX * outX + fromY * outY);
+      addRim(
+        half * fromX + far * (fromX + outX),
+        half * fromY + far * (fromY + outY),
+      );
+      addMiddle(deep * flat);
+      addRim(half * toX + far * (toX + outX), half * toY + far * (toY + outY));
+      addMiddle(deep);
+    }
+    addRim(reach * toX, reach * toY);
+    _endStrip();
+  }
+
+  /// Adds an end of the line, and what lies between it and the next point.
+  /// Leaves the sides of the line at that point in [_leftX] and the others.
+  void _addEnd(double half, StrokeCap cap, {required bool isFirst}) {
+    final contour = _followed, color = _lastStrokeColor;
+    final i = isFirst ? 0 : contour.count - 1;
+    final fringe = 0.5 / _scale, reach = half + fringe, deep = half * _scale;
+    final x = contour.points[2 * i], y = contour.points[2 * i + 1];
+    final alongX = isFirst ? contour.leaveX(i) : contour.arrivalX(i);
+    final alongY = isFirst ? contour.leaveY(i) : contour.arrivalY(i);
+    // Out of the line, and across it.
+    final side = isFirst ? -1.0 : 1.0;
+    final outX = side * alongX, outY = side * alongY;
+    final acrossX = -outY, acrossY = outX;
+    const away = Flut5ShapeMesh._far;
+    final outside = Flut5ShapeMesh._high(-0.5);
+    final far = switch (cap) {
+      StrokeCap.butt => fringe,
+      StrokeCap.round => 0.0,
+      StrokeCap.square => half + fringe,
+    };
+    final near = cap == StrokeCap.round ? 0.0 : far - 2 * fringe;
+    final middleX = x + near * outX, middleY = y + near * outY;
+    if (cap == StrokeCap.round) {
+      final pieces = _roundPieces(math.pi, reach);
+      _startStrip();
+      for (var piece = 0; piece <= pieces; piece++) {
+        if (piece > 0) _corner(x, y, away, Flut5ShapeMesh._high(deep), color);
+        // At both ends exactly where the sides of the line start.
+        final angle = math.pi * piece / pieces;
+        final cos = piece == 0
+            ? reach
+            : (piece == pieces ? -reach : reach * math.cos(angle));
+        final sin = piece == 0 || piece == pieces
+            ? 0.0
+            : reach * math.sin(angle);
+        _corner(
+          x + cos * acrossX + sin * outX,
+          y + cos * acrossY + sin * outY,
+          away,
+          outside,
+          color,
+        );
+      }
+      _endStrip();
+    } else {
+      for (var way = -1.0; way <= 1; way += 2) {
+        final sideX = way * reach * acrossX, sideY = way * reach * acrossY;
+        final farX = x + far * outX, farY = y + far * outY;
+        _startStrip();
+        _corner(farX + sideX, farY + sideY, -0.5, outside, color);
+        _corner(farX, farY, -0.5, Flut5ShapeMesh._high(deep), color);
+        _corner(middleX + sideX, middleY + sideY, 0.5, outside, color);
+        _corner(middleX, middleY, 0.5, Flut5ShapeMesh._high(deep), color);
+        _endStrip();
+      }
+    }
+    // The middle is a corner there, so it has to be one here as well.
+    final next = isFirst ? 1 : i - 1;
+    void findNext() => _findJointPair(next, reach, arrives: isFirst);
+    void findSides() => _findPair(middleX, middleY, alongX, alongY, reach);
+    _startStrip();
+    findSides();
+    _addLeft();
+    findNext();
+    _addLeft();
+    _corner(middleX, middleY, deep, Flut5ShapeMesh._high(deep), color);
+    _addRight();
+    findSides();
+    _addRight();
+    _endStrip();
+    findNext();
+  }
+}

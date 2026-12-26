@@ -213,8 +213,8 @@ class _TrailSketch({
   }
 }
 
-class _ArcSketch() extends Flut5Sketch {
-  bool drawsArc = true;
+class _BlurredSketch() extends Flut5Sketch {
+  bool drawsBlurred = true;
 
   @override
   void setup() => noLoop();
@@ -223,7 +223,10 @@ class _ArcSketch() extends Flut5Sketch {
   void draw() {
     background(const Color.fromARGB(30, 20, 30, 60));
     circle(40, 40, 20);
-    if (drawsArc) arc(80, 50, 40, 40, 0, 2);
+    if (!drawsBlurred) return;
+    blur(2);
+    circle(80, 50, 40);
+    noBlur();
   }
 }
 
@@ -495,7 +498,7 @@ void main() {
     setView(tester);
     final surface = _FlutterSurface();
     Flut5TrailSurface.debugClaim = surface.claim;
-    final sketch = _ArcSketch();
+    final sketch = _BlurredSketch();
     await _show(tester, [sketch]);
     await tester.pump();
     for (var frame = 0; frame < 70; frame++) {
@@ -503,7 +506,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(surface.isClaimed, isFalse);
     }
-    sketch.drawsArc = false;
+    sketch.drawsBlurred = false;
     for (var frame = 0; frame < 70; frame++) {
       sketch.redraw();
       await tester.pump(const Duration(milliseconds: 16));

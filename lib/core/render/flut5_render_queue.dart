@@ -26,6 +26,7 @@ import 'flut5_render_item.dart';
 import 'flut5_shaders.dart';
 import 'flut5_shape_mesh.dart';
 import 'flut5_soft_fill.dart';
+import 'flut5_traced_path.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
@@ -774,18 +775,20 @@ class Flut5RenderQueue() {
     // Flutter 3.50's EnginePath.reset() calls collect() immediately, freeing
     // native SkwasmPath handles while skwasm.worker.js may still be rasterizing
     // the previous frame concurrently. Fresh Path() instances defer collection
-    // safely to FrameArena at end-of-frame.
-    if (kIsWasm) return Path();
+    // safely to FrameArena at end-of-frame. A traced path takes care of that.
+    if (kIsWasm && !Flut5ShapeMesh.isUsed) return Path();
     if (_batchPathsInUse < _batchPaths.length) {
       return _batchPaths[_batchPathsInUse++]..reset();
     }
-    final path = Path();
+    final path = Flut5TracedPath.create();
     _batchPaths.add(path);
     _batchPathsInUse++;
     return path;
   }
 
-  Path _takeTransformPath() => kIsWasm ? Path() : (_transformPath..reset());
+  Path _takeTransformPath() => kIsWasm && !Flut5ShapeMesh.isUsed
+      ? Path()
+      : (_transformPath..reset());
 
   /// Hands every path taken this frame back for the next one.
   void _releaseBatchPaths() {
@@ -856,7 +859,7 @@ class Flut5RenderQueue() {
   int _scaledStrokeCount = 0;
   static const int _scaledStrokeCap = 256;
   // addPath consumes these synchronously. Only the destination path is queued.
-  final Path _transformPath = Path();
+  final Path _transformPath = Flut5TracedPath.create();
   final Float64List _transformMatrix = Float64List.fromList([
     1,
     0,
@@ -2615,7 +2618,18 @@ class Flut5RenderQueue() {
     if (_foldHasLinear) {
       if (fill == null && stroke == null) return;
       final path = _beginTurnedShape(fill, stroke, rect);
-      Flut5TurnedOutline.addOval(path, rect, _foldA, _foldB, _foldDx, _foldDy);
+      if (path is Flut5TracedPath) {
+        path.addTurnedOval(rect, _foldA, _foldB, _foldDx, _foldDy);
+      } else {
+        Flut5TurnedOutline.addOval(
+          path,
+          rect,
+          _foldA,
+          _foldB,
+          _foldDx,
+          _foldDy,
+        );
+      }
       _pendingShapeHasContent = true;
       return;
     }
@@ -2818,7 +2832,7 @@ class Flut5RenderQueue() {
     }
     final off = _hasFoldOffset ? Offset(_foldDx, _foldDy) : Offset.zero;
     if (_clipRecordingPath != null) {
-      _clipRecordingPath!.addPath(path, off);
+      _clipRecordingPath!.addPath(Flut5TracedPath.realOf(path), off);
       return;
     }
     if (fill == null && stroke == null) return;
@@ -5375,6 +5389,7 @@ class Flut5RenderQueue() {
     _flushImages();
     final opening = _pendingShapePath == null;
     final path = _pendingShapePath ??= _takeBatchPath();
+    if (opening && path is Flut5TracedPath) path.isKeptApart = apart;
     if (_webBatching && stroke == null) _growPathBox(opening, bounds);
     _pendingShapeFill = fill;
     _pendingShapeStroke = stroke;
@@ -5693,12 +5708,12 @@ class Flut5RenderQueue() {
     if (merges) {
       if (_pendingShapeTracked && _fillRun.anyMerging(_landsOnUnwoundShape)) {
         final path = _takeBatchPath();
-        _fillRun.mergeInto(path);
+        _mergeFillRunInto(path);
         _items.add(PathRenderItem(path, fill, null));
       } else {
         _addCircleRunToPath();
         _addRectRunToPath();
-        _fillRun.mergeInto(_pendingShapePath ??= _takeBatchPath());
+        _mergeFillRunInto(_pendingShapePath ??= _takeBatchPath());
       }
     }
     _fillRun.queueOn(_items, fill, _takeBatchPath);
@@ -5712,6 +5727,12 @@ class Flut5RenderQueue() {
       _lastLooseRects = _items.last;
       _lastLooseRectsFill = fill;
     }
+  }
+
+  void _mergeFillRunInto(Path path) {
+    final isOnlyRun = path is Flut5TracedPath && path.isEmpty;
+    _fillRun.mergeInto(path);
+    if (isOnlyRun) path.crossesClearly = _fillRun.crossesClearly;
   }
 
   // ── Circles among the point batches (Skia) ────────────────────────────

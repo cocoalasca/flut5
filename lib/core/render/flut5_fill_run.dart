@@ -4,9 +4,11 @@ import 'dart:ui' show PointMode;
 
 import 'package:flutter/widgets.dart';
 
+import 'flut5_chain_finder.dart';
 import 'flut5_edge_index.dart';
 import 'flut5_render_item.dart';
 import 'flut5_shape_mesh.dart';
+import 'flut5_traced_path.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_arc_render_item.dart';
 import 'items/flut5_circle_render_item.dart';
@@ -160,11 +162,6 @@ class Flut5FillRun() {
   int _mergingOthers = 0;
   int _mergingPolygons = 0;
 
-  /// So many shapes in a row, each lying on one of the two before it, are a
-  /// chain, such as a brush stroke or a ribbon. Shapes scattered at random
-  /// don't line up like that.
-  static const int _shortestChain = 6;
-
   /// When three quarters of this many shapes belong to a structure, the whole
   /// run is one and the rest needn't be looked at.
   static const int _structureSample = 128;
@@ -175,7 +172,7 @@ class Flut5FillRun() {
   double _polygonSideSum = 0;
 
   final Flut5EdgeIndex _edges = Flut5EdgeIndex();
-  final _ChainFinder _chain = _ChainFinder();
+  final Flut5ChainFinder _chain = Flut5ChainFinder();
 
   // ── Filling the run ───────────────────────────────────────────────────
 
@@ -202,6 +199,7 @@ class Flut5FillRun() {
     _mergingRects = 0;
     _mergingOthers = 0;
     _mergingPolygons = 0;
+    _mergedToSave = false;
   }
 
   /// Keeps a circle of a [radius] above 0.
@@ -445,6 +443,72 @@ class Flut5FillRun() {
     _mergingCircles = _circleCount;
     _merges = _noMarks(_merges, _rectCount + _others.length + _polygonCount);
     _mergeAll();
+    _mergedToSave = true;
+    return true;
+  }
+
+  /// Whether all shapes were picked out to save time, not because some of them
+  /// have to share a path.
+  bool _mergedToSave = false;
+
+  /// So few shapes are compared each with all others.
+  static const int _mostCompared = 24;
+  static final Float64List _comparedBoxes = Float64List(3 * _mostCompared);
+  Uint8List _structureMarks = Uint8List(_mostCompared);
+
+  /// Whether the outlines of all shapes of the run only cross each other. Drawn
+  /// one by one, such shapes look just as they do in one path. Not so where two
+  /// share a stretch of a straight edge, or lie nearly on top of each other.
+  bool get crossesClearly {
+    if (!_mergedToSave) return false;
+    final firstOther = _rectCount;
+    final firstPolygon = firstOther + _others.length;
+    final count = firstPolygon + _polygonCount;
+    if (_circleCount + count > _mostCompared) {
+      if (_circlesMayMerge && _circleCount >= Flut5ChainFinder.shortest) {
+        return false;
+      }
+      _structureMarks = _noMarks(_structureMarks, count);
+      return count < 2 || _markStructures(_structureMarks, null) == 0;
+    }
+    _structureMarks = _noMarks(_structureMarks, count);
+    final sides = (_sideSum + _polygonSideSum) / (count * 2);
+    final edges = _edges..start(_structureMarks, count, sides);
+    var compared = 0;
+    for (var i = 0; i < _circleCount; i++) {
+      final at = i * _circleSize, radius = _circles[at + 2];
+      if (!_isClearOf(compared++, _circles[at], _circles[at + 1], radius)) {
+        return false;
+      }
+    }
+    for (var i = 0; i < count; i++) {
+      if (i < firstOther) {
+        _placeRect(i, edges);
+      } else if (i < firstPolygon) {
+        _placeOther(i, _others[i - firstOther], edges);
+      } else {
+        _placePolygon(i, i - firstPolygon, edges);
+      }
+      final half = math.min(_right - _left, _bottom - _top) / 2;
+      final x = (_left + _right) / 2, y = (_top + _bottom) / 2;
+      if (!_isClearOf(compared++, x, y, half)) return false;
+    }
+    return !edges.gaveUp && edges.finish(count) == 0;
+  }
+
+  /// Whether a shape around ([x], [y]), [half] as wide as its box at least,
+  /// crosses the outlines of the [compared] ones before it steeply if at all.
+  /// Two circles of one size meet at a quarter of a right angle or more then.
+  static bool _isClearOf(int compared, double x, double y, double half) {
+    final boxes = _comparedBoxes, end = 3 * compared;
+    for (var at = 0; at < end; at += 3) {
+      final dx = x - boxes[at], dy = y - boxes[at + 1];
+      final near = math.max(half, boxes[at + 2]) / 2;
+      if (dx * dx + dy * dy < near * near) return false;
+    }
+    boxes[end] = x;
+    boxes[end + 1] = y;
+    boxes[end + 2] = half;
     return true;
   }
 
@@ -513,7 +577,7 @@ class Flut5FillRun() {
   /// other; and those with a straight edge that touch [pathBox], the box of
   /// the shapes of the same paint that are in a path already.
   bool findStructures(Rect? pathBox) {
-    if (_circlesMayMerge && _circleCount >= _shortestChain) {
+    if (_circlesMayMerge && _circleCount >= Flut5ChainFinder.shortest) {
       _findCircleChains();
     }
     final count = _rectCount + _others.length + _polygonCount;
@@ -533,7 +597,7 @@ class Flut5FillRun() {
           (_circlesPileUp(i, i - 1) || (i > 1 && _circlesPileUp(i, i - 2)))) {
         continue;
       }
-      if (i - start >= _shortestChain) {
+      if (i - start >= Flut5ChainFinder.shortest) {
         for (var j = start; j < i; j++) {
           _circleMerges[j] = 1;
         }
@@ -563,10 +627,25 @@ class Flut5FillRun() {
     if (_polygonCount > _manyPolygons &&
         _polygonSideSum < _polygonCount * 2 * _tinySide) {
       _mergeAll();
+      _mergedToSave = _mergingCircles == 0;
       return;
     }
+    final found = _markStructures(_merges, pathBox);
+    if (found == null) return _mergeAll();
+    if (found == 0) return;
+    _mergingRects = _countMarks(0, rectCount);
+    _mergingOthers = _countMarks(rectCount, firstPolygon);
+    _mergingPolygons = _countMarks(firstPolygon, count);
+  }
+
+  /// Sets [marks] to 1 for every shape but the circles that belongs to a
+  /// structure, and returns how many do, or `null` if it's the whole run.
+  int? _markStructures(Uint8List marks, Rect? pathBox) {
+    final rectCount = _rectCount;
+    final firstPolygon = rectCount + _others.length;
+    final count = firstPolygon + _polygonCount;
     final sides = (_sideSum + _polygonSideSum) / (count * 2);
-    final edges = _edges..start(_merges, count, sides);
+    final edges = _edges..start(marks, count, sides);
     final chain = _chain..begin(0);
     for (var i = 0; i < count; i++) {
       if (i == rectCount || i == firstPolygon) {
@@ -590,15 +669,11 @@ class Flut5FillRun() {
       if (edges.gaveUp ||
           (i == _structureSample - 1 &&
               edges.found * 4 >= _structureSample * 3)) {
-        _mergeAll();
-        return;
+        return null;
       }
     }
     chain.end(count, edges);
-    if (edges.finish(count) == 0) return;
-    _mergingRects = _countMarks(0, rectCount);
-    _mergingOthers = _countMarks(rectCount, firstPolygon);
-    _mergingPolygons = _countMarks(firstPolygon, count);
+    return edges.finish(count);
   }
 
   /// Whether two rects lie side by side, flush at one end, with less than a
@@ -618,7 +693,7 @@ class Flut5FillRun() {
     final y =
         math.max(rects[one + top], rects[other + top]) -
         math.min(rects[one + bottom], rects[other + bottom]);
-    const reach = _ChainFinder.reach;
+    const reach = Flut5ChainFinder.reach;
     return (x < reach &&
             x > -reach &&
             y < -reach &&
@@ -649,10 +724,10 @@ class Flut5FillRun() {
   double _bottom = 0;
 
   bool _touches(Rect box) =>
-      _left < box.right + _ChainFinder.reach &&
-      _right > box.left - _ChainFinder.reach &&
-      _top < box.bottom + _ChainFinder.reach &&
-      _bottom > box.top - _ChainFinder.reach;
+      _left < box.right + Flut5ChainFinder.reach &&
+      _right > box.left - Flut5ChainFinder.reach &&
+      _top < box.bottom + Flut5ChainFinder.reach &&
+      _bottom > box.top - Flut5ChainFinder.reach;
 
   /// Works out the box of rect [i] and files its sides in [edges], if given.
   bool _placeRect(int i, [Flut5EdgeIndex? edges]) {
@@ -888,11 +963,15 @@ class Flut5FillRun() {
     final TurnedRenderItem(:shape, :a, :b, :dx, :dy) = item;
     switch (shape) {
       case EllipseRenderItem(:final rect):
-        Flut5TurnedOutline.addOval(path, rect, a, b, dx, dy);
+        if (path is Flut5TracedPath) {
+          path.addTurnedOval(rect, a, b, dx, dy);
+        } else {
+          Flut5TurnedOutline.addOval(path, rect, a, b, dx, dy);
+        }
       case RectRenderItem(:final rrect?):
         Flut5TurnedOutline.addRRect(path, rrect, a, b, dx, dy);
       default:
-        final upright = Path();
+        final upright = Flut5TracedPath.create();
         _addOtherTo(upright, shape);
         path.addPath(upright, Offset.zero, matrix4: item.matrix);
     }
@@ -1144,64 +1223,6 @@ class Flut5FillRun() {
   void _growBox(_Boxes boxes, int box, int i) {
     _placeRect(i);
     boxes.grow(box, _left, _top, _right, _bottom);
-  }
-}
-
-/// Follows shapes in the order they were drawn and marks the chains among
-/// them: shapes that each touch or overlap one of the two before.
-class _ChainFinder() {
-  /// Shapes closer than this, in logical pixels, touch: within a pixel their
-  /// edges share the pixels between them.
-  static const double reach = 0.75;
-
-  int _start = 0;
-
-  // Boxes of the last shape and the one before, grown by [reach].
-  double _left1 = 0, _top1 = 0, _right1 = 0, _bottom1 = 0;
-  double _left2 = 0, _top2 = 0, _right2 = 0, _bottom2 = 0;
-
-  void begin(int shape) {
-    _start = shape;
-    _left1 = _left2 = _top1 = _top2 = double.infinity;
-    _right1 = _right2 = _bottom1 = _bottom2 = double.negativeInfinity;
-  }
-
-  /// Goes on to [shape] and returns whether it lies on one of the two before.
-  bool add(
-    int shape,
-    double left,
-    double top,
-    double right,
-    double bottom,
-    Flut5EdgeIndex edges,
-  ) {
-    final continues =
-        (left < _right1 &&
-            right > _left1 &&
-            top < _bottom1 &&
-            bottom > _top1) ||
-        (left < _right2 && right > _left2 && top < _bottom2 && bottom > _top2);
-    if (!continues) {
-      end(shape, edges);
-      _start = shape;
-    }
-    _left2 = _left1;
-    _top2 = _top1;
-    _right2 = _right1;
-    _bottom2 = _bottom1;
-    _left1 = left - reach;
-    _top1 = top - reach;
-    _right1 = right + reach;
-    _bottom1 = bottom + reach;
-    return continues;
-  }
-
-  /// Marks the shapes up to [shape] that make a chain, if they do.
-  void end(int shape, Flut5EdgeIndex edges) {
-    if (shape - _start < Flut5FillRun._shortestChain) return;
-    for (var i = _start; i < shape; i++) {
-      edges.mark(i);
-    }
   }
 }
 
