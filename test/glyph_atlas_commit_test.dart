@@ -385,6 +385,34 @@ void main() {
       expect(slot.bottom - slot.top, lessThan(most));
     });
 
+    test('take one place each, however long their page waits', () async {
+      const size = 150.0;
+      // Too tall for sprites until their margins are gone, and so few that it
+      // takes a while until drawing their page is worth it.
+      for (var i = 0; i < 40; i++) {
+        paint((e) => e.textDynamic('Hello', 10, 10), size: size);
+        await endFrame();
+      }
+      const most = Flut5GlyphAtlasPage.maxGlyphExtent;
+      expect(glyph('H', size).srcRect.height, greaterThan(most));
+      expect(cache.atlasSlotFor(glyph('H', size)), isNull);
+      expect(cache.atlasPageCount, 1);
+
+      for (var i = 0; i < 5; i++) {
+        paint((e) => drawOften(e, 'Hello'), size: size);
+        await endFrame();
+      }
+      var ink = 0.0;
+      for (final letter in 'Helo'.split('')) {
+        final slot = cache.atlasSlotFor(glyph(letter, size))!;
+        expect(slot.page, same(cache.atlasPage(0)), reason: letter);
+        ink += (slot.right - slot.left) * (slot.bottom - slot.top);
+      }
+      expect(cache.atlasPageCount, 1);
+      final page = cache.atlasPage(0)!;
+      expect(ink / (page.width * page.height), greaterThan(0.5));
+    });
+
     test('are all drawn when the cache has room for fewer', () async {
       void sketch(Flut5Engine e) => e
         ..textDynamic('abcdefghijklm', 10, 10)

@@ -616,7 +616,12 @@ final class _GlyphAtlas() {
   Flut5GlyphAtlasSlot? slotOf(_Raster raster) {
     final slot = raster._atlasSlot;
     if (slot != null && slot._generation == _generation) return slot;
-    if (!raster._isNewcomer && !(raster._inkIsKnown && raster._inkIsTooBig)) {
+    // One that is too big for sprites asks in every frame until its page is
+    // drawn. Its place there is reserved long before that.
+    final hasPlace = raster._pageSlot?._generation == _generation;
+    if (!hasPlace &&
+        !raster._isNewcomer &&
+        !(raster._inkIsKnown && raster._inkIsTooBig)) {
       raster._isNewcomer = true;
       _newcomers.add(raster);
     }
