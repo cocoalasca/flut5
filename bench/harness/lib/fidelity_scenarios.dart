@@ -239,7 +239,7 @@ class RandomSketchScenario({
                 ? Flut5ContainerOverflow.visible
                 : Flut5ContainerOverflow.hidden,
           );
-          beginContainer(x, y, w, h, {if (rounded) 'borderRadius': 14});
+          beginContainer(x, y, w, h, borderRadius: rounded ? 14 : 0);
           _drawNested(runs: 5, depth: depth + 1);
           endContainer();
       }

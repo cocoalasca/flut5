@@ -205,56 +205,170 @@ void main() {
     expect(font.textToCharContours('x', 0, 0, 100)[0][0][0].x, original);
   });
 
-  test('engine applies sketch settings, per-call args, and forwards', () {
+  test('engine applies sketch settings, per-call overrides, and forwards', () {
     final font = _font();
     final engine = Flut5Engine()
       ..textSize(100)
       ..letterSpacing(10);
     final sketch = _OutlineSketch(flut5: engine);
-    final args = <String, dynamic>{Flut5TextArg.font: font};
 
     expect(
       _commandKeys(
-        engine.textToCharPaths('xO', 5, 6, args: args).expand((c) => c),
+        engine.textToCharPaths('xO', 5, 6, font: font).expand((c) => c),
       ),
       _commandKeys(font.textToPaths('xO', 5, 6, 100, letterSpacing: 10)),
     );
     expect(
-      engine.textToCharContours('xO', 5, 6, args: args),
+      engine.textToCharContours('xO', 5, 6, font: font),
       font.textToCharContours('xO', 5, 6, 100, letterSpacing: 10),
     );
     expect(
-      engine.textToCharPoints('xO', 5, 6, args: args),
+      engine.textToCharPoints('xO', 5, 6, font: font),
       font.textToCharPoints('xO', 5, 6, 100, letterSpacing: 10),
     );
 
-    final overrides = <String, dynamic>{
-      Flut5TextArg.font: font,
-      Flut5TextArg.fontSize: 50,
-      Flut5TextArg.letterSpacing: 0,
-      Flut5TextArg.sampleFactor: 2,
-    };
     expect(
-      engine.textToCharPoints('xO', 5, 6, args: overrides),
+      engine.textToCharPoints(
+        'xO',
+        5,
+        6,
+        font: font,
+        fontSize: 50,
+        letterSpacing: 0,
+        sampleFactor: 2,
+      ),
       font.textToCharPoints('xO', 5, 6, 50, sampleFactor: 2),
     );
 
     expect(
       _commandKeys(
-        sketch.textToCharPaths('xO', 5, 6, args: args).expand((c) => c),
+        sketch.textToCharPaths('xO', 5, 6, font: font).expand((c) => c),
       ),
       _commandKeys(
-        engine.textToCharPaths('xO', 5, 6, args: args).expand((c) => c),
+        engine.textToCharPaths('xO', 5, 6, font: font).expand((c) => c),
       ),
     );
     expect(
-      sketch.textToCharContours('xO', 5, 6, args: args),
-      engine.textToCharContours('xO', 5, 6, args: args),
+      sketch.textToCharContours('xO', 5, 6, font: font),
+      engine.textToCharContours('xO', 5, 6, font: font),
     );
     expect(
-      sketch.textToCharPoints('xO', 5, 6, args: args),
-      engine.textToCharPoints('xO', 5, 6, args: args),
+      sketch.textToCharPoints('xO', 5, 6, font: font),
+      engine.textToCharPoints('xO', 5, 6, font: font),
     );
+  });
+
+  test('sketch methods pass every override on', () {
+    final font = _font();
+    final sketch = _OutlineSketch(flut5: Flut5Engine());
+
+    final paths = font.textToPaths('xO', 5, 6, 50, letterSpacing: 7);
+    expect(
+      _commandKeys(
+        sketch.textToPaths(
+          'xO',
+          5,
+          6,
+          font: font,
+          fontSize: 50,
+          letterSpacing: 7,
+        ),
+      ),
+      _commandKeys(paths),
+    );
+    expect(
+      _commandKeys(
+        sketch
+            .textToCharPaths(
+              'xO',
+              5,
+              6,
+              font: font,
+              fontSize: 50,
+              letterSpacing: 7,
+            )
+            .expand((c) => c),
+      ),
+      _commandKeys(paths),
+    );
+
+    List<Flut5Vector> sampled(double factor, double threshold) =>
+        font.textToPoints(
+          'xO',
+          5,
+          6,
+          50,
+          sampleFactor: factor,
+          simplifyThreshold: threshold,
+          letterSpacing: 7,
+        );
+    // Both have to matter here, or a dropped one would go unnoticed. Apart,
+    // because simplifying a square leaves its corners at any density.
+    expect(sampled(2, 0).length, isNot(sampled(0.5, 0).length));
+    expect(sampled(2, 0.5).length, isNot(sampled(2, 0).length));
+
+    for (final (factor, threshold) in [(2.0, 0.0), (2.0, 0.5)]) {
+      final points = sampled(factor, threshold);
+      expect(
+        sketch.textToPoints(
+          'xO',
+          5,
+          6,
+          font: font,
+          fontSize: 50,
+          letterSpacing: 7,
+          sampleFactor: factor,
+          simplifyThreshold: threshold,
+        ),
+        points,
+      );
+      expect(
+        sketch
+            .textToCharPoints(
+              'xO',
+              5,
+              6,
+              font: font,
+              fontSize: 50,
+              letterSpacing: 7,
+              sampleFactor: factor,
+              simplifyThreshold: threshold,
+            )
+            .expand((c) => c),
+        points,
+      );
+      expect(
+        sketch
+            .textToContours(
+              'xO',
+              5,
+              6,
+              font: font,
+              fontSize: 50,
+              letterSpacing: 7,
+              sampleFactor: factor,
+              simplifyThreshold: threshold,
+            )
+            .expand((c) => c),
+        points,
+      );
+      expect(
+        sketch
+            .textToCharContours(
+              'xO',
+              5,
+              6,
+              font: font,
+              fontSize: 50,
+              letterSpacing: 7,
+              sampleFactor: factor,
+              simplifyThreshold: threshold,
+            )
+            .expand((c) => c)
+            .expand((c) => c),
+        points,
+      );
+    }
   });
 
   test('without a font the engine returns empty lists', () {

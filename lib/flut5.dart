@@ -8,6 +8,7 @@ import 'core/flut5_container.dart';
 import 'core/flut5_cursor.dart';
 import 'core/flut5_engine.dart';
 import 'core/flut5_event.dart';
+import 'core/sketch_pointer_event.dart';
 import 'core/flut5_platform.dart';
 import 'core/flut5_touch.dart';
 import 'core/flut5_wheel.dart';
@@ -847,12 +848,47 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
 
   // ── Container ────────────────────────────────────────────────────────────
   void beginContainer(
-    double xOrW,
-    double yOrH, [
-    Object? wOrArgs,
-    double? h,
-    Map<String, dynamic>? args,
-  ]) => flut5.beginContainer(xOrW, yOrH, wOrArgs, h, args);
+    double x,
+    double y,
+    double w,
+    double h, {
+    String? id,
+    double borderRadius = 0,
+    void Function(SketchPointerEvent)? pointerDown,
+    void Function(SketchPointerEvent)? pointerUp,
+    void Function(SketchPointerEvent)? pointerMove,
+    void Function(SketchPointerEvent)? pointerDragged,
+  }) => flut5.beginContainer(
+    x,
+    y,
+    w,
+    h,
+    id: id,
+    borderRadius: borderRadius,
+    pointerDown: pointerDown,
+    pointerUp: pointerUp,
+    pointerMove: pointerMove,
+    pointerDragged: pointerDragged,
+  );
+  void beginLayoutContainer(
+    double w,
+    double h, {
+    String? id,
+    double borderRadius = 0,
+    void Function(SketchPointerEvent)? pointerDown,
+    void Function(SketchPointerEvent)? pointerUp,
+    void Function(SketchPointerEvent)? pointerMove,
+    void Function(SketchPointerEvent)? pointerDragged,
+  }) => flut5.beginLayoutContainer(
+    w,
+    h,
+    id: id,
+    borderRadius: borderRadius,
+    pointerDown: pointerDown,
+    pointerUp: pointerUp,
+    pointerMove: pointerMove,
+    pointerDragged: pointerDragged,
+  );
   void endContainer() => flut5.endContainer();
   Flut5ContainerContext? get containerContext => flut5.containerContext;
   Flut5ContainerContext? getContainerContext() => flut5.getContainerContext();
@@ -978,50 +1014,146 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToPaths(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+  }) => flut5.textToPaths(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+  );
   List<List<PathCommand>> textToCharPaths(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToCharPaths(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+  }) => flut5.textToCharPaths(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+  );
   List<Flut5Vector> textToPoints(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToPoints(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
+  }) => flut5.textToPoints(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+    sampleFactor: sampleFactor,
+    simplifyThreshold: simplifyThreshold,
+  );
   List<List<Flut5Vector>> textToCharPoints(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToCharPoints(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
+  }) => flut5.textToCharPoints(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+    sampleFactor: sampleFactor,
+    simplifyThreshold: simplifyThreshold,
+  );
   List<List<Flut5Vector>> textToContours(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToContours(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
+  }) => flut5.textToContours(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+    sampleFactor: sampleFactor,
+    simplifyThreshold: simplifyThreshold,
+  );
   List<List<List<Flut5Vector>>> textToCharContours(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToCharContours(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
+  }) => flut5.textToCharContours(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+    sampleFactor: sampleFactor,
+    simplifyThreshold: simplifyThreshold,
+  );
   Flut5TextGrid textToGrid(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToGrid(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double? cellSize,
+    double? lineHeight,
+  }) => flut5.textToGrid(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+    cellSize: cellSize,
+    lineHeight: lineHeight,
+  );
   List<Flut5TextGrid> textToCharGrids(
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
-  }) => flut5.textToCharGrids(content, x, y, args: args);
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double? cellSize,
+    double? lineHeight,
+  }) => flut5.textToCharGrids(
+    content,
+    x,
+    y,
+    font: font,
+    fontSize: fontSize,
+    letterSpacing: letterSpacing,
+    cellSize: cellSize,
+    lineHeight: lineHeight,
+  );
   double textWidth(String content) => flut5.textWidth(content);
   double textAscent() => flut5.textAscent();
   double textDescent() => flut5.textDescent();

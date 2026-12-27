@@ -392,24 +392,98 @@ void main() {
       ..textSize(100)
       ..letterSpacing(10)
       ..textLeading(150);
-    final args = <String, dynamic>{
-      Flut5TextArg.font: font,
-      Flut5TextArg.cellSize: 10,
-    };
-    final chars = engine.textToCharGrids('xx\nx', 40, 200, args: args);
+    final chars = engine.textToCharGrids(
+      'xx\nx',
+      40,
+      200,
+      font: font,
+      cellSize: 10,
+    );
     expect(chars[1].x, 150);
     expect(chars[3].y, 250);
-    final override = {
-      ...args,
-      Flut5TextArg.letterSpacing: 20,
-      Flut5TextArg.lineHeight: 180,
-    };
-    final changed = engine.textToCharGrids('xx\nx', 40, 200, args: override);
+    final changed = engine.textToCharGrids(
+      'xx\nx',
+      40,
+      200,
+      font: font,
+      cellSize: 10,
+      letterSpacing: 20,
+      lineHeight: 180,
+    );
     expect(changed[1].x, 160);
     expect(changed[3].y, 280);
-    expect(engine.textToGrid('xx\nx', 40, 200, args: override).height, 280);
-    final again = engine.textToCharGrids('xx\nx', 40, 200, args: args);
+    expect(
+      engine
+          .textToGrid(
+            'xx\nx',
+            40,
+            200,
+            font: font,
+            cellSize: 10,
+            letterSpacing: 20,
+            lineHeight: 180,
+          )
+          .height,
+      280,
+    );
+    final again = engine.textToCharGrids(
+      'xx\nx',
+      40,
+      200,
+      font: font,
+      cellSize: 10,
+    );
     expect(identical(chars[0].states, again[0].states), isTrue);
     expect(Flut5Engine().textToCharGrids('x', 0, 0), isEmpty);
+  });
+
+  test('sketch methods pass every override on', () {
+    final font = _font(advance: 100);
+    final sketch = _GridSketch(flut5: Flut5Engine());
+    final chars = sketch.textToCharGrids(
+      'xx\nx',
+      40,
+      200,
+      font: font,
+      fontSize: 50,
+      letterSpacing: 20,
+      cellSize: 5,
+      lineHeight: 180,
+    );
+    final expectedChars = font.textToCharGrids(
+      'xx\nx',
+      40,
+      200,
+      50,
+      letterSpacing: 20,
+      cellSize: 5,
+      lineHeight: 180,
+    );
+    for (var i = 0; i < expectedChars.length; i++) {
+      expect(chars[i].x, expectedChars[i].x);
+      expect(chars[i].y, expectedChars[i].y);
+      expect(identical(chars[i].states, expectedChars[i].states), isTrue);
+    }
+
+    final grid = sketch.textToGrid(
+      'xx\nx',
+      40,
+      200,
+      font: font,
+      fontSize: 50,
+      letterSpacing: 20,
+      cellSize: 5,
+      lineHeight: 180,
+    );
+    final expected = font.textToGrid(
+      'xx\nx',
+      40,
+      200,
+      50,
+      letterSpacing: 20,
+      cellSize: 5,
+      lineHeight: 180,
+    );
+    expect(identical(grid.states, expected.states), isTrue);
   });
 }

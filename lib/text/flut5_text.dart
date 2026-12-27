@@ -23,129 +23,6 @@ const int _gridCellAdviceThreshold = 250000;
 /// per-call diagnostic, and a sketch that means it should not be spammed.
 bool _gridCellAdviceShown = false;
 
-// ── Optional args map ─────────────────────────────────────────────────
-
-/// Keys accepted by the `args` map on the text-outline queries
-/// ([Flut5Text.textToPaths], [Flut5Text.textToPoints],
-/// [Flut5Text.textToContours], [Flut5Text.textToGrid] and their variants).
-///
-/// The map is deliberately loose. It carries *optional* per-call overrides —
-/// the normal path is to set `textFont`/`textSize`/`letterSpacing` on the
-/// sketch and pass no args at all. Reads are defensive: an unrecognized key or
-/// a wrong value type logs once and is ignored, never throws.
-///
-/// Use these constants rather than raw strings and the compiler catches
-/// typos for you:
-///
-/// ```dart
-/// flut5.textToPoints('Hello', 50, 100, args: {
-///   Flut5TextArg.fontSize: 72,          // int is fine, coerced to double
-///   Flut5TextArg.letterSpacing: 4,
-///   Flut5TextArg.sampleFactor: 0.8,
-/// });
-/// ```
-abstract final class Flut5TextArg() {
-  /// A [Flut5Font] to use instead of the loaded one.
-  static const String font = 'font';
-
-  /// A number overriding the current `textSize`.
-  static const String fontSize = 'fontSize';
-
-  /// A number overriding the current `letterSpacing`.
-  static const String letterSpacing = 'letterSpacing';
-
-  /// A number setting sampled-point density. Defaults to `0.5`.
-  static const String sampleFactor = 'sampleFactor';
-
-  /// A number setting the near-collinear simplify angle. Defaults to `0`.
-  static const String simplifyThreshold = 'simplifyThreshold';
-
-  /// A number setting grid cell edge length. Defaults to `4`.
-  static const String cellSize = 'cellSize';
-
-  /// Baseline distance in pixels, overriding the current `textLeading`.
-  static const String lineHeight = 'lineHeight';
-
-  /// Keys understood by [Flut5Text.textToPaths] and
-  /// [Flut5Text.textToCharPaths].
-  static const Set<String> pathKeys = {font, fontSize, letterSpacing};
-
-  /// Keys understood by the sampled-outline queries.
-  static const Set<String> sampledKeys = {
-    font,
-    fontSize,
-    letterSpacing,
-    sampleFactor,
-    simplifyThreshold,
-  };
-
-  /// Keys understood by [Flut5Text.textToGrid].
-  static const Set<String> gridKeys = {
-    font,
-    fontSize,
-    letterSpacing,
-    cellSize,
-    lineHeight,
-  };
-}
-
-/// One-shot guard per `method:key:problem`, so a bad arg inside `draw()`
-/// reports once instead of every frame.
-final Set<String> _argWarnings = <String>{};
-
-void _warnArg(String token, String message) {
-  if (!_argWarnings.add(token)) return;
-  Flut5Console.printLater(message);
-}
-
-/// Reports each key [method] does not understand — the mitigation for a map's
-/// silent-typo failure mode.
-void _checkArgKeys(
-  Map<String, dynamic>? args,
-  String method,
-  Set<String> allowed,
-) {
-  if (args == null) return;
-  for (final key in args.keys) {
-    if (allowed.contains(key)) continue;
-    _warnArg(
-      '$method:$key:unknown',
-      '$method() ignored the arg "$key" — it accepts '
-          '${(allowed.toList()..sort()).join(', ')}. Check the spelling, or use '
-          'the Flut5TextArg constants so the compiler catches it.',
-    );
-  }
-}
-
-/// Reads a numeric arg, accepting `int` as well as `double` so a plain
-/// `{Flut5TextArg.fontSize: 72}` works. Anything else warns once and is
-/// treated as absent.
-double? _argDouble(Map<String, dynamic>? args, String key, String method) {
-  final value = args?[key];
-  if (value == null) return null;
-  if (value is num) return value.toDouble();
-  _warnArg(
-    '$method:$key:type',
-    '$method() ignored the arg "$key": expected a number, got '
-        '${value.runtimeType}.',
-  );
-  return null;
-}
-
-/// Reads the font arg. Anything that is not a [Flut5Font] warns once and is
-/// treated as absent, falling back to the loaded font.
-Flut5Font? _argFont(Map<String, dynamic>? args, String method) {
-  final value = args?[Flut5TextArg.font];
-  if (value == null) return null;
-  if (value is Flut5Font) return value;
-  _warnArg(
-    '$method:font:type',
-    '$method() ignored the arg "font": expected a Flut5Font, got '
-        '${value.runtimeType}. Load one with await loadFont("path/to/font.ttf").',
-  );
-  return null;
-}
-
 /// Controls which caching strategy [Flut5Text.text] uses.
 enum TextCacheMode() {
   /// Caches individual characters and composites them at draw time.
@@ -1022,15 +899,13 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// Returns raw path commands for [content] positioned at baseline ([x], [y]).
   ///
   /// Requires font shape data loaded via [loadFontShapeData], a preloaded
-  /// pubspec family selected with [textFont], or `Flut5TextArg.font` in [args].
+  /// pubspec family selected with [textFont], or an explicit [font].
   /// Uses the current [textSize] for scaling and the current [letterSpacing]
   /// for glyph advance, so the outline spans the same width [textWidth]
   /// reports.
   ///
-  /// [args] optionally overrides any of that for this call only — see
-  /// [Flut5TextArg] for the accepted keys (`font`, `fontSize`,
-  /// `letterSpacing`). Unrecognized keys and wrong-typed values are logged
-  /// once and ignored rather than throwing.
+  /// [font], [fontSize] and [letterSpacing] optionally override the sketch's
+  /// own settings for this call only.
   ///
   /// ```dart
   /// final cmds = flut5.textToPaths('Hello', 50, 100);
@@ -1051,21 +926,18 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
   }) {
-    const method = 'textToPaths';
-    _checkArgKeys(args, method, Flut5TextArg.pathKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToPaths');
     if (f == null) return const [];
     return f.textToPaths(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
   }
 
@@ -1075,7 +947,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// `result[i]` belongs to the `i`-th code point, so a space keeps an empty
   /// entry instead of shifting later characters down. Concatenating the
   /// entries gives exactly what [textToPaths] returns for the same call.
-  /// Takes the same [args] as [textToPaths] — see [Flut5TextArg].
+  /// Takes the same optional overrides as [textToPaths].
   ///
   /// Characters follow code points, not shaped grapheme clusters, and line
   /// breaks are not interpreted, as with [textToPaths].
@@ -1090,21 +962,18 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
   }) {
-    const method = 'textToCharPaths';
-    _checkArgKeys(args, method, Flut5TextArg.pathKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToCharPaths');
     if (f == null) return const [];
     return f.textToCharPaths(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
   }
 
@@ -1112,26 +981,19 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   ///
   /// By default this reads the sketch's own `textFont`/`textSize`/
   /// `letterSpacing`, so the sampled outline spans the same width [textWidth]
-  /// reports. [args] overrides any of that for this call only — see
-  /// [Flut5TextArg] for the accepted keys:
+  /// reports. The optional parameters apply to this call only:
   ///
-  /// - `fontSize` — overrides the current [textSize].
-  /// - `sampleFactor` — point density in **pixel space**, default `0.5`.
+  /// - [font], [fontSize], [letterSpacing] — override the sketch's own.
+  /// - [sampleFactor] — point density in **pixel space**, default `0.5`.
   ///   Higher values produce more points. Visual spacing is
   ///   fontSize-independent: the same factor produces the same on-screen
   ///   density at any font size (matching p5.js).
-  /// - `simplifyThreshold` — default `0`. Above 0 it removes near-collinear
+  /// - [simplifyThreshold] — default `0`. Above 0 it removes near-collinear
   ///   points; the value is the threshold angle in radians between two
   ///   adjacent edges, below which the middle point is dropped.
-  /// - `letterSpacing`, `font` — override the sketch's own.
-  ///
-  /// Unrecognized keys and wrong-typed values are logged once and ignored
-  /// rather than throwing, since these are optional overrides.
   ///
   /// ```dart
-  /// final pts = flut5.textToPoints('Hello', 50, 100, args: {
-  ///   Flut5TextArg.sampleFactor: 0.5,
-  /// });
+  /// final pts = flut5.textToPoints('Hello', 50, 100, sampleFactor: 0.8);
   /// for (final p in pts) {
   ///   flut5.point(p.x, p.y);
   /// }
@@ -1140,24 +1002,22 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
   }) {
-    const method = 'textToPoints';
-    _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToPoints');
     if (f == null) return const [];
     return f.textToPoints(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      sampleFactor: _argDouble(args, Flut5TextArg.sampleFactor, method) ?? 0.5,
-      simplifyThreshold:
-          _argDouble(args, Flut5TextArg.simplifyThreshold, method) ?? 0,
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      sampleFactor: sampleFactor,
+      simplifyThreshold: simplifyThreshold,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
   }
 
@@ -1167,9 +1027,9 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   ///
   /// `result[i]` belongs to the `i`-th code point, so a space keeps an empty
   /// entry. Concatenating the entries gives exactly what [textToPoints]
-  /// returns for the same call. Takes the same [args] as [textToPoints] —
-  /// see [Flut5TextArg]. Points are freshly allocated per call, so they are
-  /// safe to mutate (e.g. as steering targets).
+  /// returns for the same call. Takes the same optional overrides as
+  /// [textToPoints]. Points are freshly allocated per call, so they are safe
+  /// to mutate (e.g. as steering targets).
   ///
   /// ```dart
   /// final chars = textToCharPoints('Hello', 50, 100);
@@ -1184,24 +1044,22 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
   }) {
-    const method = 'textToCharPoints';
-    _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToCharPoints');
     if (f == null) return const [];
     return f.textToCharPoints(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      sampleFactor: _argDouble(args, Flut5TextArg.sampleFactor, method) ?? 0.5,
-      simplifyThreshold:
-          _argDouble(args, Flut5TextArg.simplifyThreshold, method) ?? 0,
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      sampleFactor: sampleFactor,
+      simplifyThreshold: simplifyThreshold,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
   }
 
@@ -1211,8 +1069,8 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// produces two contours (outer edge and inner hole).
   ///
   /// The current [letterSpacing] is applied, so the sampled outline spans
-  /// the same width [textWidth] reports. [args] takes the same keys as
-  /// [textToPoints] — see [Flut5TextArg].
+  /// the same width [textWidth] reports. Takes the same optional overrides
+  /// as [textToPoints].
   ///
   /// ```dart
   /// final contours = flut5.textToContours('O', 50, 100);
@@ -1228,24 +1086,22 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
   }) {
-    const method = 'textToContours';
-    _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToContours');
     if (f == null) return const [];
     return f.textToContours(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      sampleFactor: _argDouble(args, Flut5TextArg.sampleFactor, method) ?? 0.5,
-      simplifyThreshold:
-          _argDouble(args, Flut5TextArg.simplifyThreshold, method) ?? 0,
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      sampleFactor: sampleFactor,
+      simplifyThreshold: simplifyThreshold,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
   }
 
@@ -1256,8 +1112,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// ("O" has two) and disconnected parts (the dot on "i"). `result[i]`
   /// belongs to the `i`-th code point, so a space keeps an empty entry.
   /// Concatenating the entries gives exactly what [textToContours] returns
-  /// for the same call. Takes the same [args] as [textToPoints] — see
-  /// [Flut5TextArg].
+  /// for the same call. Takes the same optional overrides as [textToPoints].
   ///
   /// ```dart
   /// final chars = textToCharContours('Hello', 50, 100);
@@ -1275,24 +1130,22 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double sampleFactor = 0.5,
+    double simplifyThreshold = 0,
   }) {
-    const method = 'textToCharContours';
-    _checkArgKeys(args, method, Flut5TextArg.sampledKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToCharContours');
     if (f == null) return const [];
     return f.textToCharContours(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      sampleFactor: _argDouble(args, Flut5TextArg.sampleFactor, method) ?? 0.5,
-      simplifyThreshold:
-          _argDouble(args, Flut5TextArg.simplifyThreshold, method) ?? 0,
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      sampleFactor: sampleFactor,
+      simplifyThreshold: simplifyThreshold,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
   }
 
@@ -1312,24 +1165,20 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// [Flut5TextGrid.allCells] for [Flut5TextCell] views that carry their own
   /// coordinates and survive being filtered, sorted, or stored.
   ///
-  /// [args] overrides the sketch's own settings for this call only — see
-  /// [Flut5TextArg] for the accepted keys (`cellSize`, `fontSize`,
-  /// `letterSpacing`, `lineHeight`, `font`). Unrecognized keys and wrong-typed
-  /// values are logged once and ignored rather than throwing.
+  /// [font], [fontSize], [letterSpacing] and [lineHeight] optionally override
+  /// the sketch's own settings for this call only.
   ///
-  /// `cellSize` is the cell edge length in pixels and defaults to 4 — a
+  /// [cellSize] is the cell edge length in pixels and defaults to 4 — a
   /// fixed on-screen density at any font size. Halving it quadruples the
   /// cell count. Both grid queries share a bounded per-font cache; unchanged
   /// inputs and x/y-only changes reuse read-only cell arrays. Newlines use
-  /// [textLeading], or the font's default line height when unset. `lineHeight`
+  /// [textLeading], or the font's default line height when unset. [lineHeight]
   /// overrides the baseline distance in pixels for this call. An explicit
-  /// `font` override defaults to the font size as line height because the
+  /// [font] override defaults to the font size as line height because the
   /// outline font may not have a registered Flutter family.
   ///
   /// ```dart
-  /// final grid = flut5.textToGrid('HELLO', 40, 200, args: {
-  ///   Flut5TextArg.cellSize: 10,
-  /// });
+  /// final grid = flut5.textToGrid('HELLO', 40, 200, cellSize: 10);
   /// for (final cell in grid.filledCells) {
   ///   flut5.fill(cell.state == Flut5CellState.edge ? Colors.red : Colors.white);
   ///   flut5.square(cell.anchorX, cell.anchorY, cell.size);
@@ -1339,23 +1188,22 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double? cellSize,
+    double? lineHeight,
   }) {
-    const method = 'textToGrid';
-    _checkArgKeys(args, method, Flut5TextArg.gridKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToGrid');
     if (f == null) return Flut5TextGrid.empty;
     final grid = f.textToGrid(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      lineHeight: _gridLineHeight(content, args, method),
-      cellSize: _argDouble(args, Flut5TextArg.cellSize, method),
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0.0,
+      fontSize ?? _fontSize,
+      lineHeight: _gridLineHeight(content, font, fontSize, lineHeight),
+      cellSize: cellSize,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
     );
 
     final cellCount = grid.rows * grid.cols;
@@ -1379,8 +1227,8 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
   /// Overlapping characters may share cells; edge states describe each
   /// character independently.
   ///
-  /// Uses the current font, size, [letterSpacing] and [textLeading]. [args]
-  /// accepts the same overrides as [textToGrid], including `lineHeight` in
+  /// Uses the current font, size, letter spacing and [textLeading]. Takes the
+  /// same optional overrides as [textToGrid], including [lineHeight] in
   /// pixels. Coordinates are baseline-anchored; alignment and automatic
   /// wrapping are not applied, as with the other outline queries.
   ///
@@ -1400,52 +1248,53 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     String content,
     double x,
     double y, {
-    Map<String, dynamic>? args,
+    Flut5Font? font,
+    double? fontSize,
+    double? letterSpacing,
+    double? cellSize,
+    double? lineHeight,
   }) {
-    const method = 'textToCharGrids';
-    _checkArgKeys(args, method, Flut5TextArg.gridKeys);
-    final f = _outlineFont(args, method);
+    final f = _outlineFont(font, 'textToCharGrids');
     if (f == null) return const [];
     return f.textToCharGrids(
       content,
       x,
       y,
-      _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize,
-      cellSize: _argDouble(args, Flut5TextArg.cellSize, method),
-      letterSpacing:
-          _argDouble(args, Flut5TextArg.letterSpacing, method) ??
-          _letterSpacing ??
-          0,
-      lineHeight: _gridLineHeight(content, args, method),
+      fontSize ?? _fontSize,
+      cellSize: cellSize,
+      letterSpacing: letterSpacing ?? _letterSpacing ?? 0.0,
+      lineHeight: _gridLineHeight(content, font, fontSize, lineHeight),
     );
   }
 
-  /// The outline font [method] should use: the `font` arg when given, else
-  /// the loaded one. Logs how to provide one when neither exists.
-  Flut5Font? _outlineFont(Map<String, dynamic>? args, String method) {
-    final font = _argFont(args, method) ?? _loadedFont;
+  /// The outline font [method] should use: [override] when given, else the
+  /// loaded one. Logs how to provide one when neither exists.
+  Flut5Font? _outlineFont(Flut5Font? override, String method) {
+    final font = override ?? _loadedFont;
     if (font == null) {
       Flut5Console.printLater(
         '$method() requires a Flut5Font. '
         'Call await loadFont("path/to/font.ttf"), use a pubspec family with '
-        'textFont("Roboto"), or pass args: {Flut5TextArg.font: myFont}.',
+        'textFont("Roboto"), or pass font: myFont.',
       );
     }
     return font;
   }
 
+  /// Baseline distance for a grid query, from its own per-call overrides
+  /// first and the sketch's settings after that.
   double? _gridLineHeight(
     String content,
-    Map<String, dynamic>? args,
-    String method,
+    Flut5Font? font,
+    double? fontSize,
+    double? lineHeight,
   ) {
-    final override = _argDouble(args, Flut5TextArg.lineHeight, method);
-    if (override != null) return override;
-    final size = _argDouble(args, Flut5TextArg.fontSize, method) ?? _fontSize;
+    if (lineHeight != null) return lineHeight;
     if (_textLeadingPx != null) return _textLeadingPx!;
     if (!content.contains('\n') && !content.contains('\r')) return null;
+    final size = fontSize ?? _fontSize;
     // An explicit outline font may have no registered Flutter family.
-    if (_argFont(args, method) != null) return size;
+    if (font != null) return size;
     return _textCache.lineHeightOf(_fontOfSize(size));
   }
 

@@ -31,14 +31,113 @@ base class Flut5Checkbox({var bool value = false, required super.removeElement})
     }
   }
 
+  /// Sets the checkbox's look; see [Flut5UIElement.style] for the shared
+  /// parameters and the kinds of colors and shadows accepted.
+  ///
+  /// [backgroundColor] / [activeBackgroundColor] fill the box when unchecked /
+  /// checked. The text parameters have no effect here.
+  @override
+  void style({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? activeBackgroundColor,
+    Object? checkColor,
+  }) => mergeStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'activeBackgroundColor': ?activeBackgroundColor,
+    'checkColor': ?checkColor,
+  });
+
+  @override
+  void hoverStyle({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? activeBackgroundColor,
+    Object? checkColor,
+  }) => mergeHoverStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'activeBackgroundColor': ?activeBackgroundColor,
+    'checkColor': ?checkColor,
+  });
+
+  @override
+  void styleFocus({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? activeBackgroundColor,
+    Object? checkColor,
+  }) => mergeStyleFocus({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'activeBackgroundColor': ?activeBackgroundColor,
+    'checkColor': ?checkColor,
+  });
+
   /// Builds a fully custom checkbox — no Flutter Checkbox widget.
   /// Supports arbitrary sizing via [dimensions()], all style keys,
   /// and smooth transitions via [Flut5UIScope].
-  ///
-  /// Supported style keys:
-  ///   backgroundColor (unchecked fill), activeBackgroundColor (checked fill),
-  ///   checkColor, borderColor, borderWeight, borderRadius,
-  ///   shadow, padding
   @override
   Widget buildContent(BuildContext context) {
     final style = effectiveStyleMap();

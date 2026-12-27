@@ -246,7 +246,8 @@ class LetterContoursBenchScenario({super.flut5}) extends BenchScenario {
         String.fromCharCode(_icons[i % _icons.length].codePoint),
         20 + column * (width - 40) / _columns,
         80 + row * (height - 60) / (_letterCount / _columns),
-        args: {Flut5TextArg.fontSize: 64.0, Flut5TextArg.sampleFactor: 0.3},
+        fontSize: 64.0,
+        sampleFactor: 0.3,
       );
       fill(Color.fromARGB(200, i * 37 % 200, 90, 160));
       stroke(const Color(0xFF22223B));

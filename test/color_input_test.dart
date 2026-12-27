@@ -486,26 +486,26 @@ void main() {
       addTearDown(widgets.dispose);
 
       final toggle = widgets.createToggle(true)
-        ..style({
-          'backgroundColor': '#333333',
-          'activeBackgroundColor': [0, 200, 100],
-          'thumbColor': 255,
-          'borderColor': '#ffffff80',
-        });
+        ..style(
+          backgroundColor: '#333333',
+          activeBackgroundColor: [0, 200, 100],
+          thumbColor: 255,
+          borderColor: '#ffffff80',
+        );
       final checkbox = widgets.createCheckbox(true)
-        ..style({
-          'activeBackgroundColor': '#0066ff',
-          'checkColor': '#fff',
-          'borderColor': [100, 100, 100],
-        });
+        ..style(
+          activeBackgroundColor: '#0066ff',
+          checkColor: '#fff',
+          borderColor: [100, 100, 100],
+        );
       final slider = widgets.createSlider(0, 10, 5)
-        ..style({
-          'thumbColor': '#ff5500',
-          'thumbBorderColor': 255,
-          'trackColor': ['#222222', '#888888'],
-          'activeTrackColor': [255, 85, 0],
-          'trackBorderColor': '#00000040',
-        });
+        ..style(
+          thumbColor: '#ff5500',
+          thumbBorderColor: 255,
+          trackColor: ['#222222', '#888888'],
+          activeTrackColor: [255, 85, 0],
+          trackBorderColor: '#00000040',
+        );
 
       await tester.pumpWidget(
         MaterialApp(

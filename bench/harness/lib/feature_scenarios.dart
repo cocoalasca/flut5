@@ -522,7 +522,8 @@ class TextOutlinesBenchScenario({super.flut5}) extends BenchScenario {
       _iconText(0, 5),
       width * 0.08,
       height * 0.55,
-      args: {Flut5TextArg.fontSize: 220.0, Flut5TextArg.cellSize: 5.0},
+      fontSize: 220.0,
+      cellSize: 5.0,
     );
     for (final grid in grids) {
       for (final cell in grid.filledCells) {
@@ -544,7 +545,8 @@ class TextOutlinesBenchScenario({super.flut5}) extends BenchScenario {
         _iconText(i, 10),
         20 + (i.isOdd ? width / 2 : 0),
         height * 0.6 + (i ~/ 2) * 42 + math.sin(step * 0.05 + i) * 4,
-        args: {Flut5TextArg.fontSize: 38.0, Flut5TextArg.sampleFactor: 0.7},
+        fontSize: 38.0,
+        sampleFactor: 0.7,
       );
       for (final p in points) {
         point(p.x, p.y);
@@ -568,7 +570,8 @@ class TextOutlinesBenchScenario({super.flut5}) extends BenchScenario {
       _iconText(step ~/ _framesPerText, 4),
       width * 0.6,
       height * 0.2,
-      args: {Flut5TextArg.fontSize: 120.0, Flut5TextArg.cellSize: 4.0},
+      fontSize: 120.0,
+      cellSize: 4.0,
     );
     noStroke();
     for (final cell in grid.filledCells) {

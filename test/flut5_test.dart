@@ -149,17 +149,17 @@ void main() {
       engine.layoutGap(10);
       engine.beginLayout();
 
-      engine.beginContainer(100, 60);
+      engine.beginLayoutContainer(100, 60);
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
 
-      engine.beginContainer(80, 40);
+      engine.beginLayoutContainer(80, 40);
       expect(engine.containerContext!.x, 110); // 100 + 10 gap
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
 
-      engine.beginContainer(20, 20);
+      engine.beginLayoutContainer(20, 20);
       expect(engine.containerContext!.x, 200); // 110 + 80 + 10 gap
       engine.endContainer();
 
@@ -173,11 +173,11 @@ void main() {
       engine.layoutGap(4);
       engine.beginLayout();
 
-      engine.beginContainer(100, 60);
+      engine.beginLayoutContainer(100, 60);
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
 
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 64); // 60 + 4 gap
       engine.endContainer();
@@ -195,14 +195,14 @@ void main() {
 
       engine.layoutDirection(Flut5LayoutDirection.vertical);
       engine.layoutGap(5);
-      engine.beginContainer(200, 100); // placed by the root frame at (0, 0)
+      engine.beginLayoutContainer(200, 100); // placed by the root frame at (0, 0)
       expect(engine.containerContext!.x, 0);
 
-      engine.beginContainer(50, 20);
+      engine.beginLayoutContainer(50, 20);
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
 
-      engine.beginContainer(50, 20);
+      engine.beginLayoutContainer(50, 20);
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 25); // 20 + 5 gap
       engine.endContainer();
@@ -211,7 +211,7 @@ void main() {
 
       // Sibling of the outer container: the root frame snapshotted
       // horizontal / gap 0 before beginLayout(), so it lands at x = 200.
-      engine.beginContainer(80, 40);
+      engine.beginLayoutContainer(80, 40);
       expect(engine.containerContext!.x, 200);
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
@@ -219,10 +219,10 @@ void main() {
       engine.endLayout();
     });
 
-    test('args map is accepted in the layout form', () {
+    test('the layout form takes the same optional parameters', () {
       final engine = Flut5Engine();
       engine.beginLayout();
-      engine.beginContainer(100, 60, {'borderRadius': 12, 'id': 'a'});
+      engine.beginLayoutContainer(100, 60, borderRadius: 12, id: 'a');
       expect(engine.containerContext!.width, 100);
       expect(engine.containerContext!.height, 60);
       engine.endContainer();
@@ -242,7 +242,7 @@ void main() {
     test('endLayout force-closes containers left open inside the layout', () {
       final engine = Flut5Engine();
       engine.beginLayout();
-      engine.beginContainer(100, 60);
+      engine.beginLayoutContainer(100, 60);
       engine.endLayout(); // missing endContainer()
       expect(engine.containerContext, isNull);
 
@@ -255,7 +255,7 @@ void main() {
     test('closeUnbalancedLayouts clears layouts left open at frame end', () {
       final engine = Flut5Engine();
       engine.beginLayout();
-      engine.beginContainer(100, 60);
+      engine.beginLayoutContainer(100, 60);
       engine.closeUnbalancedLayouts();
       engine.closeUnbalancedContainers();
       expect(engine.containerContext, isNull);
@@ -271,7 +271,7 @@ void main() {
       engine.beginContainer(5, 5, 300, 300); // absolute, outside the layout
       engine.beginLayout();
 
-      engine.beginContainer(50, 20);
+      engine.beginLayoutContainer(50, 20);
       engine.endContainer();
       engine.endContainer(); // unbalanced pair — warned and ignored
 
@@ -305,18 +305,18 @@ void main() {
       engine.layoutWrap(Flut5LayoutWrap.wrap);
       engine.beginLayout(0, 0, 250, 200);
 
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
 
-      engine.beginContainer(100, 50);
+      engine.beginLayoutContainer(100, 50);
       expect(engine.containerContext!.x, 110);
       expect(engine.containerContext!.y, 0);
       engine.endContainer();
 
       // 220 + 100 > 250 → new line, below the tallest container (50) + gap.
-      engine.beginContainer(100, 20);
+      engine.beginLayoutContainer(100, 20);
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 60);
       engine.endContainer();
@@ -330,11 +330,11 @@ void main() {
       engine.layoutWrap(Flut5LayoutWrap.wrap);
       engine.beginLayout(0, 0, 250, 200);
 
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30); // wraps: 30 line + 3 cross gap
+      engine.beginLayoutContainer(100, 30); // wraps: 30 line + 3 cross gap
       expect(engine.containerContext!.y, 33);
       engine.endContainer();
 
@@ -347,17 +347,17 @@ void main() {
       engine.layoutWrap(Flut5LayoutWrap.wrapReverse);
       engine.beginLayout(0, 0, 250, 200);
 
-      engine.beginContainer(100, 30); // bottom edge: 200 - 30
+      engine.beginLayoutContainer(100, 30); // bottom edge: 200 - 30
       expect(engine.containerContext!.y, 170);
       engine.endContainer();
 
-      engine.beginContainer(100, 50);
+      engine.beginLayoutContainer(100, 50);
       expect(engine.containerContext!.x, 110);
       expect(engine.containerContext!.y, 150);
       engine.endContainer();
 
       // Wraps: the next line sits above the first (50 line + 10 cross gap).
-      engine.beginContainer(100, 20);
+      engine.beginLayoutContainer(100, 20);
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 120); // 200 - 60 - 20
       engine.endContainer();
@@ -372,17 +372,17 @@ void main() {
       engine.layoutPadding(const EdgeInsets.fromLTRB(20, 10, 30, 0));
       engine.beginLayout(0, 0, 250, 200); // content box: 250 - 20 - 30 = 200
 
-      engine.beginContainer(100, 40);
+      engine.beginLayoutContainer(100, 40);
       expect(engine.containerContext!.x, 20);
       expect(engine.containerContext!.y, 10);
       engine.endContainer();
 
-      engine.beginContainer(100, 40);
+      engine.beginLayoutContainer(100, 40);
       expect(engine.containerContext!.x, 120);
       engine.endContainer();
 
       // 200 + 100 > 200 content width → wraps below the 40-tall line.
-      engine.beginContainer(100, 40);
+      engine.beginLayoutContainer(100, 40);
       expect(engine.containerContext!.x, 20);
       expect(engine.containerContext!.y, 50);
       engine.endContainer();
@@ -399,11 +399,11 @@ void main() {
       engine.layoutWrap(Flut5LayoutWrap.wrap);
       engine.beginLayout();
 
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30); // 220 + 100 > 250 canvas width
+      engine.beginLayoutContainer(100, 30); // 220 + 100 > 250 canvas width
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 40);
       engine.endContainer();
@@ -420,11 +420,11 @@ void main() {
       engine.beginContainer(20, 20, 250, 300);
       engine.beginLayout();
 
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30); // 220 + 100 > 250 container width
+      engine.beginLayoutContainer(100, 30); // 220 + 100 > 250 container width
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 40);
       engine.endContainer();
@@ -439,9 +439,9 @@ void main() {
       justified.layoutJustifyContent(Flut5LayoutJustify.end);
       justified.beginContainer(0, 0, 250, 100);
       justified.beginLayout();
-      justified.beginContainer(100, 30);
+      justified.beginLayoutContainer(100, 30);
       justified.endContainer();
-      justified.beginContainer(100, 30);
+      justified.beginLayoutContainer(100, 30);
       justified.endContainer();
       justified.endLayout();
       justified.endContainer();
@@ -486,14 +486,14 @@ void main() {
       engine.layoutWrap(Flut5LayoutWrap.wrap);
       engine.beginLayout(0, 0, 1000, 500);
 
-      engine.beginContainer(120, 300);
-      engine.beginContainer(50, 20);
+      engine.beginLayoutContainer(120, 300);
+      engine.beginLayoutContainer(50, 20);
       expect(engine.containerContext!.x, 0);
       engine.endContainer();
-      engine.beginContainer(50, 20);
+      engine.beginLayoutContainer(50, 20);
       expect(engine.containerContext!.x, 50);
       engine.endContainer();
-      engine.beginContainer(50, 20); // 100 + 50 > 120 parent width
+      engine.beginLayoutContainer(50, 20); // 100 + 50 > 120 parent width
       expect(engine.containerContext!.x, 0);
       expect(engine.containerContext!.y, 20);
       engine.endContainer();
@@ -506,9 +506,9 @@ void main() {
       final engine = Flut5Engine();
       engine.layoutAlignItems(Flut5LayoutAlign.end);
       engine.beginLayout(0, 0, 400, 100);
-      engine.beginContainer(100, 30); // line cross size is 50 → shift by 20
+      engine.beginLayoutContainer(100, 30); // line cross size is 50 → shift by 20
       engine.endContainer();
-      engine.beginContainer(100, 50);
+      engine.beginLayoutContainer(100, 50);
       engine.endContainer();
       engine.endLayout();
       expect(translatesIn(engine), contains(const Offset(0, 20)));
@@ -516,9 +516,9 @@ void main() {
       final centered = Flut5Engine();
       centered.layoutAlignItems(Flut5LayoutAlign.center);
       centered.beginLayout(0, 0, 400, 100);
-      centered.beginContainer(100, 30);
+      centered.beginLayoutContainer(100, 30);
       centered.endContainer();
-      centered.beginContainer(100, 50);
+      centered.beginLayoutContainer(100, 50);
       centered.endContainer();
       centered.endLayout();
       expect(translatesIn(centered), contains(const Offset(0, 10)));
@@ -529,9 +529,9 @@ void main() {
       engine.layoutGap(10);
       engine.layoutJustifyContent(Flut5LayoutJustify.center);
       engine.beginLayout(0, 0, 250, 100);
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
-      engine.beginContainer(100, 30);
+      engine.beginLayoutContainer(100, 30);
       engine.endContainer();
       engine.endLayout();
       // Line content is 210 of 250 → 40 free → both shift by 20.
@@ -543,9 +543,9 @@ void main() {
       between.layoutGap(10);
       between.layoutJustifyContent(Flut5LayoutJustify.spaceBetween);
       between.beginLayout(0, 0, 250, 100);
-      between.beginContainer(100, 30);
+      between.beginLayoutContainer(100, 30);
       between.endContainer();
-      between.beginContainer(100, 30);
+      between.beginLayoutContainer(100, 30);
       between.endContainer();
       between.endLayout();
       // First stays, second takes all 40 of free space.
@@ -558,9 +558,9 @@ void main() {
       engine.layoutAlignItems(Flut5LayoutAlign.end);
       engine.layoutJustifyContent(Flut5LayoutJustify.end);
       engine.beginLayout(0, 0, 150, 400);
-      engine.beginContainer(100, 50); // line cross (width) is 100
+      engine.beginLayoutContainer(100, 50); // line cross (width) is 100
       engine.endContainer();
-      engine.beginContainer(80, 50); // 20 narrower → shifts right by 20
+      engine.beginLayoutContainer(80, 50); // 20 narrower → shifts right by 20
       engine.endContainer();
       engine.endLayout();
       // Main axis is y: content 100 of 400 → 300 free, packed at the end.
@@ -575,11 +575,11 @@ void main() {
       engine.layoutWrap(Flut5LayoutWrap.wrap);
       engine.layoutAlignItems(Flut5LayoutAlign.end);
       engine.beginLayout(0, 0, 250, 200);
-      engine.beginContainer(100, 30); // line 1, cross 50 → shifts 20
+      engine.beginLayoutContainer(100, 30); // line 1, cross 50 → shifts 20
       engine.endContainer();
-      engine.beginContainer(100, 50);
+      engine.beginLayoutContainer(100, 50);
       engine.endContainer();
-      engine.beginContainer(100, 20); // line 2, alone → no shift
+      engine.beginLayoutContainer(100, 20); // line 2, alone → no shift
       engine.endContainer();
       engine.endLayout();
       final shifts = translatesIn(engine);
@@ -632,7 +632,7 @@ void main() {
         final engine = Flut5Engine();
         engine.containerOverflow(mode);
         engine.beginLayout();
-        engine.beginContainer(100, 60);
+        engine.beginLayoutContainer(100, 60);
         // Without anything that sticks out, the clip may be left out.
         engine.rect(80, 40, 40, 40);
         engine.endContainer();
@@ -1126,8 +1126,7 @@ void main() {
     ];
 
     test('spans the outline bbox and classifies edge vs interior', () {
-      final grid = buildEngine(solidSquare)
-          .textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 10});
+      final grid = buildEngine(solidSquare).textToGrid('x', 0, 0, cellSize: 10);
 
       // The glyph occupies x 0..100 and, after the baseline Y-flip, y -100..0.
       expect(grid.cols, 10);
@@ -1169,7 +1168,7 @@ void main() {
         LineToCommand(70, 70),
         LineToCommand(70, 30),
         CloseCommand(),
-      ]).textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 10});
+      ]).textToGrid('x', 0, 0, cellSize: 10);
 
       // The hole's walls sit on cols/rows 3 and 7, so 4..6 is clean interior.
       for (int r = 4; r <= 6; r++) {
@@ -1201,7 +1200,7 @@ void main() {
         LineToCommand(100, 100),
         LineToCommand(40, 100),
         CloseCommand(),
-      ]).textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 10});
+      ]).textToGrid('x', 0, 0, cellSize: 10);
 
       // Row 2 runs cols 2..9; only its two ends touch empty space, so the
       // cells just inside them are body, not outline.
@@ -1238,7 +1237,7 @@ void main() {
         LineToCommand(60, 70),
         LineToCommand(60, 30),
         CloseCommand(),
-      ]).textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 5});
+      ]).textToGrid('x', 0, 0, cellSize: 5);
 
       for (int r = 0; r < grid.rows; r++) {
         for (int c = 0; c < grid.cols; c++) {
@@ -1274,26 +1273,18 @@ void main() {
 
     test('honors letterSpacing when sizing the grid', () {
       final tight = buildEngine(solidSquare)
-          .textToGrid('xx', 0, 0, args: {Flut5TextArg.cellSize: 10});
-      final spaced = (buildEngine(solidSquare)..letterSpacing(20)).textToGrid(
-        'xx',
-        0,
-        0,
-        args: {Flut5TextArg.cellSize: 10},
-      );
-      // The args map overrides engine state for this call only — previously
-      // letterSpacing was ambient-only and had no per-call form.
-      final viaArgs = buildEngine(solidSquare).textToGrid(
-        'xx',
-        0,
-        0,
-        args: {Flut5TextArg.cellSize: 10, Flut5TextArg.letterSpacing: 20},
-      );
+          .textToGrid('xx', 0, 0, cellSize: 10);
+      final spaced = (buildEngine(
+        solidSquare,
+      )..letterSpacing(20)).textToGrid('xx', 0, 0, cellSize: 10);
+      // The parameter overrides engine state for this call only.
+      final viaOverride = buildEngine(solidSquare)
+          .textToGrid('xx', 0, 0, cellSize: 10, letterSpacing: 20);
 
       // Advance 200 + glyph 100 = 300px wide; spacing adds one 20px gap.
       expect(tight.cols, 30);
       expect(spaced.cols, 32);
-      expect(viaArgs.cols, 32);
+      expect(viaOverride.cols, 32);
       expect(spaced.rows, tight.rows);
     });
 
@@ -1311,8 +1302,7 @@ void main() {
     });
 
     test('cellAt carries indices, geometry, and state together', () {
-      final grid = buildEngine(solidSquare)
-          .textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 10});
+      final grid = buildEngine(solidSquare).textToGrid('x', 0, 0, cellSize: 10);
       final cell = grid.cellAt(3, 4);
 
       expect(cell.col, 3);
@@ -1342,8 +1332,7 @@ void main() {
     });
 
     test('allCells walks every cell row-major and round-trips indices', () {
-      final grid = buildEngine(solidSquare)
-          .textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 10});
+      final grid = buildEngine(solidSquare).textToGrid('x', 0, 0, cellSize: 10);
       final cells = grid.allCells.toList();
 
       expect(cells, hasLength(grid.rows * grid.cols));
@@ -1374,7 +1363,7 @@ void main() {
         LineToCommand(70, 70),
         LineToCommand(70, 30),
         CloseCommand(),
-      ]).textToGrid('x', 0, 0, args: {Flut5TextArg.cellSize: 10});
+      ]).textToGrid('x', 0, 0, cellSize: 10);
 
       final filled = grid.filledCells.toList();
       final all = grid.allCells.toList();
@@ -1441,52 +1430,18 @@ void main() {
         ..textSize(100);
     }
 
-    test('coerces int values, since a map has no double context', () {
-      // `10` and `100` are int literals here — inside Map<String, dynamic>
-      // they stay ints, so the read side must coerce rather than throw.
-      final grid = buildEngine().textToGrid(
-        'x',
-        0,
-        0,
-        args: {Flut5TextArg.cellSize: 10, Flut5TextArg.fontSize: 100},
-      );
-
-      expect(grid.cellSize, 10.0);
-      expect(grid.cols, 10);
-    });
-
-    test('ignores unknown and inapplicable keys instead of throwing', () {
-      final grid = buildEngine().textToGrid(
-        'x',
-        0,
-        0,
-        args: {
-          Flut5TextArg.cellSize: 10,
-          'cellSise': 999, // typo
-          Flut5TextArg.sampleFactor: 4, // valid key, but not for textToGrid
-        },
-      );
-
-      expect(grid.cellSize, 10.0);
-      expect(grid.cols, 10);
-    });
-
-    test('ignores wrong-typed values and falls back to the default', () {
-      final grid = buildEngine().textToGrid(
-        'x',
-        0,
-        0,
-        args: {Flut5TextArg.cellSize: 'ten', Flut5TextArg.font: 'not a font'},
-      );
-
-      // Falls back to the 4px default, and to the engine's loaded font.
-      expect(grid.cellSize, closeTo(4, 0.001));
-      expect(grid.isEmpty, isFalse);
-    });
-
-    test('a null args map behaves exactly like no overrides', () {
+    test('null overrides behave exactly like no overrides', () {
       final a = buildEngine().textToGrid('x', 0, 0);
-      final b = buildEngine().textToGrid('x', 0, 0, args: null);
+      final b = buildEngine().textToGrid(
+        'x',
+        0,
+        0,
+        font: null,
+        fontSize: null,
+        letterSpacing: null,
+        cellSize: null,
+        lineHeight: null,
+      );
 
       expect(b.cols, a.cols);
       expect(b.rows, a.rows);
@@ -1497,38 +1452,18 @@ void main() {
       final engine = buildEngine();
 
       // fontSize 50 → scale 0.5 → a 50px glyph over 10px cells.
-      final small = engine.textToGrid(
-        'x',
-        0,
-        0,
-        args: {Flut5TextArg.fontSize: 50, Flut5TextArg.cellSize: 10},
-      );
+      final small = engine.textToGrid('x', 0, 0, fontSize: 50, cellSize: 10);
       expect(small.cols, 5);
 
       // The engine's own textSize is untouched.
-      final normal = engine.textToGrid(
-        'x',
-        0,
-        0,
-        args: {Flut5TextArg.cellSize: 10},
-      );
+      final normal = engine.textToGrid('x', 0, 0, cellSize: 10);
       expect(normal.cols, 10);
     });
 
-    test('sampleFactor and simplifyThreshold route through the map', () {
+    test('sampleFactor and simplifyThreshold reach the sampler', () {
       final engine = buildEngine();
-      final sparse = engine.textToPoints(
-        'x',
-        0,
-        0,
-        args: {Flut5TextArg.sampleFactor: 0.1},
-      );
-      final dense = engine.textToPoints(
-        'x',
-        0,
-        0,
-        args: {Flut5TextArg.sampleFactor: 2.0},
-      );
+      final sparse = engine.textToPoints('x', 0, 0, sampleFactor: 0.1);
+      final dense = engine.textToPoints('x', 0, 0, sampleFactor: 2.0);
 
       expect(dense.length, greaterThan(sparse.length));
     });
@@ -2662,7 +2597,7 @@ void main() {
     // is room to scroll), then returns the resulting scroll offset.
     Offset frame(Flut5Engine engine) {
       engine.renderQueue.clear();
-      engine.beginContainer(0, 0, 100, 100, {'id': 'box'});
+      engine.beginContainer(0, 0, 100, 100, id: 'box');
       engine.rect(0, 0, 400, 400);
       engine.endContainer();
       return scrollOffset(engine);

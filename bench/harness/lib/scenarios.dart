@@ -1516,10 +1516,14 @@ class ScrollContainerBenchScenario({super.flut5}) extends BenchScenario {
     fill(const Color.fromRGBO(255, 255, 255, 0.7));
     stroke(const Color(0xFF2563EB));
     strokeWeight(1.5);
-    beginContainer(pad, pad, halfW, boxH, {
-      'id': 'bench-scroll',
-      'borderRadius': 16,
-    });
+    beginContainer(
+      pad,
+      pad,
+      halfW,
+      boxH,
+      id: 'bench-scroll',
+      borderRadius: 16,
+    );
     final totalH = boxH * 3.0;
     final rowH = totalH / 200.0;
     textSize(11);
@@ -1563,7 +1567,7 @@ class ScrollContainerBenchScenario({super.flut5}) extends BenchScenario {
       fill(const Color(0xFFFFFFFF));
       stroke(const Color(0xFFCBD5E1));
       strokeWeight(1);
-      beginContainer(cardW, cardH, {'borderRadius': 6});
+      beginLayoutContainer(cardW, cardH, borderRadius: 6);
       final c = _palette[i % _palette.length];
       final shift = (i.isEven ? 0.0 : cardW * 0.72) + math.sin(step * 0.05 + i) * 3;
       noStroke();

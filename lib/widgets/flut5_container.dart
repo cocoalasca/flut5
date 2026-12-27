@@ -32,26 +32,49 @@ base class Flut5Container({
   /// Unified children list — holds either [Widget] or [Flut5UIElement], in insertion order.
   final List<Object> _items = [];
 
+  /// Sets the container's look and how it lays out its children; see
+  /// [Flut5UIElement.style] for the shared parameters.
+  ///
+  /// [direction], [gap], [align] and [justify] take the same values as in
+  /// `createContainer`, and [clearStyle] leaves them alone.
   @override
-  void style(dynamic props, [dynamic value]) {
-    super.style(props, value);
-    final resolved = props is String
-        ? {props: value}
-        : props as Map<String, dynamic>;
-    if (resolved.containsKey('align') && resolved['align'] != null) {
-      align = resolved['align'] as String;
-    }
-    if (resolved.containsKey('justify') && resolved['justify'] != null) {
-      justify = resolved['justify'] as String;
-    }
-    if (resolved.containsKey('gap') && resolved['gap'] != null) {
-      gap = (resolved['gap'] as num).toDouble();
-      _cachedSpacer = null;
-    }
-    if (resolved.containsKey('direction') && resolved['direction'] != null) {
-      direction = resolved['direction'] as String;
-      _cachedSpacer = null;
-    }
+  void style({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    String? direction,
+    double? gap,
+    String? align,
+    String? justify,
+  }) {
+    if (direction != null || gap != null) _cachedSpacer = null;
+    this.direction = direction ?? this.direction;
+    this.gap = gap ?? this.gap;
+    this.align = align ?? this.align;
+    this.justify = justify ?? this.justify;
+    super.style(
+      backgroundColor: backgroundColor,
+      borderColor: borderColor,
+      borderWeight: borderWeight,
+      borderRadius: borderRadius,
+      shadow: shadow,
+      padding: padding,
+      color: color,
+      fontFamily: fontFamily,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      letterSpacing: letterSpacing,
+      lineHeight: lineHeight,
+    );
   }
 
   void setChildren(List<Widget> children) {

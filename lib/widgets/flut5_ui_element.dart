@@ -116,30 +116,154 @@ abstract base class Flut5UIElement({
     notifyListeners();
   }
 
-  void style(dynamic props, [dynamic value]) {
-    final resolved = props is String
-        ? {props: value}
-        : Map<String, dynamic>.from(props as Map);
-    _styleMap = {..._styleMap, ...resolved}..removeWhere((k, v) => v == null);
+  /// Sets the element's look. Only what is passed changes; the rest keeps the
+  /// value it has, and so does anything passed as `null`. Use [clearStyle] to
+  /// go back to the default look.
+  ///
+  /// * [backgroundColor], [borderColor] and [color] (the text's) take a
+  ///   [Color], a hex or CSS `rgb()` string, a gray value (`0..255`) or a list
+  ///   of numbers.
+  /// * [shadow] takes a [BoxShadow], a map with `color`, `blur`, `spread`,
+  ///   `offsetX` and `offsetY`, or a list of either. An empty list removes it.
+  /// * [fontWeight] takes a [FontWeight] or a number (`100..900`).
+  /// * [lineHeight] is a multiple of [fontSize].
+  ///
+  /// Sliders, toggles, checkboxes and containers add parameters of their own.
+  ///
+  /// ```dart
+  /// button.style(backgroundColor: '#ff5500', borderRadius: 8, fontSize: 17);
+  /// ```
+  void style({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+  }) => mergeStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+  });
+
+  /// Sets what changes while the pointer is over the element, on top of
+  /// [style]. Takes the same parameters.
+  void hoverStyle({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+  }) => mergeHoverStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+  });
+
+  /// Sets what changes while the element is pressed, on top of [style]. Takes
+  /// the same parameters, and wins over [hoverStyle].
+  void styleFocus({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+  }) => mergeStyleFocus({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+  });
+
+  /// Drops everything set by [style].
+  void clearStyle() {
+    _styleMap = const {};
     _cachedStyleDecoration = null;
     notifyListeners();
   }
 
-  void hoverStyle(dynamic props, [dynamic value]) {
-    final resolved = props is String
-        ? {props: value}
-        : Map<String, dynamic>.from(props as Map);
-    _hoverStyleMap = {..._hoverStyleMap, ...resolved}
-      ..removeWhere((k, v) => v == null);
+  /// Drops everything set by [hoverStyle].
+  void clearHoverStyle() {
+    _hoverStyleMap = const {};
+    // Nothing tracks the pointer without a hover style, so don't keep a state
+    // that could be out of date when the next one is set.
+    _hovered.value = false;
     notifyListeners();
   }
 
-  void styleFocus(dynamic props, [dynamic value]) {
-    final resolved = props is String
-        ? {props: value}
-        : Map<String, dynamic>.from(props as Map);
-    _focusStyleMap = {..._focusStyleMap, ...resolved}
-      ..removeWhere((k, v) => v == null);
+  /// Drops everything set by [styleFocus].
+  void clearStyleFocus() {
+    _focusStyleMap = const {};
+    _clicked.value = false;
+    notifyListeners();
+  }
+
+  /// Adds [changes] to the style. For subclasses whose [style] takes more
+  /// parameters than the shared ones; sketches call [style].
+  @protected
+  void mergeStyle(Map<String, Object> changes) {
+    _styleMap = {..._styleMap, ...changes};
+    _cachedStyleDecoration = null;
+    notifyListeners();
+  }
+
+  /// [mergeStyle] for [hoverStyle].
+  @protected
+  void mergeHoverStyle(Map<String, Object> changes) {
+    _hoverStyleMap = {..._hoverStyleMap, ...changes};
+    notifyListeners();
+  }
+
+  /// [mergeStyle] for [styleFocus].
+  @protected
+  void mergeStyleFocus(Map<String, Object> changes) {
+    _focusStyleMap = {..._focusStyleMap, ...changes};
     notifyListeners();
   }
 

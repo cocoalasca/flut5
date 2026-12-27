@@ -609,7 +609,7 @@ class ContainerCardsBenchScenario({super.flut5}) extends BenchScenario {
         i ~/ columns % rows * (_cardHeight + 6) + 3,
         _cardWidth,
         _cardHeight,
-        const {'borderRadius': 6},
+        borderRadius: 6,
       );
       final level = 0.5 + 0.5 * math.sin(step * 0.05 + i);
       noStroke();

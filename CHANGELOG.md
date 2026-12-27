@@ -87,6 +87,19 @@
   `debug`, `profile`, `release`) and `isDebug`. Every browser's target is
   `web`, and `isMobile` / `isDesktop` still tell a phone's browser from a
   laptop's. Outside a sketch, use `Flut5Platform.current`.
+* **Breaking:** `textToPaths()`, `textToPoints()`, `textToContours()`,
+  `textToGrid()` and their per-character variants take their overrides as
+  optional named parameters instead of an `args` map, and `Flut5TextArg` is
+  gone: write `textToPoints('Hi', 0, 0, sampleFactor: 0.8)`.
+* **Breaking:** `beginContainer()` takes `id`, `borderRadius` and the pointer
+  callbacks as named parameters instead of an `args` map:
+  `beginContainer(20, 20, 100, 60, borderRadius: 12)`. Inside `beginLayout()`,
+  containers are opened with the new `beginLayoutContainer(w, h)`.
+* **Breaking:** `style()`, `hoverStyle()` and `styleFocus()` of buttons,
+  labels, sliders, toggles, checkboxes and containers take named parameters
+  instead of a map or a key and a value: `button.style(fontSize: 17)`. `null`
+  leaves a value as it is. `shadow: const []` removes a shadow, and the new
+  `clearStyle()`, `clearHoverStyle()` and `clearStyleFocus()` drop everything.
 * **Breaking:** `smoothedFrameRate` and `smoothedFrameTimeMs` are renamed
   `avgFrameRate` and `avgFrameTime`: the average frames per second and
   milliseconds per frame over recent frames, `null` until a frame has been

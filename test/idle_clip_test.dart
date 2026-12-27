@@ -162,7 +162,7 @@ class _Cards(
           5 + i ~/ 3 * 35,
           _width,
           _height,
-          const {'borderRadius': 8},
+          borderRadius: 8,
         );
       content(_engine, frame);
       _engine.endContainer();

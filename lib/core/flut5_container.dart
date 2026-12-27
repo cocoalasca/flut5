@@ -244,8 +244,8 @@ class const Flut5ContainerContext({
 
 /// Bookkeeping for one open layout scope, stacked so layouts nest. A frame is
 /// pushed by [Flut5ContainerMixin.beginLayout] (a *root* frame) and by every
-/// layout-managed [Flut5ContainerMixin.beginContainer] (so containers nested
-/// inside a layout container flow within it), and popped by the matching
+/// [Flut5ContainerMixin.beginLayoutContainer] (so containers nested inside a
+/// layout container flow within it), and popped by the matching
 /// `endLayout()` / `endContainer()`.
 class _Flut5LayoutFrame({
   /// Flow direction for the containers placed directly in this frame.
@@ -283,8 +283,8 @@ class _Flut5LayoutFrame({
   required final double crossLimit,
 
   /// `true` for frames opened by `beginLayout()`, `false` for frames opened
-  /// by a layout-managed `beginContainer()`. `endLayout()` uses it to detect
-  /// containers left open inside the layout.
+  /// by `beginLayoutContainer()`. `endLayout()` uses it to detect containers
+  /// left open inside the layout.
   required final bool isRoot,
 }) {
   /// Whether [align] / [justify] deviate from their defaults — only then do
@@ -322,9 +322,11 @@ class _Flut5ContainerFrame({
   required final double w,
   required final double h,
 
-  /// The `args` map passed to `beginContainer()`; read again at
-  /// `endContainer()` to dispatch the per-container pointer callbacks.
-  required final Map<String, dynamic>? args,
+  /// The per-container pointer callbacks, dispatched at `endContainer()`.
+  required final void Function(SketchPointerEvent)? pointerDown,
+  required final void Function(SketchPointerEvent)? pointerUp,
+  required final void Function(SketchPointerEvent)? pointerMove,
+  required final void Function(SketchPointerEvent)? pointerDragged,
 
   /// Overflow mode snapshotted when the container was opened, so a
   /// `containerOverflow()` call made *inside* the container only affects
@@ -654,8 +656,9 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
 
   /// Resets the accumulated scroll offset for a container.
   ///
-  /// Pass the same `id` that was used in the container's `args['id']`. When
-  /// `id` is `null`, every tracked container's scroll state is cleared.
+  /// Pass the same `id` that was used in the [beginContainer] or
+  /// [beginLayoutContainer] call. When `id` is `null`, every tracked
+  /// container's scroll state is cleared.
   void resetContainerScroll([String? id]) {
     if (id == null) {
       _containerScrollStates.clear();
@@ -913,7 +916,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   // ── Layout ───────────────────────────────────────────────────────────────
 
   /// Open layout frames, innermost last. `beginLayout()` pushes a root frame,
-  /// every layout-managed `beginContainer()` pushes a child frame, and the
+  /// every `beginLayoutContainer()` pushes a child frame, and the
   /// matching `endLayout()` / `endContainer()` pops it. Force-cleared once per
   /// frame by the painter via [closeUnbalancedLayouts].
   final List<_Flut5LayoutFrame> _layoutStack = [];
@@ -936,8 +939,8 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   /// Sets the direction in which subsequently opened layout scopes flow their
   /// containers. Like [containerOverflow], the value is snapshotted when a
   /// scope opens: calling it before [beginLayout] sets the whole layout's
-  /// direction, and calling it before a [beginContainer] inside a layout sets
-  /// the direction used for *that container's* nested containers.
+  /// direction, and calling it before a [beginLayoutContainer] sets the
+  /// direction used for *that container's* nested containers.
   void layoutDirection(Flut5LayoutDirection direction) {
     _layoutDirection = direction;
   }
@@ -982,8 +985,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   /// by the padding's leading edges, and the wrap limits (see [layoutWrap])
   /// shrink to the padded content box. Snapshotted per scope exactly like
   /// [layoutDirection]: call it before [beginLayout] for the layout itself,
-  /// or before a [beginContainer] inside a layout for that container's
-  /// children.
+  /// or before a [beginLayoutContainer] for that container's children.
   void layoutPadding(EdgeInsets padding) {
     _layoutPadding = padding;
   }
@@ -1139,7 +1141,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   }
 
   /// Opens a layout scope: until the matching [endLayout], containers are
-  /// opened with `beginContainer(w, h)` — width and height only — and the
+  /// opened with [beginLayoutContainer] — width and height only — and the
   /// layout positions them, flowing them in the current [layoutDirection]
   /// separated by the current [layoutGap], inset by the current
   /// [layoutPadding], and wrapped onto new lines per the current [layoutWrap].
@@ -1150,8 +1152,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   /// [layoutPadding] *before* opening the scope — like [containerOverflow],
   /// the values are snapshotted when the scope opens.
   ///
-  /// A layout belongs inside an absolute `(x, y, w, h)` [beginContainer]
-  /// scope, which acts as its box: the layout's bounds (for wrapping and
+  /// A layout belongs inside a [beginContainer] scope, which acts as its box: the layout's bounds (for wrapping and
   /// justification) default to that container's declared size, minus the
   /// layout's offset. [w] / [h] override the bounds explicitly. Calling
   /// `beginLayout()` outside any container logs a console warning and falls
@@ -1171,11 +1172,11 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   /// layoutWrap(Flut5LayoutWrap.wrap);
   /// beginContainer(20, 20, 250, 200); // the layout's box
   /// beginLayout();
-  /// beginContainer(100, 60); // placed at (0, 0)
+  /// beginLayoutContainer(100, 60); // placed at (0, 0)
   /// endContainer();
-  /// beginContainer(100, 60); // placed at (110, 0)
+  /// beginLayoutContainer(100, 60); // placed at (110, 0)
   /// endContainer();
-  /// beginContainer(100, 60); // would end at 320 > 250 → wraps to (0, 70)
+  /// beginLayoutContainer(100, 60); // would end at 320 > 250 → wraps to (0, 70)
   /// endContainer();
   /// endLayout();
   /// endContainer();
@@ -1290,18 +1291,16 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   /// modes are snapshotted by [beginContainer], so calling them inside an open
   /// container only affects nested containers, never the one already open.
   ///
-  /// Recognized [args] keys:
+  /// Optional parameters:
   ///
-  /// * `'borderRadius'` → `num`; when non-zero, the background rect is drawn
-  ///   with rounded corners of that radius and the clip uses the same radius
-  ///   so the inner content matches.
-  /// * `'id'` → `String`; identity used for the scroll state map. When
-  ///   omitted, the container is known by its `(x, y, w, h)` rect and, if that
+  /// * [borderRadius] — above 0, the background rect is drawn with rounded
+  ///   corners of that radius and the clip uses the same radius so the inner
+  ///   content matches.
+  /// * [id] — identity used for the scroll state map. When omitted, the container is known by its `(x, y, w, h)` rect and, if that
   ///   changes, by its place in the draw order. Give containers that come and
   ///   go between frames an `id` so they keep their own scroll position.
-  /// * `'pointerDown'` / `'pointerUp'` / `'pointerMove'` / `'pointerDragged'` →
-  ///   `void Function(SketchPointerEvent)`, the container-scoped mirrors of the
-  ///   sketch's pointer handlers. Each fires only for events whose location
+  /// * [pointerDown] / [pointerUp] / [pointerMove] / [pointerDragged] — the
+  ///   container-scoped mirrors of the sketch's pointer handlers. Each fires only for events whose location
   ///   falls inside the container's bounds, and receives the event with
   ///   `location` / `plocation` rebased to coordinates local to the container's
   ///   top-left corner (`velocity` is left unchanged). Like the sketch handlers
@@ -1309,7 +1308,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   ///   [endContainer]. Events are buffered and dispatched on the next frame
   ///   (one-frame latency, as with the wheel), and use a simple per-event
   ///   hit-test: a press that starts inside but releases outside does not
-  ///   deliver `'pointerUp'` to this container. The callbacks fire from
+  ///   deliver [pointerUp] to this container. The callbacks fire from
   ///   [endContainer].
   ///
   /// In both [Flut5ContainerOverflow.hidden] and [Flut5ContainerOverflow.scroll]
@@ -1328,95 +1327,120 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
   ///
   /// ```dart
   /// containerOverflow(Flut5ContainerOverflow.scroll);
-  /// beginContainer(20, 20, 100, 60, {
-  ///   'id': 'gallery',
-  ///   'borderRadius': 12,
-  /// });
+  /// beginContainer(20, 20, 100, 60, id: 'gallery', borderRadius: 12);
   /// final ctx = containerContext!;
   /// fill(ctx.pointerIsOver ? 'orange' : 'red');
   /// ellipse(ctx.mouseX, ctx.mouseY, 30, 30); // local to the container.
   /// endContainer();
   /// ```
   ///
-  /// Inside a [beginLayout] scope the container is positioned by the layout,
-  /// so only width and height are passed — `beginContainer(w, h)` or
-  /// `beginContainer(w, h, args)`. See [beginLayout].
+  /// Inside a [beginLayout] scope the layout positions the containers: open
+  /// them with [beginLayoutContainer] instead. Called there anyway, this logs
+  /// a console warning and ignores [x] and [y].
   void beginContainer(
-    double xOrW,
-    double yOrH, [
-    Object? wOrArgs,
-    double? h,
-    Map<String, dynamic>? args,
-  ]) {
-    // The args map arrives in slot 3 in the layout form and slot 5 in the
-    // positioned form.
-    final mapArgs = switch (wOrArgs) {
-      final Map<String, dynamic> m => m,
-      final Map m => Map<String, dynamic>.from(m),
-      _ => args,
-    };
-
-    if (_layoutStack.isNotEmpty) {
-      var w = xOrW, hResolved = yOrH;
-      if (wOrArgs is num) {
-        Flut5Console.printLater(
-          'beginContainer(): x/y are ignored inside a layout — the layout '
-          'positions the container, pass only w and h',
-        );
-        w = wOrArgs.toDouble();
-        hResolved = h ?? 0;
-      }
-      final pos = _layoutPlaceChild(_layoutStack.last, w, hResolved);
-      _openContainer(
-        pos.dx,
-        pos.dy,
-        w,
-        hResolved,
-        mapArgs,
-        layoutManaged: true,
-      );
-      return;
-    }
-
-    if (wOrArgs is! num) {
+    double x,
+    double y,
+    double w,
+    double h, {
+    String? id,
+    double borderRadius = 0,
+    void Function(SketchPointerEvent)? pointerDown,
+    void Function(SketchPointerEvent)? pointerUp,
+    void Function(SketchPointerEvent)? pointerMove,
+    void Function(SketchPointerEvent)? pointerDragged,
+  }) {
+    var left = x, top = y;
+    final layoutManaged = _layoutStack.isNotEmpty;
+    if (layoutManaged) {
       Flut5Console.printLater(
-        'beginContainer(w, h) requires an open layout — call beginLayout() '
-        'first, or pass x, y, w and h',
+        'beginContainer(): x/y are ignored inside a layout — the layout '
+        'positions the container, use beginLayoutContainer(w, h)',
       );
-      _openContainer(0, 0, xOrW, yOrH, mapArgs, layoutManaged: false);
-      return;
-    }
-
-    if (h == null) {
-      Flut5Console.printLater(
-        'beginContainer(x, y, w, h): missing h — using 0',
-      );
+      final place = _layoutPlaceChild(_layoutStack.last, w, h);
+      left = place.dx;
+      top = place.dy;
     }
     _openContainer(
-      xOrW,
-      yOrH,
-      wOrArgs.toDouble(),
-      h ?? 0,
-      args,
-      layoutManaged: false,
+      left,
+      top,
+      w,
+      h,
+      id: id,
+      borderRadius: borderRadius,
+      pointerDown: pointerDown,
+      pointerUp: pointerUp,
+      pointerMove: pointerMove,
+      pointerDragged: pointerDragged,
+      layoutManaged: layoutManaged,
     );
   }
 
-  /// Shared body of [beginContainer], called with the resolved position, size
-  /// and args. [layoutManaged] marks containers positioned by an enclosing
+  /// Opens a container of size ([w], [h]) inside a [beginLayout] scope, which
+  /// decides where it goes. Close it with [endContainer].
+  ///
+  /// Apart from its position it is the same as [beginContainer], and takes the
+  /// same optional parameters. Without an open layout it logs a console warning
+  /// and opens at `(0, 0)`.
+  ///
+  /// ```dart
+  /// beginLayout();
+  /// beginLayoutContainer(100, 60, borderRadius: 12);
+  /// endContainer();
+  /// endLayout();
+  /// ```
+  void beginLayoutContainer(
+    double w,
+    double h, {
+    String? id,
+    double borderRadius = 0,
+    void Function(SketchPointerEvent)? pointerDown,
+    void Function(SketchPointerEvent)? pointerUp,
+    void Function(SketchPointerEvent)? pointerMove,
+    void Function(SketchPointerEvent)? pointerDragged,
+  }) {
+    var place = Offset.zero;
+    final layoutManaged = _layoutStack.isNotEmpty;
+    if (layoutManaged) {
+      place = _layoutPlaceChild(_layoutStack.last, w, h);
+    } else {
+      Flut5Console.printLater(
+        'beginLayoutContainer(w, h) requires an open layout — call '
+        'beginLayout() first, or use beginContainer(x, y, w, h)',
+      );
+    }
+    _openContainer(
+      place.dx,
+      place.dy,
+      w,
+      h,
+      id: id,
+      borderRadius: borderRadius,
+      pointerDown: pointerDown,
+      pointerUp: pointerUp,
+      pointerMove: pointerMove,
+      pointerDragged: pointerDragged,
+      layoutManaged: layoutManaged,
+    );
+  }
+
+  /// Shared body of [beginContainer] and [beginLayoutContainer], called with
+  /// the resolved position. [layoutManaged] marks containers positioned by an enclosing
   /// [beginLayout] scope; they open a nested layout frame so their own child
   /// containers flow inside them.
   void _openContainer(
     double x,
     double y,
     double w,
-    double h,
-    Map<String, dynamic>? args, {
+    double h, {
+    required String? id,
+    required double borderRadius,
+    required void Function(SketchPointerEvent)? pointerDown,
+    required void Function(SketchPointerEvent)? pointerUp,
+    required void Function(SketchPointerEvent)? pointerMove,
+    required void Function(SketchPointerEvent)? pointerDragged,
     required bool layoutManaged,
   }) {
-    final radiusArg = args?['borderRadius'];
-    final double radius = (radiusArg is num) ? radiusArg.toDouble() : 0.0;
-    final bool rounded = radius > 0;
+    final bool rounded = borderRadius > 0;
 
     final bool alignedLayout = layoutManaged && _layoutStack.last.aligned;
     final bool singleScope =
@@ -1427,7 +1451,16 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
 
     if (singleScope) {
       if (rounded) {
-        rect(x, y, w, h, radius, radius, radius, radius);
+        rect(
+          x,
+          y,
+          w,
+          h,
+          borderRadius,
+          borderRadius,
+          borderRadius,
+          borderRadius,
+        );
       } else {
         rect(x, y, w, h);
       }
@@ -1455,7 +1488,16 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
       translate(x, y);
 
       if (rounded) {
-        rect(0, 0, w, h, radius, radius, radius, radius);
+        rect(
+          0,
+          0,
+          w,
+          h,
+          borderRadius,
+          borderRadius,
+          borderRadius,
+          borderRadius,
+        );
       } else {
         rect(0, 0, w, h);
       }
@@ -1468,7 +1510,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     final overflow = _containerOverflow;
     var clipAt = -1, clipNumber = -1;
     if (overflow != Flut5ContainerOverflow.visible) {
-      clipRect(0, 0, w, h, radius: rounded ? radius : null);
+      clipRect(0, 0, w, h, radius: rounded ? borderRadius : null);
       if (overflow == Flut5ContainerOverflow.hidden) {
         clipAt = renderQueue.findClipToDrop();
         clipNumber = renderQueue.lastClipNumber;
@@ -1483,8 +1525,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
       // known until the content's bounds are measured, so we reserve a
       // placeholder translate here, let the content record unshifted, then
       // endContainer() measures and patches it in O(1) via replaceAt.
-      final idArg = args?['id'];
-      scrollId = idArg is String ? idArg : null;
+      scrollId = id;
 
       renderQueue.flushPending();
       slot = renderQueue.itemCount;
@@ -1498,7 +1539,10 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
         y: y,
         w: w,
         h: h,
-        args: args,
+        pointerDown: pointerDown,
+        pointerUp: pointerUp,
+        pointerMove: pointerMove,
+        pointerDragged: pointerDragged,
         overflow: overflow,
         overscroll: _containerOverscroll,
         slot: slot,
@@ -1526,11 +1570,12 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     }
   }
 
-  /// Closes the innermost container opened by [beginContainer]: in scroll mode
+  /// Closes the innermost container opened by [beginContainer] or
+  /// [beginLayoutContainer]: in scroll mode
   /// measures the content recorded since [beginContainer] and back-fills the
   /// scroll translate, closes the container's transform/clip scopes, and
   /// dispatches this frame's buffered pointer events to the container's
-  /// `'pointerDown'` / `'pointerUp'` / `'pointerMove'` / `'pointerDragged'`
+  /// `pointerDown` / `pointerUp` / `pointerMove` / `pointerDragged`
   /// callbacks. For a container positioned by a [beginLayout] scope it also
   /// advances the layout's cursor, so the next sibling flows after it.
   ///
@@ -1553,7 +1598,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     if (_layoutStack.isNotEmpty && _layoutStack.last.isRoot) {
       Flut5Console.printLater(
         'endContainer() called inside a layout without a matching '
-        'beginContainer() in that layout — ignored; containers opened before '
+        'beginLayoutContainer() in that layout — ignored; containers opened before '
         'beginLayout() must be closed after endLayout()',
       );
       return;
@@ -1622,13 +1667,7 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     // Dispatch buffered pointer events to the per-container callbacks. Done
     // after drawing and outside the transform scope: these are state-setting
     // handlers (like the sketch's), not draw calls.
-    _dispatchContainerPointerEvents(
-      frame.x,
-      frame.y,
-      frame.w,
-      frame.h,
-      frame.args,
-    );
+    _dispatchContainerPointerEvents(frame);
   }
 
   /// Force-closes containers left open by a missing [endContainer] and warns
@@ -1652,46 +1691,35 @@ mixin Flut5ContainerMixin on Flut5Transform, Flut52DPrimitives, Flut5Clip {
     }
   }
 
-  /// Routes this frame's buffered pointer events to the `'pointerDown'` /
-  /// `'pointerUp'` / `'pointerMove'` / `'pointerDragged'` callbacks in [args].
+  /// Routes this frame's buffered pointer events to [container]'s callbacks.
   /// Only events whose location falls inside the container's `(x, y, w, h)` rect
   /// are delivered, each with `location` / `plocation` rebased to coordinates
   /// local to the container's top-left corner. Bounds tests use canvas-local
   /// coordinates, matching the scroll path's root-transform assumption.
-  void _dispatchContainerPointerEvents(
-    double x,
-    double y,
-    double w,
-    double h,
-    Map<String, dynamic>? args,
-  ) {
-    if (args == null) return;
-    final onDown = args['pointerDown'];
-    final onUp = args['pointerUp'];
-    final onMove = args['pointerMove'];
-    final onDragged = args['pointerDragged'];
-    final hasAny =
-        onDown is void Function(SketchPointerEvent) ||
-        onUp is void Function(SketchPointerEvent) ||
-        onMove is void Function(SketchPointerEvent) ||
-        onDragged is void Function(SketchPointerEvent);
-    if (!hasAny) return;
+  void _dispatchContainerPointerEvents(_Flut5ContainerFrame container) {
+    if (container.pointerDown == null &&
+        container.pointerUp == null &&
+        container.pointerMove == null &&
+        container.pointerDragged == null) {
+      return;
+    }
 
     final events = pendingPointerEvents;
     if (events.isEmpty) return;
 
+    final _Flut5ContainerFrame(:x, :y, :w, :h) = container;
     for (final frame in events) {
       final loc = frame.event.location;
       if (loc.dx < x || loc.dx > x + w || loc.dy < y || loc.dy > y + h) {
         continue;
       }
       final handler = switch (frame.phase) {
-        Flut5PointerPhase.down => onDown,
-        Flut5PointerPhase.up => onUp,
-        Flut5PointerPhase.move => onMove,
-        Flut5PointerPhase.drag => onDragged,
+        Flut5PointerPhase.down => container.pointerDown,
+        Flut5PointerPhase.up => container.pointerUp,
+        Flut5PointerPhase.move => container.pointerMove,
+        Flut5PointerPhase.drag => container.pointerDragged,
       };
-      if (handler is! void Function(SketchPointerEvent)) continue;
+      if (handler == null) continue;
       final e = frame.event;
       handler(
         SketchPointerEvent(

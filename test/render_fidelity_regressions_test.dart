@@ -682,7 +682,7 @@ void main() {
             ..noStroke()
             ..textFont(_family)
             ..textSize(12)
-            ..beginContainer(20, 20, 220, 160, {'id': 'list'});
+            ..beginContainer(20, 20, 220, 160, id: 'list');
           for (var i = 0; i < 400; i++) {
             engine
               ..fill(
@@ -720,7 +720,7 @@ void main() {
           ..noStroke()
           ..textFont(_family)
           ..textSize(12)
-          ..beginContainer(20, 20, 220, 160, {'id': 'list'})
+          ..beginContainer(20, 20, 220, 160, id: 'list')
           ..translate(0, -1370);
         for (var i = 0; i < 400; i++) {
           whole

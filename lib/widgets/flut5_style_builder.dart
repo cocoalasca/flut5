@@ -12,9 +12,10 @@ Color? resolveColor(dynamic value) => flut5TryResolveSingleColor(value);
 
 /// Resolves shadow input into a [List<BoxShadow>].
 /// Accepts: a single [BoxShadow], a [List<BoxShadow>], a [Map] (parsed),
-/// or a [List<Map>] (each parsed). Returns null if [value] is null or unrecognised.
+/// or a [List<Map>] (each parsed). Returns null if [value] is null, an empty
+/// list or unrecognised.
 List<BoxShadow>? resolveShadows(dynamic value) {
-  if (value == null) return null;
+  if (value == null || (value is List && value.isEmpty)) return null;
   if (value is BoxShadow) return [value];
   if (value is List<BoxShadow>) return value;
   if (value is Map) return [_mapToBoxShadow(value)];

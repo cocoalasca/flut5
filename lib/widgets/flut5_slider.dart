@@ -31,15 +31,178 @@ base class Flut5Slider(
     }
   }
 
+  /// Sets the slider's look; see [Flut5UIElement.style] for the shared
+  /// parameters and the kinds of colors and shadows accepted.
+  ///
+  /// * [trackColor] and [activeTrackColor] also take a gradient: a
+  ///   [LinearGradient], a list of colors, or a list of maps with `color` and
+  ///   `stop`.
+  /// * [thumbSize] is the thumb's radius. [thumbBorderRadius] turns the round
+  ///   thumb into a rounded square.
+  /// * [shadow] is the track's.
+  @override
+  void style({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? trackColor,
+    Object? activeTrackColor,
+    double? trackHeight,
+    Object? trackBorderColor,
+    double? trackBorderWeight,
+    double? trackBorderRadius,
+    Object? thumbColor,
+    double? thumbSize,
+    Object? thumbShadow,
+    Object? thumbBorderColor,
+    double? thumbBorderWeight,
+    double? thumbBorderRadius,
+  }) => mergeStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'trackColor': ?trackColor,
+    'activeTrackColor': ?activeTrackColor,
+    'trackHeight': ?trackHeight,
+    'trackBorderColor': ?trackBorderColor,
+    'trackBorderWeight': ?trackBorderWeight,
+    'trackBorderRadius': ?trackBorderRadius,
+    'thumbColor': ?thumbColor,
+    'thumbSize': ?thumbSize,
+    'thumbShadow': ?thumbShadow,
+    'thumbBorderColor': ?thumbBorderColor,
+    'thumbBorderWeight': ?thumbBorderWeight,
+    'thumbBorderRadius': ?thumbBorderRadius,
+  });
+
+  @override
+  void hoverStyle({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? trackColor,
+    Object? activeTrackColor,
+    double? trackHeight,
+    Object? trackBorderColor,
+    double? trackBorderWeight,
+    double? trackBorderRadius,
+    Object? thumbColor,
+    double? thumbSize,
+    Object? thumbShadow,
+    Object? thumbBorderColor,
+    double? thumbBorderWeight,
+    double? thumbBorderRadius,
+  }) => mergeHoverStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'trackColor': ?trackColor,
+    'activeTrackColor': ?activeTrackColor,
+    'trackHeight': ?trackHeight,
+    'trackBorderColor': ?trackBorderColor,
+    'trackBorderWeight': ?trackBorderWeight,
+    'trackBorderRadius': ?trackBorderRadius,
+    'thumbColor': ?thumbColor,
+    'thumbSize': ?thumbSize,
+    'thumbShadow': ?thumbShadow,
+    'thumbBorderColor': ?thumbBorderColor,
+    'thumbBorderWeight': ?thumbBorderWeight,
+    'thumbBorderRadius': ?thumbBorderRadius,
+  });
+
+  @override
+  void styleFocus({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? trackColor,
+    Object? activeTrackColor,
+    double? trackHeight,
+    Object? trackBorderColor,
+    double? trackBorderWeight,
+    double? trackBorderRadius,
+    Object? thumbColor,
+    double? thumbSize,
+    Object? thumbShadow,
+    Object? thumbBorderColor,
+    double? thumbBorderWeight,
+    double? thumbBorderRadius,
+  }) => mergeStyleFocus({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'trackColor': ?trackColor,
+    'activeTrackColor': ?activeTrackColor,
+    'trackHeight': ?trackHeight,
+    'trackBorderColor': ?trackBorderColor,
+    'trackBorderWeight': ?trackBorderWeight,
+    'trackBorderRadius': ?trackBorderRadius,
+    'thumbColor': ?thumbColor,
+    'thumbSize': ?thumbSize,
+    'thumbShadow': ?thumbShadow,
+    'thumbBorderColor': ?thumbBorderColor,
+    'thumbBorderWeight': ?thumbBorderWeight,
+    'thumbBorderRadius': ?thumbBorderRadius,
+  });
+
   /// Wraps super's styled content in a [SliderTheme] so slider-specific style
   /// keys are picked up by the [Slider] inside [buildInner].
   /// Hover/click states automatically apply because [effectiveStyleMap] merges
   /// overrides, and [buildInteractive] triggers a rebuild on state change.
-  ///
-  /// Supported style keys:
-  ///   thumbColor, thumbSize, thumbShadow, thumbBorderColor, thumbBorderWeight, thumbBorderRadius
-  ///   trackHeight, trackColor (Color or gradient), activeTrackColor (Color or gradient),
-  ///   trackBorderColor, trackBorderWeight, trackBorderRadius, shadow (track shadow)
   @override
   Widget buildContent(BuildContext context) {
     final style = effectiveStyleMap();

@@ -21,17 +21,172 @@ base class Flut5Toggle({var bool value = false, required super.removeElement})
     }
   }
 
+  /// Sets the toggle's look; see [Flut5UIElement.style] for the shared
+  /// parameters and the kinds of colors and shadows accepted.
+  ///
+  /// * [backgroundColor] / [activeBackgroundColor] color the track when off /
+  ///   on. [trackColor] / [activeTrackColor] do the same, and give way to them.
+  /// * [trackWidth] and [trackHeight] give way to [dimensions].
+  /// * [borderColor], [borderWeight], [borderRadius] and [shadow] are the
+  ///   track's.
+  ///
+  /// [padding] and the text parameters have no effect here.
+  @override
+  void style({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? activeBackgroundColor,
+    Object? trackColor,
+    Object? activeTrackColor,
+    double? trackWidth,
+    double? trackHeight,
+    Object? thumbColor,
+    Object? activeThumbColor,
+    Object? thumbShadow,
+    Object? thumbBorderColor,
+    double? thumbBorderWeight,
+    double? thumbBorderRadius,
+  }) => mergeStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'activeBackgroundColor': ?activeBackgroundColor,
+    'trackColor': ?trackColor,
+    'activeTrackColor': ?activeTrackColor,
+    'trackWidth': ?trackWidth,
+    'trackHeight': ?trackHeight,
+    'thumbColor': ?thumbColor,
+    'activeThumbColor': ?activeThumbColor,
+    'thumbShadow': ?thumbShadow,
+    'thumbBorderColor': ?thumbBorderColor,
+    'thumbBorderWeight': ?thumbBorderWeight,
+    'thumbBorderRadius': ?thumbBorderRadius,
+  });
+
+  @override
+  void hoverStyle({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? activeBackgroundColor,
+    Object? trackColor,
+    Object? activeTrackColor,
+    double? trackWidth,
+    double? trackHeight,
+    Object? thumbColor,
+    Object? activeThumbColor,
+    Object? thumbShadow,
+    Object? thumbBorderColor,
+    double? thumbBorderWeight,
+    double? thumbBorderRadius,
+  }) => mergeHoverStyle({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'activeBackgroundColor': ?activeBackgroundColor,
+    'trackColor': ?trackColor,
+    'activeTrackColor': ?activeTrackColor,
+    'trackWidth': ?trackWidth,
+    'trackHeight': ?trackHeight,
+    'thumbColor': ?thumbColor,
+    'activeThumbColor': ?activeThumbColor,
+    'thumbShadow': ?thumbShadow,
+    'thumbBorderColor': ?thumbBorderColor,
+    'thumbBorderWeight': ?thumbBorderWeight,
+    'thumbBorderRadius': ?thumbBorderRadius,
+  });
+
+  @override
+  void styleFocus({
+    Object? backgroundColor,
+    Object? borderColor,
+    double? borderWeight,
+    double? borderRadius,
+    Object? shadow,
+    EdgeInsetsGeometry? padding,
+    Object? color,
+    String? fontFamily,
+    double? fontSize,
+    Object? fontWeight,
+    double? letterSpacing,
+    double? lineHeight,
+    Object? activeBackgroundColor,
+    Object? trackColor,
+    Object? activeTrackColor,
+    double? trackWidth,
+    double? trackHeight,
+    Object? thumbColor,
+    Object? activeThumbColor,
+    Object? thumbShadow,
+    Object? thumbBorderColor,
+    double? thumbBorderWeight,
+    double? thumbBorderRadius,
+  }) => mergeStyleFocus({
+    'backgroundColor': ?backgroundColor,
+    'borderColor': ?borderColor,
+    'borderWeight': ?borderWeight,
+    'borderRadius': ?borderRadius,
+    'shadow': ?shadow,
+    'padding': ?padding,
+    'color': ?color,
+    'fontFamily': ?fontFamily,
+    'fontSize': ?fontSize,
+    'fontWeight': ?fontWeight,
+    'letterSpacing': ?letterSpacing,
+    'lineHeight': ?lineHeight,
+    'activeBackgroundColor': ?activeBackgroundColor,
+    'trackColor': ?trackColor,
+    'activeTrackColor': ?activeTrackColor,
+    'trackWidth': ?trackWidth,
+    'trackHeight': ?trackHeight,
+    'thumbColor': ?thumbColor,
+    'activeThumbColor': ?activeThumbColor,
+    'thumbShadow': ?thumbShadow,
+    'thumbBorderColor': ?thumbBorderColor,
+    'thumbBorderWeight': ?thumbBorderWeight,
+    'thumbBorderRadius': ?thumbBorderRadius,
+  });
+
   /// Builds the complete toggle visual — track + animated thumb.
   /// Does NOT call super so the base Container wrapper is skipped;
   /// all decoration (track color, border, shadow) is handled here.
-  ///
-  /// Supported style keys:
-  ///   backgroundColor (inactive track), activeBackgroundColor (active track),
-  ///   trackColor (alias for backgroundColor), activeTrackColor (alias for activeBackgroundColor),
-  ///   trackWidth, trackHeight,
-  ///   borderRadius, borderColor, borderWeight, shadow (track shadow),
-  ///   thumbColor, activeThumbColor, thumbShadow,
-  ///   thumbBorderColor, thumbBorderWeight, thumbBorderRadius
   @override
   Widget buildContent(BuildContext context) {
     final style = effectiveStyleMap();
