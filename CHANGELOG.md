@@ -142,6 +142,15 @@
   vectors instead. The unused `Flut5SteeringNavigation` mixin is removed.
   `steeringTurboMode`, `steeringReturnMode` and `resetSteeringMode` now set
   the mode for one engine, not the whole process.
+* **Breaking:** physics bodies turn and grip each other by default:
+  `physicsEngine.rotationMode` starts as `PhysicsRotationMode.physical`, not
+  `none`. Draw them with `rotate(body.angle)` to see it. For bodies that never
+  turn and collisions without friction, as before, set
+  `physicsEngine.rotationMode = .none`.
+* **Breaking:** physics particles with a `radius` bounce off each other by
+  default, without `particleCollision()`. Particles without one never touch
+  each other, as before. To let all of them pass through each other, call
+  `noParticleCollision()`.
 * Add `separation(position, velocity, neighbors, {separationRadius})`, the
   flocking rule that steers a body away from crowding neighbors. Each
   neighbor within the radius pushes it away, weighted by `1 / distance`, and

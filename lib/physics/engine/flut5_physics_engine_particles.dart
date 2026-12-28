@@ -32,9 +32,20 @@ mixin _PhysicsParticles {
     _particles.add(particle);
   }
 
-  bool _particleCollision = false;
+  bool _particleCollision = true;
 
-  /// Makes particles bounce off each other. Off by default.
+  /// Whether two particles could touch in this step: with collisions on, that
+  /// takes at least two particles and a radius on one of them.
+  bool get _particlesCanCollide {
+    if (!_particleCollision || _particles.length < 2) return false;
+    for (var i = 0; i < _particles.length; i++) {
+      if (_particles[i].radius > 0) return true;
+    }
+    return false;
+  }
+
+  /// Makes particles bounce off each other. On by default, so this is only
+  /// needed to set [iterations] or after [noParticleCollision].
   ///
   /// Two particles touch when the distance between their centers is less
   /// than the sum of their `radius`es, so a particle with radius `0` only
@@ -42,9 +53,10 @@ mixin _PhysicsParticles {
   /// until they just touch — the lighter one moving more — and, if they were
   /// approaching, exchange an impulse along the line between their centers:
   /// heavier particles push lighter ones around, and how much of their
-  /// approach speed bounces back is [particleRestitution]. Particles of the
-  /// same soft body never collide with each other — its springs keep them
-  /// apart.
+  /// approach speed bounces back is [particleRestitution]. They also grip
+  /// each other and start to spin, unless [Flut5PhysicsEngine.rotationMode]
+  /// says otherwise. Particles of the same soft body never collide with each
+  /// other — its springs keep them apart.
   ///
   /// Particles are sorted into a grid of cells about one particle wide, and
   /// each is only tested against the ones in its own cell and the cells
@@ -60,7 +72,8 @@ mixin _PhysicsParticles {
     _particleCollision = true;
   }
 
-  /// Turns off collisions between particles.
+  /// Turns off collisions between particles, e.g. for sparks or rain whose
+  /// `radius` is only there for the window edges and polygons.
   void noParticleCollision() => _particleCollision = false;
 
   double _particleRestitution = 1.0;

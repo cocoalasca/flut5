@@ -561,7 +561,20 @@ void main() {
       return (e, a, b);
     }
 
-    test('off by default: particles pass through each other', () {
+    test('on by default, as soon as one of two has a radius', () {
+      final world = Flut5Engine().physicsEngine;
+      final a = world.createParticle(100, 50)..velocity.x = 2;
+      final b = world.createParticle(110, 50)..velocity.x = -2;
+      world.update();
+      expect((a.x, b.x), (102.0, 108.0));
+      expect(a.velocity.x, 2.0); // two points never touch
+      a.radius = 5;
+      world.update();
+      expect(a.velocity.x, closeTo(-2, 1e-9));
+      expect(b.velocity.x, closeTo(2, 1e-9));
+    });
+
+    test('noParticleCollision: particles pass through each other', () {
       final (e, a, b) = headOn();
       e.noParticleCollision();
       e.physicsEngine.update();
@@ -895,16 +908,28 @@ void main() {
       return (world, p);
     }
 
-    test('none by default: the engine never turns particles', () {
+    test('physical by default: a sliding ball starts to roll', () {
+      final e = windowed()
+        ..windowBoundsCollision(all: false, bottom: true)
+        ..windowBoundsRestitution(0);
+      final world = e.physicsEngine..setGravity(0.2);
+      expect(world.rotationMode, PhysicsRotationMode.physical);
+      final ball = world.createParticle(50, 90)
+        ..radius = 10
+        ..velocity.x = 3;
+      for (var i = 0; i < 30; i++) {
+        world.update();
+      }
+      expect(ball.angularVelocity, greaterThan(0));
+      expect(ball.velocity.x, lessThan(3));
+    });
+
+    test('none: the engine never turns particles', () {
       final (world, p) = slidingOnFloor(.none);
       p.angularVelocity = 0.5;
       for (var i = 0; i < 30; i++) {
         world.update();
       }
-      expect(
-        Flut5Engine().physicsEngine.rotationMode,
-        PhysicsRotationMode.none,
-      );
       expect(p.angle, 0.0);
       expect(p.angularVelocity, 0.5); // left alone
       expect(p.velocity.x, 3.0); // no friction either
@@ -1356,7 +1381,7 @@ void main() {
         physics.update();
       }
       expect(box.y, closeTo(290, 1e-9));
-      expect(box.velocity.y, 0.0);
+      expect(box.velocity.y, closeTo(0, 1e-9));
     });
 
     test('a moving box cannot push a static one', () {
@@ -1397,7 +1422,7 @@ void main() {
     });
 
     test('a polygon collides with the particles around it, among many', () {
-      final physics = world();
+      final physics = world()..noParticleCollision();
       physics.createRect(200, 150, 100, 60).isStatic = true;
       // A crowd elsewhere, so only a few of the particles are near it.
       for (var i = 0; i < 300; i++) {
@@ -1651,7 +1676,9 @@ void main() {
     });
 
     test('it falls to the floor, keeps its shape and rests there', () {
+      // Without friction, which makes a resting soft body creep.
       final physics = world(gravity: 0.3)
+        ..rotationMode = .none
         ..windowBoundsCollision()
         ..windowBoundsRestitution = 0.3;
       final rect = physics.createSoftRect(200, 100, 160, 100);
@@ -2017,7 +2044,9 @@ void main() {
     });
 
     test('a soft star lands, squashes and gets its points back', () {
+      // Without friction, which makes a resting soft body creep.
       final physics = world(gravity: 0.3)
+        ..rotationMode = .none
         ..windowBoundsCollision()
         ..windowBoundsRestitution = 0.3;
       final softStar = physics.createSoftPolygon(

@@ -294,6 +294,9 @@ class PhysicsParticlesBenchScenario({super.flut5}) extends BenchScenario {
       ..clear()
       ..updateTiming = PhysicsUpdateTiming.manual
       ..setGravity(0.12)
+      // As in the results so far, which are from before `physical` was the
+      // default.
+      ..rotationMode = PhysicsRotationMode.none
       ..particleCollision()
       ..particleRestitution = 0.6
       ..windowBoundsRestitution = 0.7

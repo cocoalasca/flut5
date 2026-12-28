@@ -315,8 +315,9 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   /// particles), then every body's `updatePhysics` (each particle runs its
   /// `euler` step with [gravity], resets its acceleration and turns per
   /// [rotationMode]). Then [collisionIterations] collision passes: soft
-  /// bodies' springs pull their particles back into shape; with
-  /// [particleCollision] on, overlapping particles bounce off each other;
+  /// bodies' springs pull their particles back into shape;
+  /// overlapping particles bounce off each other, unless
+  /// [noParticleCollision] turned that off;
   /// polygons bounce off each other and off particles; and bodies past an
   /// edge enabled with [windowBoundsCollision] bounce off it. Runs
   /// automatically before or after `draw()` per [updateTiming]; call it
@@ -353,14 +354,15 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
     final windowEdges = _hasWindowEdges;
     final hasPolygons = polygons.isNotEmpty;
     final hasSoftBodies = _softBodies.isNotEmpty;
-    if (_particleCollision || hasPolygons || hasSoftBodies) {
+    final particlesCanCollide = _particlesCanCollide;
+    if (particlesCanCollide || hasPolygons || hasSoftBodies) {
       // Walls run inside every pass, not once after them all: a body a
       // collision pushed into a wall is pushed back out before the next
       // pass, so a pile resting on the floor is held up by it.
       for (var pass = 0; pass < _collisionIterations; pass++) {
         if (hasSoftBodies) _reshapeSoftBodies();
         var gridFresh = false;
-        if (_particleCollision) {
+        if (particlesCanCollide) {
           gridFresh = _collideParticles();
         }
         if (hasPolygons) {

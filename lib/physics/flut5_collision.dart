@@ -3,7 +3,8 @@ import 'engine/flut5_physics_engine.dart';
 /// Collisions for the Flut5 Engine's particles: against the window edges
 /// and against each other.
 ///
-/// Both are off by default. Turn them on once, usually in `setup()`:
+/// Particles with a `radius` collide with each other by default, the window
+/// edges are open. Change that once, usually in `setup()`:
 ///
 /// ```dart
 /// windowBoundsCollision();            // all four edges
@@ -12,7 +13,8 @@ import 'engine/flut5_physics_engine.dart';
 /// windowBoundsCollision(vertical: false);  // side walls only
 /// windowBoundsRestitution(0.8);       // lose 20% of the speed per bounce
 ///
-/// particleCollision();                // particles bounce off each other
+/// noParticleCollision();              // particles pass through each other
+/// particleCollision(iterations: 4);   // on again, with steadier piles
 /// particleRestitution(0.9);
 /// polygonRestitution(0.3);            // rects and polygons always collide
 /// ```
@@ -61,13 +63,14 @@ mixin Flut5Collision {
   }
 
   /// Makes particles bounce off each other — every particle with a `radius`
-  /// against every other. [iterations], if given, sets how many collision
+  /// against every other. On by default; call it to set [iterations] or after
+  /// [noParticleCollision]. [iterations], if given, sets how many collision
   /// passes run per frame (default `2`): steadier piles, at that many times
   /// the cost. See [Flut5PhysicsEngine.particleCollision].
   void particleCollision({int? iterations}) =>
       physicsEngine.particleCollision(iterations: iterations);
 
-  /// Lets particles pass through each other again.
+  /// Lets particles pass through each other.
   void noParticleCollision() => physicsEngine.noParticleCollision();
 
   /// Get-or-set accessor for the restitution of collisions between

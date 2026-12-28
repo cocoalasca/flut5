@@ -4,7 +4,7 @@ part of 'flut5_physics_engine.dart';
 /// particle turned with `rotate(p.angle)`.
 enum PhysicsRotationMode() {
   /// Particles never turn: the engine leaves `angle` and `angularVelocity`
-  /// alone. The default, and the cheapest.
+  /// alone, and nothing has friction. The cheapest.
   none,
 
   /// Particles spin as if rolling along a floor below them, smoothed like the
@@ -18,7 +18,7 @@ enum PhysicsRotationMode() {
   /// they spin in mid-air too.
   cosmetic,
 
-  /// Real rotation. Friction where a particle touches another particle or a
+  /// Real rotation, the default. Friction where a particle touches another particle or a
   /// window edge turns it, and its spin pushes back: sliding balls start
   /// rolling, grazing hits set both spinning, and a spinning ball kicks
   /// sideways when it lands. Particles are solid discs; how hard surfaces
@@ -38,10 +38,11 @@ enum PhysicsRotationMode() {
 /// gives up a third of the slip from its speed and two thirds from its spin
 /// — once the slip is gone it rolls.
 mixin _PhysicsRotation {
-  /// How particles turn: not at all ([PhysicsRotationMode.none], default),
-  /// a rolling look ([PhysicsRotationMode.cosmetic]), or real rotation from
-  /// friction ([PhysicsRotationMode.physical]).
-  PhysicsRotationMode rotationMode = .none;
+  /// How particles turn: real rotation from friction
+  /// ([PhysicsRotationMode.physical], default), a rolling look
+  /// ([PhysicsRotationMode.cosmetic]), or not at all
+  /// ([PhysicsRotationMode.none]).
+  PhysicsRotationMode rotationMode = .physical;
 
   double _cosmeticSpinScale = 0.5;
 

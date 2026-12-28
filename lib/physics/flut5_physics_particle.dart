@@ -26,8 +26,8 @@ final class Flut5PhysicsParticle(super.x, super.y)
     extends Flut5PhysicsRigidBody {
   /// Collision radius: the particle's edge is this far from [position]. With
   /// `windowBoundsCollision()` on it bounces when its edge touches a window
-  /// edge, and with `particleCollision()` on when it touches another
-  /// particle's edge. Match it to the size you draw:
+  /// edge, and when it touches another particle's edge, unless
+  /// `noParticleCollision()` turned that off. Match it to the size you draw:
   /// `circle(p.x, p.y, p.radius * 2)`. Defaults to `0`, a point, which
   /// collides only with particles that have a radius (and with polygons).
   ///

@@ -24,8 +24,8 @@ part of 'flut5_physics_particle.dart';
 /// own structure to [Flut5PhysicsSoftBody.new].
 ///
 /// The particles are registered, listed in `physicsEngine.particles` and
-/// stepped like any other, so gravity, the window edges, polygons and
-/// `particleCollision()` all act on the body through them, and you can push
+/// stepped like any other, so gravity, the window edges, polygons and other
+/// particles all act on the body through them, and you can push
 /// it with `applyForce` on any of them. Its own particles never collide with
 /// each other; the springs keep them apart.
 ///

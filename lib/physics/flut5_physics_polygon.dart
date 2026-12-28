@@ -9,9 +9,9 @@ import 'flut5_physics_rigid_body.dart';
 /// or `physicsEngine.createRect` so it is registered, stepped and collided.
 ///
 /// It moves like any [Flut5PhysicsRigidBody] and collides with other
-/// polygons, with particles and with the window edges. With
-/// `physicsEngine.rotationMode = .physical` hits off its center make it
-/// turn; otherwise only you turn it (set [angle] or [angularVelocity]).
+/// polygons, with particles and with the window edges. Hits off its center
+/// make it turn, unless `physicsEngine.rotationMode` is `.none` or
+/// `.cosmetic`: then only you turn it (set [angle] or [angularVelocity]).
 /// Polygons are flat shapes in the screen plane.
 ///
 /// ```dart
