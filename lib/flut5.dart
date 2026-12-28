@@ -56,7 +56,8 @@ export 'math/flut5_noise.dart';
 export 'physics/engine/flut5_physics_engine.dart';
 export 'physics/flut5_physics_body.dart';
 export 'physics/flut5_physics_collision_event.dart';
-export 'physics/flut5_physics_particle.dart';
+export 'physics/flut5_physics_particle.dart'
+    hide placeOfParticle, notePlaceOfParticle;
 export 'physics/flut5_physics_polygon.dart';
 export 'physics/flut5_physics_rigid_body.dart';
 export 'physics/flut5_physics_spring.dart';

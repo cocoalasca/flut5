@@ -14,7 +14,7 @@ import 'engine/flut5_physics_engine.dart';
 /// windowBoundsRestitution(0.8);       // lose 20% of the speed per bounce
 ///
 /// noParticleCollision();              // particles pass through each other
-/// particleCollision(iterations: 4);   // on again, with steadier piles
+/// particleCollision(iterations: 4);   // on again, overlapping less
 /// particleRestitution(0.9);
 /// polygonRestitution(0.3);            // rects and polygons always collide
 /// ```
@@ -65,8 +65,8 @@ mixin Flut5Collision {
   /// Makes particles bounce off each other — every particle with a `radius`
   /// against every other. On by default; call it to set [iterations] or after
   /// [noParticleCollision]. [iterations], if given, sets how many collision
-  /// passes run per frame (default `2`): steadier piles, at that many times
-  /// the cost. See [Flut5PhysicsEngine.particleCollision].
+  /// passes run per frame (default `2`): with more, fast crowds overlap less.
+  /// See [Flut5PhysicsEngine.particleCollision].
   void particleCollision({int? iterations}) =>
       physicsEngine.particleCollision(iterations: iterations);
 

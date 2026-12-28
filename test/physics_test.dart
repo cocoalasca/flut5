@@ -31,6 +31,82 @@ Future<void> collectGarbage() async {
   }
 }
 
+/// Runs [world] for [updates] updates and returns how far [bodies] moved per
+/// update on the way: on average, and at most in one update. Measured from
+/// where they are, not from their `velocity`: a push out of an overlap moves
+/// a body without changing that.
+({double average, double most}) movementOf(
+  Flut5PhysicsEngine world,
+  Iterable<Flut5PhysicsRigidBody> bodies, {
+  int updates = 120,
+}) {
+  var sum = 0.0, most = 0.0;
+  for (var i = 0; i < updates; i++) {
+    final before = [for (final body in bodies) (body, body.x, body.y)];
+    world.update();
+    for (final (body, x, y) in before) {
+      final moved = math.sqrt(
+        (body.x - x) * (body.x - x) + (body.y - y) * (body.y - y),
+      );
+      sum += moved;
+      most = math.max(most, moved);
+    }
+  }
+  return (average: sum / (updates * bodies.length), most: most);
+}
+
+/// The average position of [body]'s particles.
+({double x, double y}) middleOf(Flut5PhysicsSoftBody body) {
+  var x = 0.0, y = 0.0;
+  for (final particle in body.particles) {
+    x += particle.x / body.particles.length;
+    y += particle.y / body.particles.length;
+  }
+  return (x: x, y: y);
+}
+
+/// Creates [count] particles in a row from ([x], [y]) to the right, each one
+/// linked to the next by a spring.
+List<Flut5PhysicsParticle> createChain(
+  Flut5PhysicsEngine world,
+  double x,
+  double y, {
+  int count = 10,
+}) {
+  final nodes = <Flut5PhysicsParticle>[];
+  for (var i = 0; i < count; i++) {
+    final node = world.createParticle(x + 30 * i, y)
+      ..radius = 15
+      ..damping = 0.98;
+    if (nodes.isNotEmpty) {
+      world.createSpring(nodes.last, node).restLength = 30;
+    }
+    nodes.add(node);
+  }
+  return nodes;
+}
+
+/// Steps [world] by [updates] updates.
+void run(Flut5PhysicsEngine world, int updates) {
+  for (var i = 0; i < updates; i++) {
+    world.update();
+  }
+}
+
+/// A world of 800 × 600 pixels with walls and a floor, open at the top,
+/// where nothing bounces.
+Flut5PhysicsEngine openBox() {
+  final sketch = Flut5Engine()
+    ..environment = const SketchEnvironment().withSize(const Size(800, 600))
+    ..windowBoundsCollision(top: false)
+    ..windowBoundsRestitution(0)
+    ..particleRestitution(0);
+  return sketch.physicsEngine
+    ..setGravity(0.3)
+    ..friction = 0.8
+    ..polygonRestitution = 0;
+}
+
 void main() {
   group('Flut5PhysicsParticle', () {
     test('starts at x, y at rest with unit mass', () {
@@ -279,6 +355,23 @@ void main() {
       expect(world.remove(s), isTrue);
     });
 
+    test('a spring also pulls on a particle that the engine does not have', () {
+      final world = Flut5Engine().physicsEngine;
+      final hand = Flut5PhysicsParticle(100, 0);
+      final held = world.createParticle(0, 0)..damping = 0.8;
+      world.createSpring(held, hand)
+        ..restLength = 50
+        ..k = 0.1;
+      world.update();
+      expect(held.velocity.x, closeTo(4, 1e-9)); // (0 + 5) × 0.8
+      expect(hand.x, 100.0); // nothing steps it
+
+      // Moving it, as a sketch would with the mouse, drags the other along.
+      hand.position.x = 1000;
+      run(world, 200);
+      expect(held.x, closeTo(950, 1));
+    });
+
     test('removed bodies stop stepping before the lists are read', () {
       final e = Flut5Engine();
       final world = e.physicsEngine..setGravity(1);
@@ -506,6 +599,16 @@ void main() {
       }
     });
 
+    test('a ball pressed into a corner stops turning', () {
+      final world = openBox()..gravity = Flut5Vector(0.3, 0.3);
+      final ball = world.createParticle(400, 300)..radius = 12;
+      run(world, 1000);
+      expect((ball.x, ball.y), (788.0, 588.0));
+      final angle = ball.angle;
+      run(world, 200);
+      expect(ball.angle, closeTo(angle, 1e-6));
+    });
+
     test('restitution 1 keeps bouncing to the same height under gravity', () {
       final e = windowed()..windowBoundsCollision();
       final world = e.physicsEngine..setGravity(0.2);
@@ -538,6 +641,52 @@ void main() {
         () => windowed().windowBoundsRestitution(-0.1),
         throwsArgumentError,
       );
+    });
+
+    test('a ball bounces the same with and without particle collision', () {
+      final random = math.Random(3);
+      for (final mode in PhysicsRotationMode.values) {
+        for (final restitution in [0.0, 0.6, 1.0]) {
+          final x = 20 + 160 * random.nextDouble();
+          final speed = 30 * random.nextDouble() - 15;
+          final [alone, colliding] = [
+            for (var i = 0; i < 2; i++)
+              windowed().physicsEngine
+                ..rotationMode = mode
+                ..setGravity(0.3)
+                ..windowBoundsCollision()
+                ..windowBoundsRestitution = restitution,
+          ];
+          alone.noParticleCollision();
+          final [ball, same] = [
+            for (final world in [alone, colliding])
+              world.createParticle(x, 30)
+                ..radius = 12
+                ..velocity.setValues(speed, 4, 0)
+                ..angularVelocity = 0.4,
+          ];
+          for (var i = 0; i < 200; i++) {
+            alone.update();
+            colliding.update();
+            expect(ball.x, closeTo(same.x, 1e-9));
+            expect(ball.y, closeTo(same.y, 1e-9));
+            expect(ball.angle, closeTo(same.angle, 1e-9));
+          }
+        }
+      }
+    });
+
+    test('a ball wider than the window stays in its middle', () {
+      for (final iterations in [1, 2, 3]) {
+        final world = windowed().physicsEngine
+          ..collisionIterations = iterations
+          ..windowBoundsCollision();
+        final ball = world.createParticle(60, 20)..radius = 120;
+        for (var i = 0; i < 5; i++) {
+          world.update();
+          expect((ball.x, ball.y), (100, 50));
+        }
+      }
     });
   });
 
@@ -685,6 +834,248 @@ void main() {
       expect(ys[1] - ys[0], greaterThan(19));
     });
 
+    test('a deep pile settles and stays put', () {
+      final world = openBox();
+      final random = math.Random(3);
+      for (var i = 0; i < 500; i++) {
+        world.createParticle(
+            40 + random.nextDouble() * 720,
+            60 + random.nextDouble() * 60,
+          )
+          ..radius = 15
+          ..damping = 0.98;
+        run(world, 2);
+      }
+      run(world, 1200);
+      final bottom = world.particles.where((p) => p.y > 540).toList();
+      final (:average, :most) = movementOf(world, bottom);
+      expect(average, lessThan(0.3));
+      expect(most, lessThan(4));
+      // Settled, not sunk into itself.
+      final top = world.particles.map((p) => p.y).reduce(math.min);
+      expect(top, lessThanOrEqualTo(430));
+    });
+
+    test('balls in a pile lie still on each other, not in each other', () {
+      final world = openBox();
+      final random = math.Random(3);
+      for (var i = 0; i < 300; i++) {
+        world.createParticle(40 + random.nextDouble() * 720, 60)
+          ..radius = 12
+          ..damping = 0.98;
+        run(world, 2);
+      }
+      run(world, 900);
+      final (:average, :most) = movementOf(world, world.particles);
+      expect(average, lessThan(0.005));
+      expect(most, lessThan(0.1));
+      final balls = world.particles.toList();
+      for (var i = 0; i < balls.length; i++) {
+        for (var j = i + 1; j < balls.length; j++) {
+          final distance = balls[i].position.dist(balls[j].position);
+          expect(distance, greaterThan(0.95 * 24));
+        }
+      }
+    });
+
+    test('balls fall at once when what they lie on is gone', () {
+      final world = openBox();
+      final shelf = world.createRect(400, 300, 600, 20)..isStatic = true;
+      final stack = [
+        for (var i = 0; i < 4; i++)
+          world.createParticle(400, 278 - i * 24)
+            ..radius = 12
+            ..damping = 0.98,
+      ];
+      run(world, 200);
+      expect(movementOf(world, stack).most, lessThan(0.01));
+      final start = [for (final ball in stack) ball.y];
+
+      world.remove(shelf);
+      final free = world.createParticle(20, 100)..damping = 0.98;
+      run(world, 20);
+      expect(free.y - 100, greaterThan(50));
+      for (var i = 0; i < stack.length; i++) {
+        expect(stack[i].y - start[i], closeTo(free.y - 100, 4));
+      }
+    });
+
+    test('a ball that hits a resting one passes its speed on', () {
+      final world = openBox()
+        ..friction = 0
+        ..particleRestitution = 1;
+      final resting = world.createParticle(400, 588)..radius = 12;
+      run(world, 50);
+      final rolling = world.createParticle(300, 588)
+        ..radius = 12
+        ..velocity.x = 5;
+      run(world, 40);
+      expect(resting.velocity.x, closeTo(5, 1e-6));
+      expect(rolling.velocity.x, closeTo(0, 1e-6));
+    });
+
+    test('balls piled up in a funnel stay between its walls', () {
+      final world = openBox();
+      world.createRect(250, 400, 400, 20)
+        ..isStatic = true
+        ..angle = 0.9;
+      world.createRect(550, 400, 400, 20)
+        ..isStatic = true
+        ..angle = -0.9;
+      world.createRect(400, 560, 120, 20).isStatic = true;
+      final random = math.Random(3);
+      for (var i = 0; i < 100; i++) {
+        world.createParticle(360 + random.nextDouble() * 80, 60)
+          ..radius = 12
+          ..damping = 0.98;
+        run(world, 5);
+      }
+      run(world, 1200);
+      // Under the bottom, or past the middle of a slanted wall.
+      final outside = world.particles.where((ball) {
+        final fromMiddle = (ball.x - 400).abs();
+        final alongWall = (ball.y - 400) / math.tan(0.9);
+        return ball.y > 560 ||
+            (ball.y > 260 && fromMiddle > 150 - alongWall + 15);
+      });
+      expect(outside, isEmpty);
+    });
+
+    test('chains of particles on springs settle in a pile', () {
+      final world = openBox()..springConstant = 0.5;
+      final random = math.Random(3);
+      for (var chain = 0; chain < 45; chain++) {
+        var x = 100 + random.nextDouble() * 600;
+        final y = 60 + random.nextDouble() * 100;
+        final direction = x < 400 ? 1 : -1;
+        Flut5PhysicsParticle? previous;
+        for (var link = 0; link < 12; link++) {
+          final node = world.createParticle(x, y + random.nextDouble() * 10)
+            ..radius = 15
+            ..damping = 0.98;
+          if (previous != null) {
+            world.createSpring(previous, node).restLength = 30;
+          }
+          previous = node;
+          x += 29.0 * direction;
+          run(world, 2);
+        }
+        run(world, 20);
+      }
+      run(world, 1200);
+      final bottom = world.particles.where((p) => p.y > 540).toList();
+      expect(movementOf(world, bottom).average, lessThan(0.5));
+    });
+
+    /// Drops chains on each other, crossing at different angles, and waits
+    /// until they lie still.
+    Flut5PhysicsEngine heapOfChains() {
+      final world = openBox()..springConstant = 0.5;
+      final random = math.Random(5);
+      for (var chain = 0; chain < 24; chain++) {
+        final x = 60 + random.nextDouble() * 380;
+        final nodes = createChain(world, x, 100);
+        final slope = random.nextDouble() - 0.5;
+        for (final node in nodes) {
+          node.y += (node.x - x) * slope;
+        }
+        run(world, 40);
+      }
+      run(world, 1500);
+      return world;
+    }
+
+    test('chains that lie on each other do not tremble', () {
+      final world = heapOfChains();
+      final (:average, :most) = movementOf(world, world.particles);
+      expect(average, lessThan(0.005));
+      expect(most, lessThan(0.1));
+    });
+
+    test('a heap of chains stays still when other bodies come and go', () {
+      final world = heapOfChains();
+      final heap = world.particles.toList();
+      final spark = world.createParticle(400, -5000);
+      final wall = world.createRect(400, -9000, 50, 50)..isStatic = true;
+      run(world, 5);
+      world.remove(spark);
+      world.remove(wall);
+      expect(movementOf(world, heap, updates: 60).most, lessThan(0.1));
+      // One from the heap itself, so all that follow move up in the lists.
+      final (gone, stays) = (heap.first, heap.sublist(1));
+      world.remove(gone);
+      final far = stays.where((ball) => (ball.x - gone.x).abs() > 200);
+      expect(movementOf(world, far, updates: 10).most, lessThan(0.5));
+    });
+
+    test('a chain falls at once when what it lies on is gone', () {
+      final world = openBox()..springConstant = 0.5;
+      final shelf = world.createRect(400, 300, 600, 20)..isStatic = true;
+      final chain = createChain(world, 260, 275);
+      run(world, 200);
+      final start = chain[4].y;
+      expect(movementOf(world, chain).most, lessThan(0.01));
+
+      world.remove(shelf);
+      final free = world.createParticle(20, 100)..damping = 0.98;
+      run(world, 20);
+      expect(chain[4].y - start, closeTo(free.y - 100, 0.5));
+    });
+
+    test('a chain rolls as far as a single ball', () {
+      final world = openBox()..springConstant = 0.5;
+      final chain = createChain(world, 100, 585);
+      for (final node in chain) {
+        node.velocity.x = 6;
+      }
+      final withoutSprings = openBox();
+      final ball = withoutSprings.createParticle(100, 585)
+        ..radius = 15
+        ..damping = 0.98
+        ..velocity.x = 6;
+      run(world, 600);
+      run(withoutSprings, 600);
+      expect(chain.first.x, closeTo(ball.x, 4));
+    });
+
+    test('onCollision reports how far linked particles overlapped', () {
+      final world = openBox()
+        ..springConstant = 0.5
+        ..setGravity(0);
+      final a = world.createParticle(300, 300)..radius = 15;
+      final b = world.createParticle(326, 300)..radius = 15;
+      world.createSpring(a, b);
+      final overlaps = <double>[];
+      world.onCollision = (event) => overlaps.add(event.overlap);
+      world.update();
+      expect(overlaps.single, closeTo(4, 1e-9));
+    });
+
+    test('onCollision reports linked particles that lie still', () {
+      final world = openBox()..springConstant = 0.5;
+      final shelf = world.createRect(400, 500, 600, 20)..isStatic = true;
+      final below = createChain(world, 260, 475);
+      final above = createChain(world, 275, 449, count: 8);
+      run(world, 400);
+      final reported = <Object>{};
+      world.onCollision = (event) {
+        reported.add((event.bodyA, event.bodyB));
+        expect(event.normal.length, closeTo(1, 1e-9));
+        expect(event.overlap, greaterThanOrEqualTo(0));
+      };
+      for (var i = 0; i < 5; i++) {
+        reported.clear();
+        world.update();
+        for (final node in below) {
+          expect(reported, contains((shelf, node)));
+        }
+        expect(
+          above.where((node) => below.any((b) => reported.contains((b, node)))),
+          hasLength(8),
+        );
+      }
+    });
+
     test('finds every touching pair, whatever the sizes or creation order', () {
       // 200 pairs on a 20 × 10 grid of 300 px cells, each pair overlapping
       // by 1 px and far from the others. Columns of pairs share the same
@@ -749,6 +1140,147 @@ void main() {
       row[3].position.setValues(row.last.x, row.last.y + 8, 0);
       world.update();
       expect(row[3].y - row.last.y, closeTo(10, 1e-9));
+    });
+
+    // Most particles drift and a few race about; or all of them race.
+    for (final (name, shareOfFast) in [('a few', 0.05), ('all', 1.0)]) {
+      test('every pair that touches is found while $name move fast', () {
+        final random = math.Random(8);
+        double upTo(double most) => most * random.nextDouble();
+        final world = Flut5Engine().physicsEngine
+          ..particleCollision(iterations: 1);
+        final found = <(Flut5PhysicsBody, Flut5PhysicsBody)>{};
+        world.onCollision = (event) => found
+          ..add((event.bodyA, event.bodyB))
+          ..add((event.bodyB, event.bodyA));
+        for (var i = 0; i < 4; i++) {
+          world.createRect(100 + 130.0 * i, 300, 60, 20).isStatic = true;
+        }
+
+        void place(Flut5PhysicsParticle particle) {
+          final fastest = random.nextDouble() < shareOfFast ? 30.0 : 0.6;
+          particle
+            ..position.setValues(upTo(600), upTo(600), 0)
+            ..velocity.setValues(
+              fastest * (random.nextDouble() - 0.5),
+              fastest * (random.nextDouble() - 0.5),
+              0,
+            );
+        }
+
+        Flut5PhysicsParticle create() {
+          final particle = world.createParticle(0, 0)..radius = 3 + upTo(9);
+          place(particle);
+          return particle;
+        }
+
+        final particles = [for (var i = 0; i < 200; i++) create()];
+        var touchingCount = 0;
+        for (var update = 0; update < 200; update++) {
+          // What a sketch may do at any time.
+          particles[random.nextInt(200)].radius = 3 + upTo(9);
+          place(particles[random.nextInt(200)]);
+          if (update % 10 == 0) {
+            final gone = random.nextInt(200);
+            world.remove(particles[gone]);
+            particles[gone] = create();
+          }
+
+          final touching = <(Flut5PhysicsParticle, Flut5PhysicsParticle)>[];
+          for (final (i, a) in particles.indexed) {
+            for (final b in particles.skip(i + 1)) {
+              final dx = b.x + b.velocity.x - a.x - a.velocity.x;
+              final dy = b.y + b.velocity.y - a.y - a.velocity.y;
+              final reach = a.radius + b.radius - 1e-6;
+              if (dx * dx + dy * dy < reach * reach) touching.add((a, b));
+            }
+          }
+          touchingCount += touching.length;
+          found.clear();
+          world.update();
+          for (final (a, b) in touching) {
+            // Unless another one has already knocked the two apart.
+            final gap = a.position.dist(b.position) - a.radius - b.radius;
+            expect(found.contains((a, b)) || gap > -1e-6, isTrue);
+          }
+        }
+        expect(touchingCount, greaterThan(400));
+      });
+    }
+
+    test('a new radius or mass counts in the next update', () {
+      final world = Flut5Engine().physicsEngine
+        ..particleCollision(iterations: 1);
+      final a = world.createParticle(0, 0)..radius = 5;
+      final b = world.createParticle(12, 0)..radius = 5;
+      for (var i = 0; i < 3; i++) {
+        world.update();
+      }
+      expect(b.x - a.x, 12.0);
+      a.radius = 9;
+      world.update();
+      expect(b.x - a.x, closeTo(14, 1e-9));
+
+      // Against something that heavy, b bounces back as fast as it came.
+      a.mass = 1e12;
+      final before = a.x;
+      b.velocity.x = -2;
+      world.update();
+      expect(a.x, closeTo(before, 1e-6));
+      expect(b.x - a.x, closeTo(14, 1e-6));
+      expect(b.velocity.x, closeTo(2, 1e-6));
+    });
+
+    test('particles collide again after collisions were off', () {
+      final world = Flut5Engine().physicsEngine;
+      final a = world.createParticle(0, 0)..radius = 5;
+      final b = world.createParticle(9, 0)..radius = 5;
+      world.update();
+      world.noParticleCollision();
+      a.position.setValues(500, 0, 0);
+      b.position.setValues(500, 4, 0);
+      final late = world.createParticle(504, 0)..radius = 5;
+      world.update();
+      expect(a.position.dist(b.position), closeTo(4, 1e-9));
+      world
+        ..remove(b)
+        ..particleCollision(iterations: 1)
+        ..update();
+      expect(a.position.dist(late.position), closeTo(10, 1e-9));
+    });
+
+    test('onCollision does not change how anything moves', () {
+      Flut5PhysicsEngine pile() {
+        final world = openBox();
+        final random = math.Random(5);
+        for (var i = 0; i < 80; i++) {
+          world
+                  .createParticle(
+                    100 + 200 * random.nextDouble(),
+                    300 * random.nextDouble(),
+                  )
+                  .radius =
+              6 + 6 * random.nextDouble();
+        }
+        createChain(world, 60, 40);
+        world
+          ..createSoftCircle(200, 120, 40)
+          ..createRect(150, 60, 40, 30);
+        return world;
+      }
+
+      final silent = pile(), heard = pile();
+      var events = 0;
+      heard.onCollision = (_) => events++;
+      for (var i = 0; i < 300; i++) {
+        silent.update();
+        heard.update();
+      }
+      expect(events, greaterThan(1000));
+      for (final (i, particle) in silent.particles.indexed) {
+        expect(heard.particles[i].x, closeTo(particle.x, 1e-9));
+        expect(heard.particles[i].y, closeTo(particle.y, 1e-9));
+      }
     });
 
     test('particles that overtake each other still collide', () {
@@ -842,10 +1374,90 @@ void main() {
       expect(farther.y, 1e308);
     });
 
+    // What a sketch gets when it divides by zero.
+    final losses = <String, void Function(Flut5PhysicsRigidBody)>{
+      'position is no number': (body) => body.position.x = double.nan,
+      'position is infinite': (body) => body.position.x = double.infinity,
+      'speed is no number': (body) => body.velocity.x = double.nan,
+      'speed is infinite': (body) => body.velocity.y = double.infinity,
+      'force is no number': (body) =>
+          body.applyForce(Flut5Vector(double.nan, 1)),
+    };
+    for (final MapEntry(key: name, value: lose) in losses.entries) {
+      test('a body in a pile whose $name leaves the rest alone', () {
+        final world = openBox();
+        final bodies = <Flut5PhysicsRigidBody>[
+          for (var i = 0; i < 60; i++)
+            world.createParticle(100 + 22.0 * (i % 10), 300 - 22.0 * (i ~/ 10))
+              ..radius = 10,
+          for (var i = 0; i < 12; i++)
+            world.createRect(
+              140 + 45.0 * (i % 4),
+              560 - 32.0 * (i ~/ 4),
+              40,
+              30,
+            ),
+        ];
+        run(world, 150);
+        final lostBall = bodies[30], lostBox = bodies[65];
+        lose(lostBall);
+        lose(lostBox);
+        run(world, 50);
+        for (final body in bodies) {
+          if (body == lostBall || body == lostBox) continue;
+          expect(body.x, inInclusiveRange(0, 800));
+          expect(body.y, inInclusiveRange(0, 600));
+          expect(body.velocity.mag().isFinite, isTrue);
+        }
+
+        // Back again, the ball takes part as before.
+        final other = bodies[0];
+        lostBall
+          ..position.setValues(other.x + 4, other.y - 4, 0)
+          ..velocity.setValues(0, 0, 0)
+          ..angularVelocity = 0;
+        run(world, 100);
+        expect(lostBall.position.dist(other.position), greaterThan(19));
+      });
+    }
+
     test('invalid settings are rejected', () {
       final e = Flut5Engine();
       expect(() => e.particleRestitution(-1), throwsArgumentError);
       expect(() => e.particleCollision(iterations: 0), throwsArgumentError);
+    });
+
+    test('onCollision may create and remove bodies', () {
+      final world = openBox();
+      world.createRect(400, 400, 500, 20)
+        ..isStatic = true
+        ..angle = 0.2;
+      final random = math.Random(3);
+      var reported = 0;
+      world.onCollision = (event) {
+        reported++;
+        final hit = event.bodyB;
+        if (reported % 3 != 0 || !world.bodies.contains(hit)) return;
+        world.createParticle(hit.x, hit.y - 20)
+          ..radius = 3
+          ..velocity.setValues(random.nextDouble() * 4 - 2, -2, 0);
+        if (hit is Flut5PhysicsPolygon && hit.isStatic) return;
+        world.remove(hit);
+        if (world.softBodies.length < 5) world.createSoftCircle(400, 100, 20);
+      };
+      for (var i = 0; i < 300; i++) {
+        if (i % 6 == 0) {
+          world.createParticle(random.nextDouble() * 800, 20).radius = 12;
+          world.createRect(random.nextDouble() * 800, 20, 30, 20);
+        }
+        world.update();
+      }
+      expect(reported, greaterThan(100));
+      expect(world.particles.every((ball) => ball.y.isFinite), isTrue);
+
+      world.onCollision = (_) => world.clear();
+      run(world, 30);
+      expect(world.bodies, isEmpty);
     });
 
     test('onCollision reports every pair, also two with the same hash', () {
@@ -1372,6 +1984,175 @@ void main() {
       expect(a.velocity.y + b.velocity.y, closeTo(0, 1e-9));
     });
 
+    test('boxes in a deep pile settle and stay put', () {
+      final world = openBox();
+      final random = math.Random(3);
+      for (var i = 0; i < 200; i++) {
+        world.createRect(60 + random.nextDouble() * 680, 60, 40, 28).damping =
+            0.98;
+        run(world, 4);
+      }
+      run(world, 1200);
+      final bottom = world.polygons.where((p) => p.y > 540).toList();
+      final (:average, :most) = movementOf(world, bottom);
+      expect(average, lessThan(0.3));
+      expect(most, lessThan(28 / 2)); // half a box
+    });
+
+    test('boxes in a tall stack never change places', () {
+      final world = openBox()..rotationMode = PhysicsRotationMode.none;
+      final stack = [
+        for (var i = 0; i < 10; i++)
+          world.createRect(400, 580 - i * 40.0, 60, 40)..damping = 0.99,
+      ];
+      run(world, 1200);
+      for (var i = 0; i < 100; i++) {
+        world.update();
+        for (var box = 1; box < stack.length; box++) {
+          expect(stack[box].y, lessThan(stack[box - 1].y));
+        }
+      }
+      expect(movementOf(world, stack).most, lessThan(0.5));
+    });
+
+    /// Ten boxes on each other, each a little off the one below it.
+    List<Flut5PhysicsRect> stackOfTen(Flut5PhysicsEngine world) => [
+      for (var i = 0; i < 10; i++)
+        world.createRect(400.0 + (i % 3 - 1) * 2, 585.0 - i * 30, 40, 30),
+    ];
+
+    test('a stack of boxes stands, and stands still', () {
+      final world = openBox();
+      final stack = stackOfTen(world);
+      final startX = [for (final box in stack) box.x];
+      run(world, 3000);
+      for (final (i, box) in stack.indexed) {
+        expect(box.x, closeTo(startX[i], 1));
+        expect(box.y, closeTo(585 - i * 30, 1.5));
+        expect(box.angle, closeTo(0, 0.01));
+      }
+      expect(movementOf(world, stack).most, lessThan(1e-3));
+    });
+
+    test('a stack does not notice other bodies come and go', () {
+      final world = openBox();
+      final others = [
+        for (var i = 0; i < 4; i++)
+          world.createRect(60.0 + 40 * i, 590, 20, 20),
+      ];
+      final stack = stackOfTen(world);
+      run(world, 1000);
+      for (final other in others) {
+        world.remove(other);
+        // Looking for something takes the removed body out of the lists, and
+        // the next one goes before the world was updated.
+        world.castRayClosest(0, 0, 1, 0);
+        if (other == others.first) continue;
+        world.createRect(700, 100, 10, 10);
+        expect(movementOf(world, stack, updates: 30).most, lessThan(1e-3));
+      }
+    });
+
+    test('a pile of boxes comes to rest and stays as high as it is', () {
+      final world = openBox();
+      final random = math.Random(3);
+      for (var i = 0; i < 120; i++) {
+        world.createRect(40 + random.nextDouble() * 720, 20, 40, 30).damping =
+            0.98;
+        run(world, 5);
+      }
+      run(world, 1000);
+      expect(movementOf(world, world.polygons).most, lessThan(0.05));
+      // Sunk into each other, they reach up to about 450.
+      final top = world.polygons.map((box) => box.y).reduce(math.min);
+      expect(top, lessThan(400));
+    });
+
+    test('a box comes to rest wherever gravity points', () {
+      for (final (gravityX, gravityY) in [
+        (0.0, 0.3),
+        (0.0, -0.3),
+        (0.3, 0.0),
+        (-0.3, 0.0),
+      ]) {
+        final world = openBox()
+          ..windowBoundsCollision()
+          ..windowBoundsRestitution = 0.6
+          ..gravity = Flut5Vector(gravityX, gravityY);
+        final box = world.createRect(200, 200, 40, 20);
+        run(world, 1500);
+        expect(movementOf(world, [box]).most, lessThan(1e-6));
+      }
+    });
+
+    test('a box bouncing without friction never gains energy', () {
+      for (var seed = 1; seed <= 4; seed++) {
+        final world = openBox()
+          ..windowBoundsCollision()
+          ..setGravity(0)
+          ..friction = 0
+          ..windowBoundsRestitution = 1;
+        final box = world.createRect(200, 200, 60, 30)..angularVelocity = 0.05;
+        final direction = math.Random(seed).nextDouble() * 2 * math.pi;
+        box.velocity.setValues(
+          10 * math.cos(direction),
+          10 * math.sin(direction),
+          0,
+        );
+        double energy() =>
+            box.mass * box.velocity.length2 +
+            box.momentOfInertia * box.angularVelocity * box.angularVelocity;
+        final atStart = energy();
+        run(world, 1500);
+        expect(energy() / atStart, closeTo(1, 0.001));
+      }
+    });
+
+    test('a bouncy box comes to rest', () {
+      for (final (x, y) in [(0.0, 0.3), (0.3, 0.0)]) {
+        final world = openBox()..gravity = Flut5Vector(x, y);
+        world.windowBoundsRestitution = 0.6;
+        final box = world.createRect(200, 200, 40, 20);
+        run(world, 3000);
+        expect(movementOf(world, [box]).most, lessThan(1e-9));
+      }
+    });
+
+    test('friction holds a box where it is on a slope', () {
+      for (final substeps in [1, 3]) {
+        final world = openBox()..substeps = substeps;
+        const slope = 0.3;
+        world.createRect(400, 400, 1000, 20)
+          ..isStatic = true
+          ..angle = slope;
+        final box = world.createRect(
+          400 + 25 * math.sin(slope),
+          400 - 25 * math.cos(slope),
+          40,
+          30,
+        )..angle = slope;
+        run(world, 200);
+        final (x, y) = (box.x, box.y);
+        run(world, 500);
+        expect(box.x, closeTo(x, 1e-6));
+        expect(box.y, closeTo(y, 1e-6));
+
+        // Without enough of it, the box still slides off.
+        world.friction = 0.1;
+        run(world, 100);
+        expect(box.x, greaterThan(x + 100));
+      }
+    });
+
+    test('friction holds a box on the floor under leaning gravity', () {
+      final world = openBox()..gravity = Flut5Vector(0.1, 0.3);
+      final box = world.createRect(200, 585, 40, 30);
+      run(world, 100);
+      final x = box.x;
+      run(world, 500);
+      expect(box.x, closeTo(x, 1e-6));
+    });
+
     test('a box falls to the window floor and rests on it', () {
       final physics = world(gravity: 0.2)
         ..windowBoundsCollision()
@@ -1452,6 +2233,180 @@ void main() {
       final inside = physics.createParticle(152, 150);
       physics.update();
       expect(inside.x, closeTo(150, 1e-9));
+    });
+  });
+
+  group('Sleeping', () {
+    /// A ball and a box asleep on a platform, side by side.
+    (Flut5PhysicsEngine, Flut5PhysicsPolygon, List<Flut5PhysicsRigidBody>)
+    asleepOnPlatform() {
+      final world = openBox()..sleeping = true;
+      final platform = world.createRect(400, 300, 200, 20)..isStatic = true;
+      final sleepers = [
+        world.createParticle(370, 270)..radius = 10,
+        world.createRect(430, 270, 20, 20),
+      ];
+      run(world, 200);
+      for (final body in sleepers) {
+        expect(body.isSleeping, isTrue);
+        expect(body.y, closeTo(280, 0.01));
+      }
+      return (world, platform, sleepers);
+    }
+
+    test('bodies wake and fall when what they lie on is removed', () {
+      final (world, platform, sleepers) = asleepOnPlatform();
+      world.remove(platform);
+      run(world, 30);
+      for (final body in sleepers) {
+        expect(body.y, greaterThan(350));
+      }
+    });
+
+    test('bodies wake when what they lie on moves, turns or drives off', () {
+      for (final move in <void Function(Flut5PhysicsPolygon)>[
+        (platform) => platform.x += 400,
+        (platform) => platform.position.y += 200,
+        (platform) => platform.angle = 1.2,
+        (platform) => platform.velocity.y = 20,
+      ]) {
+        final (world, platform, sleepers) = asleepOnPlatform();
+        move(platform);
+        run(world, 15);
+        for (final body in sleepers) {
+          expect(body.y, greaterThan(290));
+        }
+      }
+    });
+
+    test('a pile wakes from the bottom to the top', () {
+      final world = openBox()..sleeping = true;
+      final pinned = world.createParticle(400, 500)
+        ..radius = 10
+        ..isStatic = true;
+      final column = [
+        for (var i = 1; i <= 3; i++)
+          world.createParticle(400, 500 - i * 20.0)..radius = 10,
+      ];
+      // Put to sleep by hand: a column balancing on a ball is about to fall.
+      for (final ball in column) {
+        ball.updateSleepCounter(true, 1);
+      }
+      world.update();
+      expect(column.every((ball) => ball.isSleeping), isTrue);
+      world.remove(pinned);
+      run(world, 20);
+      expect(column.last.y, greaterThan(460));
+    });
+
+    test('a sleeper wakes when the one under it is knocked away', () {
+      final world = openBox()
+        ..sleeping = true
+        ..setGravity(0.3);
+      final under = world.createParticle(400, 590)..radius = 10;
+      // A hair above it, so the hit reaches only the one below.
+      final onTop = world.createParticle(400, 569.6)..radius = 10;
+      for (final ball in [under, onTop]) {
+        ball.updateSleepCounter(true, 1);
+      }
+      world.update();
+      expect(under.isSleeping && onTop.isSleeping, isTrue);
+      world.createParticle(362, 590)
+        ..radius = 10
+        ..mass = 50
+        ..velocity.x = 25;
+      run(world, 20);
+      expect(under.x, greaterThan(430));
+      expect(onTop.y, greaterThan(580));
+    });
+
+    test('bodies wake when gravity, friction or the window edges change', () {
+      for (final change in <void Function(Flut5PhysicsEngine)>[
+        (world) => world.setGravity(-0.3),
+        (world) => world.gravity.y = -0.3,
+        (world) => world.noWindowBoundsCollision(),
+        (world) => world.sleeping = false,
+        (world) => world.friction = 0.1,
+      ]) {
+        final world = openBox()..sleeping = true;
+        final ball = world.createParticle(300, 590)..radius = 10;
+        final box = world.createRect(500, 590, 20, 20);
+        run(world, 100);
+        expect(ball.isSleeping && box.isSleeping, isTrue);
+        change(world);
+        world.update();
+        expect(ball.isSleeping || box.isSleeping, isFalse);
+      }
+    });
+
+    test('bodies that touch fall asleep together', () {
+      for (final build in <void Function(Flut5PhysicsEngine)>[
+        (world) {
+          for (var i = 0; i < 5; i++) {
+            world.createRect(400, 585.0 - i * 30, 40, 30);
+          }
+        },
+        (world) {
+          final random = math.Random(3);
+          for (var i = 0; i < 100; i++) {
+            world.createParticle(40 + random.nextDouble() * 720, 60)
+              ..radius = 15
+              ..damping = 0.98;
+            run(world, 3);
+          }
+        },
+        (world) {
+          final random = math.Random(3);
+          for (var i = 0; i < 60; i++) {
+            world
+                    .createRect(40 + random.nextDouble() * 720, 20, 40, 30)
+                    .damping =
+                0.98;
+            run(world, 3);
+          }
+        },
+      ]) {
+        final world = openBox()..sleeping = true;
+        build(world);
+        run(world, 2500);
+        final bodies = [...world.particles, ...world.polygons];
+        expect(bodies.where((body) => !body.isSleeping), isEmpty);
+        expect(movementOf(world, bodies).most, 0);
+      }
+    });
+
+    test('a body stays awake as long as one it touches does', () {
+      final world = openBox()..sleeping = true;
+      final soft = world.createSoftRect(400, 560, 80, 80);
+      final onTop = world.createRect(400, 505, 30, 30);
+      final besideIt = world.createParticle(600, 590)..radius = 10;
+      run(world, 600);
+      expect(onTop.y, lessThan(530), reason: 'still on the soft body');
+      expect(soft.particles.any((particle) => particle.isSleeping), isFalse);
+      expect(onTop.isSleeping, isFalse);
+      expect(besideIt.isSleeping, isTrue);
+    });
+
+    test('a body that a force acts on stays awake, even if it is held', () {
+      final world = openBox()..sleeping = true;
+      final pressed = world.createParticle(12, 588)..radius = 12;
+      for (var i = 0; i < 200; i++) {
+        pressed.applyForce(Flut5Vector(-0.5, 0));
+        world.update();
+      }
+      expect(pressed.isSleeping, isFalse);
+      run(world, 100);
+      expect(pressed.isSleeping, isTrue);
+    });
+
+    test('bodies far from the change sleep on', () {
+      final (world, platform, _) = asleepOnPlatform();
+      final far = world.createParticle(100, 590)..radius = 10;
+      run(world, 100);
+      expect(far.isSleeping, isTrue);
+      world.remove(platform);
+      run(world, 5);
+      expect(far.isSleeping, isTrue);
     });
   });
 
@@ -1698,6 +2653,56 @@ void main() {
         physics.update();
       }
       expectPositions(positions(rect), resting, tolerance: 1e-6);
+    });
+
+    test('at rest it stays where it is, on the floor and on a slope', () {
+      for (final angle in [0.0, 0.1]) {
+        final world = openBox();
+        world.createRect(400, 500, 780, 40)
+          ..isStatic = true
+          ..angle = angle;
+        // Next to each other, right above the slope.
+        double surfaceAt(double x) => 480 + (x - 400) * math.tan(angle);
+        final bodies = [
+          world.createSoftRect(150, surfaceAt(150) - 50, 80, 60),
+          world.createSoftPolygon(400, surfaceAt(400) - 60, [
+            for (var i = 0; i < 10; i++)
+              Flut5Vector.fromAngle(i * math.pi / 5, i.isEven ? 50 : 22),
+          ], stiffness: 1),
+          if (angle == 0) world.createSoftCircle(650, 430, 40),
+        ];
+        run(world, 1500);
+        final startX = [for (final body in bodies) middleOf(body).x];
+        run(world, 1000);
+        for (final (i, body) in bodies.indexed) {
+          expect(middleOf(body).x, closeTo(startX[i], 0.3));
+        }
+      }
+    });
+
+    test('a soft circle rolls down a slope', () {
+      final world = openBox()..noWindowBoundsCollision();
+      world.createRect(2000, 300, 6000, 40)
+        ..isStatic = true
+        ..angle = 0.2;
+      final wheel = world.createSoftCircle(100, -155, 40);
+      double turned() {
+        final onRim = wheel.outline.first, hub = middleOf(wheel);
+        return math.atan2(onRim.y - hub.y, onRim.x - hub.x);
+      }
+
+      run(world, 60);
+      var angle = turned(), sum = 0.0;
+      final startX = middleOf(wheel).x;
+      for (var i = 0; i < 150; i++) {
+        world.update();
+        final change = turned() - angle;
+        sum += math.atan2(math.sin(change), math.cos(change));
+        angle += change;
+      }
+      final way = (middleOf(wheel).x - startX) / math.cos(0.2);
+      expect(way, greaterThan(100));
+      expect(sum * 40, closeTo(way, way * 0.2));
     });
 
     test('a softer body squashes deeper on landing', () {

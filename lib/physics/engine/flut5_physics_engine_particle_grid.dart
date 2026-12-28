@@ -41,6 +41,31 @@ final class _ParticleGrid() {
   Int32List filedParticles = Int32List(0);
   int filedCount = 0;
 
+  /// What [file] was given for each of [filedParticles], side by side in the
+  /// same order: a search goes over many neighbors, and finds them in one
+  /// place like that. Only in dense mode.
+  Float64List filedX = Float64List(0), filedY = Float64List(0);
+  Float64List filedRadius = Float64List(0);
+  Int32List filedGroup = Int32List(0);
+
+  /// Room for the same numbers from the filing before, for whoever needs them.
+  Float64List lastX = Float64List(0), lastY = Float64List(0);
+  Float64List lastRadius = Float64List(0);
+
+  /// The group all particles of a cell are in, or [noGroup] if there are
+  /// several or none (dense mode).
+  Int32List groupOfCell = Int32List(0);
+  static const int noGroup = -0x80000000;
+
+  /// Dense mode: the particles that [refile] put into a cell later, as a chain.
+  /// The first one of each cell is in here, the one after particle i at
+  /// `laterNext[i]`; `-1` ends it.
+  Int32List laterFirst = Int32List(0), laterNext = Int32List(0);
+  int laterCount = 0;
+
+  // Where each particle is in [filedParticles], or `-1` once it was refiled.
+  Int32List _slotOfParticle = Int32List(0);
+
   /// Hash table backing [isHashed] mode: bucket head -> particle index (-1 if
   /// empty), per-particle next pointer, and per-particle integer cell coords.
   Int32List hashHeads = Int32List(0);
@@ -74,7 +99,8 @@ final class _ParticleGrid() {
   bool isLarge(int particle) => _cellOfParticle[particle] == _tooLarge;
 
   /// Hash bucket index for integer cell `(cx, cy)` in [isHashed] mode.
-  int hashSlot(int cx, int cy) => ((cx * 73856093) ^ (cy * 19349663)) & _hashMask;
+  int hashSlot(int cx, int cy) =>
+      ((cx * 73856093) ^ (cy * 19349663)) & _hashMask;
 
   /// Unclamped integer cell column for [x] in [isHashed] mode.
   int hashColumnAt(double x) => ((x - _left) * _cellsPerPixel).floor();
@@ -85,12 +111,7 @@ final class _ParticleGrid() {
   /// Whether walking the hashed cells under this box is cheaper than walking
   /// every filed particle, and its corners can be turned into cell numbers.
   /// Also false for infinite or not-a-number coordinates.
-  bool hashedBoxIsWalkable(
-    double minX,
-    double minY,
-    double maxX,
-    double maxY,
-  ) {
+  bool hashedBoxIsWalkable(double minX, double minY, double maxX, double maxY) {
     final columnsAcross = (maxX - minX) * _cellsPerPixel + 1;
     final rowsAcross = (maxY - minY) * _cellsPerPixel + 1;
     return columnsAcross * rowsAcross <= filedCount &&
@@ -113,12 +134,14 @@ final class _ParticleGrid() {
     return cell.toInt();
   }
 
-  /// Files the first [count] particles by their positions and radii.
+  /// Files the first [count] particles by their positions and radii. [group]
+  /// is any number for each.
   void file(
     int count,
     Float64List positionX,
     Float64List positionY,
     Float64List radius,
+    Int32List group,
   ) {
     _sizeCells(count, positionX, positionY, radius);
     if (isHashed) {
@@ -128,7 +151,41 @@ final class _ParticleGrid() {
     final cellCount = columns * rows;
     _growLists(count, cellCount);
     _countParticlesPerCell(count, cellCount, positionX, positionY, radius);
-    _placeParticles(count, cellCount);
+    _placeParticles(count, cellCount, positionX, positionY, radius, group);
+    _findGroupsOfCells(cellCount);
+    laterFirst.fillRange(0, cellCount, -1);
+    laterCount = 0;
+  }
+
+  /// Moves [particle], which was filed at another place, to the cell at ([x],
+  /// [y]). Only in dense mode, and not for a large one.
+  void refile(int particle, double x, double y) {
+    final slot = _slotOfParticle[particle];
+    if (slot >= 0) {
+      // Its old slot stays, with nothing in it.
+      filedParticles[slot] = -1;
+      filedX[slot] = double.nan;
+      _slotOfParticle[particle] = -1;
+      laterCount++;
+    } else {
+      _leaveChain(particle, _cellOfParticle[particle]);
+    }
+    final cell = rowAt(y) * columns + columnAt(x);
+    _cellOfParticle[particle] = cell;
+    laterNext[particle] = laterFirst[cell];
+    laterFirst[cell] = particle;
+  }
+
+  void _leaveChain(int particle, int cell) {
+    if (laterFirst[cell] == particle) {
+      laterFirst[cell] = laterNext[particle];
+      return;
+    }
+    var before = laterFirst[cell];
+    while (laterNext[before] != particle) {
+      before = laterNext[before];
+    }
+    laterNext[before] = laterNext[particle];
   }
 
   /// Lays the grid over the particles: from the box around them and their
@@ -213,17 +270,17 @@ final class _ParticleGrid() {
   ) {
     if (_cellOfParticle.length < count) {
       final cap = count * 2;
-      _cellOfParticle = Int32List(cap);
-      filedParticles = Int32List(cap);
-      largeParticles = Int32List(cap);
-      hashNext = Int32List(cap);
-      cellX = Int32List(cap);
-      cellY = Int32List(cap);
+      _cellOfParticle = _NumberLists.integers(cap);
+      filedParticles = _NumberLists.integers(cap);
+      largeParticles = _NumberLists.integers(cap);
+      hashNext = _NumberLists.integers(cap);
+      cellX = _NumberLists.integers(cap);
+      cellY = _NumberLists.integers(cap);
     } else if (hashNext.length < count) {
       final cap = _cellOfParticle.length;
-      hashNext = Int32List(cap);
-      cellX = Int32List(cap);
-      cellY = Int32List(cap);
+      hashNext = _NumberLists.integers(cap);
+      cellX = _NumberLists.integers(cap);
+      cellY = _NumberLists.integers(cap);
     }
     var slots = 64;
     final target = count * 2;
@@ -273,14 +330,27 @@ final class _ParticleGrid() {
 
   void _growLists(int count, int cellCount) {
     if (_cellOfParticle.length < count) {
-      _cellOfParticle = Int32List(count * 2);
-      filedParticles = Int32List(count * 2);
-      largeParticles = Int32List(count * 2);
+      _cellOfParticle = _NumberLists.integers(count * 2);
+      filedParticles = _NumberLists.integers(count * 2);
+      largeParticles = _NumberLists.integers(count * 2);
+    }
+    if (filedX.length < count) {
+      filedX = _NumberLists.doubles(count * 2);
+      filedY = _NumberLists.doubles(count * 2);
+      filedRadius = _NumberLists.doubles(count * 2);
+      filedGroup = _NumberLists.integers(count * 2);
+      lastX = _NumberLists.doubles(count * 2);
+      lastY = _NumberLists.doubles(count * 2);
+      lastRadius = _NumberLists.doubles(count * 2);
+      laterNext = _NumberLists.integers(count * 2);
+      _slotOfParticle = _NumberLists.integers(count * 2);
     }
     // One past the last cell, so the last cell has an end too.
     if (cellStarts.length < cellCount + 1) {
-      cellStarts = Int32List((cellCount + 1) * 2);
-      _nextSlotOfCell = Int32List((cellCount + 1) * 2);
+      cellStarts = _NumberLists.integers((cellCount + 1) * 2);
+      _nextSlotOfCell = _NumberLists.integers((cellCount + 1) * 2);
+      groupOfCell = _NumberLists.integers((cellCount + 1) * 2);
+      laterFirst = _NumberLists.integers((cellCount + 1) * 2);
     }
   }
 
@@ -325,14 +395,49 @@ final class _ParticleGrid() {
 
   /// Writes every filed particle into its cell's stretch of
   /// [filedParticles].
-  void _placeParticles(int count, int cellCount) {
-    final cellOfParticle = _cellOfParticle;
+  void _placeParticles(
+    int count,
+    int cellCount,
+    Float64List positionX,
+    Float64List positionY,
+    Float64List radius,
+    Int32List group,
+  ) {
+    final cellOfParticle = _cellOfParticle, slotOfParticle = _slotOfParticle;
     final nextSlotOfCell = _nextSlotOfCell..setRange(0, cellCount, cellStarts);
     final filedParticles = this.filedParticles;
+    final filedX = this.filedX, filedY = this.filedY;
+    final filedRadius = this.filedRadius, filedGroup = this.filedGroup;
     for (var i = 0; i < count; i++) {
       final cell = cellOfParticle[i];
       if (cell < 0) continue;
-      filedParticles[nextSlotOfCell[cell]++] = i;
+      final slot = nextSlotOfCell[cell]++;
+      slotOfParticle[i] = slot;
+      filedParticles[slot] = i;
+      filedX[slot] = positionX[i];
+      filedY[slot] = positionY[i];
+      filedRadius[slot] = radius[i];
+      filedGroup[slot] = group[i];
+    }
+  }
+
+  /// Fills [groupOfCell].
+  void _findGroupsOfCells(int cellCount) {
+    final filedGroup = this.filedGroup, groupOfCell = this.groupOfCell;
+    var start = 0;
+    for (var cell = 0; cell < cellCount; cell++) {
+      final end = cellStarts[cell + 1];
+      var group = noGroup;
+      if (start < end) {
+        group = filedGroup[start];
+        for (var slot = start + 1; slot < end; slot++) {
+          if (filedGroup[slot] == group) continue;
+          group = noGroup;
+          break;
+        }
+      }
+      groupOfCell[cell] = group;
+      start = end;
     }
   }
 }

@@ -76,7 +76,43 @@
 * Fix points turning black when `strokeWeight()`, `strokeCap()` or
   `strokeJoin()` follows a gradient stroke.
 * Fix pinned physics particles drifting away when others rub on them, and
-  `onCollision` now and then missing a collision.
+  `onCollision` now and then missing a collision. It can also create and remove
+  bodies now, like sparks at a hit: it is called at the end of the update,
+  where this no longer stops the sketch with a `RangeError`.
+* Physics takes about half as much time per frame in native apps, about 40 % less
+  in the browser and about 30 % less with `--wasm`, in sketches where many
+  particles, springs, soft bodies and boxes meet. A dense crowd of balls that
+  keeps moving takes about as long as before, with `--wasm` up to 30 % longer.
+  More collision passes cost far less: eight take less than twice as long as
+  two.
+* Fix a polygon whose position or speed is infinite, for example after a
+  division by zero, taking everything it touches with it.
+* Fix deep piles of physics particles, polygons and soft bodies that never came
+  to rest. The ones at the bottom jumped by up to several times their size in
+  every frame. Particles now lie still on each other and no longer sink into
+  each other, so a pile of them is higher than before: give them a smaller
+  `radius` for a flatter one.
+* Fix stacks of boxes and other polygons that fell over by themselves. A stack
+  of ten now stands still with the default settings. Piles of boxes no longer
+  sink into each other, so large ones are higher than before, and they take
+  about half as much time per frame.
+* Fix soft bodies that crept along the floor and slid down gentle slopes.
+  Friction now holds them: one that is pushed comes to a stop, and a soft circle
+  rolls. For soft bodies that should keep sliding, set `physicsEngine.friction`
+  to `0`.
+* Fix particles linked by springs, like ropes or noodles, that kept trembling
+  when they lay on each other. A heap of them now lies still, and is higher than
+  before for the same reason.
+* Fix balls being squeezed through static polygons, like the slanted walls of a
+  funnel, by the weight of a pile.
+* Fix physics bodies that should lie still: a box on a slope no longer creeps
+  down although friction holds it, a bouncy box on the floor stops hopping, a
+  ball pressed into a corner stops turning, and one wider than the window no
+  longer jumps between its edges.
+* Fix `physicsEngine.sleeping`: sleeping bodies wake up when what they lie on
+  is removed, moves, turns or wakes up itself, and when gravity, friction,
+  `rotationMode` or the window edges change. They used to stay in mid-air.
+  Bodies that touch now fall asleep together, so piles and stacks really do.
 * The console advice about a low frame rate in the browser only comes for
   sketches that are slow, no longer after a pause, with `noLoop()` or with a
   `frameRate()` above the display's.

@@ -14,14 +14,21 @@ import '../flut5_physics_spring.dart';
 // The engine's API is split by category, one part file each, as private
 // mixins applied to [Flut5PhysicsEngine]. This file keeps what they share:
 // the body registry, gravity, and the per-frame [Flut5PhysicsEngine.update].
+part 'flut5_physics_engine_number_lists.dart';
 part 'flut5_physics_engine_particles.dart';
+part 'flut5_physics_engine_particle_state.dart';
 part 'flut5_physics_engine_particle_grid.dart';
+part 'flut5_physics_engine_nearby_pairs.dart';
+part 'flut5_physics_engine_gathered_pushes.dart';
 part 'flut5_physics_engine_springs.dart';
 part 'flut5_physics_engine_edges.dart';
 part 'flut5_physics_engine_rotation.dart';
 part 'flut5_physics_engine_polygons.dart';
 part 'flut5_physics_engine_contacts.dart';
+part 'flut5_physics_engine_contact_solver.dart';
+part 'flut5_physics_engine_resting_particles.dart';
 part 'flut5_physics_engine_soft_bodies.dart';
+part 'flut5_physics_engine_sleeping.dart';
 
 /// When the engine runs [Flut5PhysicsEngine.update] each frame.
 enum PhysicsUpdateTiming() {
@@ -100,6 +107,10 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   final Set<Flut5PhysicsParticle> _removedParticles = HashSet.identity();
   bool _pendingRemoval = false;
 
+  /// Whether bodies came or went since [_findParts].
+  @override
+  bool _membersChanged = true;
+
   /// Soft bodies that lost a particle to [remove] while staying registered.
   /// Only these check, as they pull themselves back into shape, which of
   /// their particles are still there.
@@ -155,9 +166,16 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   int _collisionIterations = 2;
 
   /// How many collision passes run per frame — particles against particles,
-  /// polygons against everything, and the window edges inside each pass.
-  /// Piles and stacks overlap less and settle faster with more, at that
-  /// many times the cost. Defaults to `2`; must be >= 1.
+  /// against static polygons and against the window edges. With more, a fast,
+  /// dense crowd overlaps less and soft bodies get firmer. Each further one
+  /// adds about a sixth to the time that the physics takes. Piles come to rest
+  /// without more: what lies on something is held in place before it moves.
+  /// Defaults to `2`; must be >= 1.
+  ///
+  /// Polygons that can move don't need more passes: everything they touch is
+  /// solved together, once per frame, and stacks of about ten stand with the
+  /// default. From `3` on that gets more accurate too, for taller stacks.
+  @override
   int get collisionIterations => _collisionIterations;
   @override
   set collisionIterations(int iterations) {
@@ -170,10 +188,18 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   int _substeps = 1;
 
   /// Number of physics integration + collision substeps executed per [update]
-  /// call. Defaults to `1`. Increasing to `2`–`4` scales per-substep gravity,
-  /// acceleration, and displacement by `1 / substeps` to cut high-speed
-  /// tunneling and stabilize stiff springs without changing overall motion
-  /// speed.
+  /// call. Defaults to `1`. Each one moves everything by `1 / substeps` of a
+  /// frame, so the overall motion stays as fast as it was, at that many times
+  /// the cost. `2`–`4` help where one step per frame is too coarse:
+  ///
+  /// - **Fast bodies.** A body only hits what it overlaps at the end of a
+  ///   step. If it moves farther in one step than half its own size plus half
+  ///   the thickness of a wall, it can skip the wall. A ball with a radius of
+  ///   10 is stopped by a wall 10 pixels thick up to 15 pixels per frame, and
+  ///   with `4` substeps up to 60. The window edges stop everything.
+  /// - **Stiff springs.** Above a certain [springConstant], springs overshoot
+  ///   more on every step until they fly apart. `2` substeps allow four times
+  ///   as stiff a spring, `3` nine times.
   int get substeps => _substeps;
   set substeps(int value) {
     if (value < 1) {
@@ -185,17 +211,34 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
   double _stepScale = 1.0;
 
   /// Current substep fraction (`1 / substeps`) read by rigid-body integration.
+  @override
   double get stepScale => _stepScale;
 
   /// Enables automatic sleeping for settled rigid bodies. Off (`false`) by
   /// default so existing simulations remain bit-identical. When enabled, calm
   /// bodies below [sleepSpeedThreshold] and [sleepAngularThreshold] for
   /// [sleepFrames] consecutive updates stop integrating and skip
-  /// sleeping-vs-sleeping/static collisions until woken.
+  /// sleeping-vs-sleeping/static collisions until woken: by a hit, a force, or
+  /// a change around them.
+  ///
+  /// Bodies that touch fall asleep together, once all of them are calm: a
+  /// pile sleeps as a whole or not at all. In a pile, small twitches on the
+  /// spot don't count. The particles of soft bodies never sleep, and neither
+  /// does what touches them.
+  ///
+  /// Removing, moving or turning a body wakes whatever rests on it, up to the
+  /// top of a pile; so do changes to [gravity], [friction], [rotationMode] or
+  /// the window edges, and turning this off.
+  @override
   bool sleeping = false;
 
+  final _SleepWatch _sleepWatch = _SleepWatch();
+  @override
+  final _FallingAsleep _fallingAsleep = _FallingAsleep();
+
   /// Linear speed (pixels / frame) below which a body counts as calm when
-  /// [sleeping] is enabled.
+  /// [sleeping] is enabled. It is how far the body really moves that counts:
+  /// under a pile, `velocity` can be higher while others hold it in place.
   double sleepSpeedThreshold = 0.08;
 
   /// Angular speed (radians / frame) below which a body counts as calm when
@@ -207,11 +250,22 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
 
   /// Optional callback fired once per colliding body pair per [update] step.
   /// Zero overhead when `null`.
+  ///
+  /// It is called at the end of the update, so it may create and remove
+  /// bodies: sparks where two of them hit, or a brick that breaks. A body that
+  /// hit several others in one update is reported with each of them, also
+  /// after it was removed.
+  @override
   void Function(Flut5PhysicsCollisionEvent event)? onCollision;
 
   /// The pairs this [update] told [onCollision] about, so a pair that touches
   /// in several [collisionIterations] or [substeps] is reported once.
   final Set<_BodyPair> _notifiedPairs = HashSet<_BodyPair>();
+
+  /// What [onCollision] is told at the end of this [update]. Not on the spot:
+  /// it may create and remove bodies, and the lists of bodies must not change
+  /// while a step is going through them.
+  final List<Flut5PhysicsCollisionEvent> _collisions = [];
 
   @override
   void _notifyCollision(
@@ -222,10 +276,9 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
     double normalZ,
     double overlap,
   ) {
-    final cb = onCollision;
-    if (cb == null) return;
+    if (onCollision == null) return;
     if (!_notifiedPairs.add(_BodyPair(a, b))) return;
-    cb(
+    _collisions.add(
       Flut5PhysicsCollisionEvent(
         bodyA: a,
         bodyB: b,
@@ -233,6 +286,15 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
         overlap: overlap,
       ),
     );
+  }
+
+  /// Tells [onCollision] about this update's collisions.
+  void _reportCollisions() {
+    // By index, as the callback may call [clear].
+    for (var i = 0; i < _collisions.length; i++) {
+      onCollision?.call(_collisions[i]);
+    }
+    _collisions.clear();
   }
 
   /// Adds [body] to the registry and the list of every body. The `create…`
@@ -285,12 +347,50 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
       _removedParticles.clear();
     }
     _bodies.removeWhere((b) => !_registered.contains(b));
-    _particles.removeWhere((p) => !_registered.contains(p));
+    final polygons = _placesOf(_polygons), particles = _placesOf(_particles);
+    _contactSolver.renumber(polygons, particles);
+    _restingParticles.renumber(polygons, particles);
+    _state.renumber(particles);
+    _nearbyPairs.renumber(particles);
+    _moveTo(particles, _particles);
     _springs.removeWhere((s) => !_registered.contains(s));
-    _polygons.removeWhere((p) => !_registered.contains(p));
+    _moveTo(polygons, _polygons);
     if (_polygons.isEmpty) _dropPolygonShapes();
     _compactSoftBodies();
     _tornSoftBodies.removeWhere((s) => !_registered.contains(s));
+    _membersChanged = true;
+  }
+
+  /// Brings everything that knows bodies by their place in the lists up to
+  /// date with these.
+  void _findParts() {
+    if (!_membersChanged) return;
+    _membersChanged = false;
+    _state.changeMembers();
+    _nearbyPairs.outdate();
+    _findSpringEnds();
+    _findSoftBodyParts();
+  }
+
+  /// Where each of [bodies] will be in its list once those no longer
+  /// registered have left it, or `-1` for these.
+  Int32List _placesOf(List<Flut5PhysicsBody> bodies) {
+    final places = Int32List(bodies.length);
+    var place = 0;
+    for (var i = 0; i < bodies.length; i++) {
+      places[i] = _registered.contains(bodies[i]) ? place++ : -1;
+    }
+    return places;
+  }
+
+  /// Moves each of [bodies] to its place in [places], and drops those that have
+  /// none.
+  void _moveTo(Int32List places, List<Flut5PhysicsBody> bodies) {
+    var kept = 0;
+    for (var i = 0; i < places.length; i++) {
+      if (places[i] >= 0) bodies[kept++] = bodies[i];
+    }
+    bodies.length = kept;
   }
 
   /// Unregisters every body. The framework calls this before each `setup()`
@@ -307,75 +407,168 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
     _registered.clear();
     _removedParticles.clear();
     _notifiedPairs.clear();
+    _collisions.clear();
+    _sleepWatch.clear();
+    _fallingAsleep.clear();
+    _contactSolver.clear();
+    _restingParticles.clear();
+    _nearbyPairs.clear();
+    _state.clear();
     _pendingRemoval = false;
+    _membersChanged = true;
   }
 
-  /// Steps every registered body by one frame in two passes: first every
-  /// body's `accumulateForces` (springs call `applyForce` on their
-  /// particles), then every body's `updatePhysics` (each particle runs its
-  /// `euler` step with [gravity], resets its acceleration and turns per
-  /// [rotationMode]). Then [collisionIterations] collision passes: soft
-  /// bodies' springs pull their particles back into shape;
-  /// overlapping particles bounce off each other, unless
-  /// [noParticleCollision] turned that off;
-  /// polygons bounce off each other and off particles; and bodies past an
-  /// edge enabled with [windowBoundsCollision] bounce off it. Runs
-  /// automatically before or after `draw()` per [updateTiming]; call it
+  /// Steps every registered body by one frame: first every spring pulls at its
+  /// two particles, then every particle and polygon moves by its speed, after
+  /// [gravity] and all forces have changed that, and turns per [rotationMode].
+  /// In between, particles that lie on each other are held in place, so that
+  /// neither gravity nor springs press them into each other.
+  ///
+  /// Then [collisionIterations] collision passes: soft bodies' springs pull
+  /// their particles back into shape; overlapping particles bounce off each
+  /// other, unless [noParticleCollision] turned that off; and particles bounce
+  /// off static polygons and off the edges enabled with
+  /// [windowBoundsCollision]. Last, everything the other polygons touch is
+  /// solved together.
+  ///
+  /// Runs automatically before or after `draw()` per [updateTiming]; call it
   /// yourself when that is [PhysicsUpdateTiming.manual].
   void update() {
     _compact();
+    if (_particlesAreAlone) {
+      _updateLoneParticles();
+      return;
+    }
+    _findParts();
     if (_notifiedPairs.isNotEmpty) _notifiedPairs.clear();
+    if (_collisions.isNotEmpty) _collisions.clear();
     final steps = _substeps;
     _stepScale = steps == 1 ? 1.0 : 1.0 / steps;
-    if (sleeping) _wakeManuallyMovedBodies();
+    if (sleeping) {
+      _wakeManuallyMovedBodies();
+      _sleepWatch.wakeDisturbed(this);
+      _fallingAsleep.start(this);
+    } else {
+      if (!_sleepWatch.isEmpty) {
+        _sleepWatch
+          ..wakeAll()
+          ..clear();
+      }
+      _fallingAsleep.clear();
+    }
+    _state.take(gravity);
+    if (_state.haveChanged || _nearbyPairs.isUnmeasured) {
+      _nearbyPairs.remeasure(_state);
+    }
     for (var s = 0; s < steps; s++) {
       _stepOnce();
     }
+    _state.giveBack();
     _stepScale = 1.0;
-    if (sleeping) _updateSleepingBodies();
+    if (sleeping) {
+      // Once more, for the sleepers that were hit in this update.
+      _sleepWatch.wakeDisturbed(this);
+      _fallingAsleep.finish(this);
+      _sleepWatch.remember(this);
+    }
+    if (_collisions.isNotEmpty) _reportCollisions();
+  }
+
+  /// Where each particle was when this step began. Only kept while there are
+  /// soft bodies: friction holds their particles there.
+  @override
+  Float64List _stepStartX = _NumberLists.doubles(0);
+  @override
+  Float64List _stepStartY = _NumberLists.doubles(0);
+
+  void _noteStepStart() {
+    final count = _state.count;
+    if (_stepStartX.length < count) {
+      _stepStartX = _NumberLists.doubles(count * 2);
+      _stepStartY = _NumberLists.doubles(count * 2);
+    }
+    _stepStartX.setRange(0, count, _state.x);
+    _stepStartY.setRange(0, count, _state.y);
+  }
+
+  /// Whether nothing touches or pulls any particle, as in fireworks or snow.
+  bool get _particlesAreAlone =>
+      !sleeping &&
+      !_particlesCanCollide &&
+      _polygons.isEmpty &&
+      _springs.isEmpty &&
+      _softBodies.isEmpty;
+
+  /// [update] for particles that don't touch or pull each other. They have so
+  /// little to do that copying their numbers into the lists of [_state] and
+  /// back would take longer than the rest.
+  void _updateLoneParticles() {
+    if (!_sleepWatch.isEmpty) {
+      _sleepWatch
+        ..wakeAll()
+        ..clear();
+    }
+    _fallingAsleep.clear();
+    _restingParticles.clear();
+    _nearbyPairs.forgetPushes();
+    _stepScale = 1.0 / _substeps;
+    for (var step = 0; step < _substeps; step++) {
+      for (var i = 0; i < _particles.length; i++) {
+        _particles[i].updatePhysics(this);
+      }
+      _keepLoneParticlesInside();
+    }
+    _stepScale = 1.0;
   }
 
   void _stepOnce() {
-    // Monomorphic loops: only springs accumulate forces, and only particles
-    // and polygons integrate motion — skips empty virtual calls and keeps
-    // call sites monomorphic.
-    final springs = _springs;
-    for (var i = 0; i < springs.length; i++) {
-      springs[i].accumulateForces(this);
+    _pullBySprings();
+    if (sleeping) _fallingAsleep.noteForces(this);
+    final hasSoftBodies = _softBodies.isNotEmpty;
+    if (hasSoftBodies) _noteStepStart();
+    final particlesCanCollide = _particlesCanCollide;
+    _state.speedUp(gravity, _stepScale);
+    // What lies on what is only worked out in the plane, and soft bodies hold
+    // their particles in place themselves.
+    _holdsParticles =
+        particlesCanCollide && !_state.hasDepth && _state.looseCount > 0;
+    if (_holdsParticles) {
+      _restingParticles.hold(this, thoroughly: _hasTightSprings);
+    } else {
+      _restingParticles.clear();
+      _nearbyPairs.forgetPushes();
     }
-    final particles = _particles;
-    for (var i = 0; i < particles.length; i++) {
-      particles[i].updatePhysics(this);
-    }
+    _measureReach();
+    _state.move(this, _stepScale);
     final polygons = _polygons;
     for (var i = 0; i < polygons.length; i++) {
       polygons[i].updatePhysics(this);
     }
-    final windowEdges = _hasWindowEdges;
     final hasPolygons = polygons.isNotEmpty;
-    final hasSoftBodies = _softBodies.isNotEmpty;
-    final particlesCanCollide = _particlesCanCollide;
-    if (particlesCanCollide || hasPolygons || hasSoftBodies) {
-      // Walls run inside every pass, not once after them all: a body a
-      // collision pushed into a wall is pushed back out before the next
-      // pass, so a pile resting on the floor is held up by it.
-      for (var pass = 0; pass < _collisionIterations; pass++) {
-        if (hasSoftBodies) _reshapeSoftBodies();
-        var gridFresh = false;
-        if (particlesCanCollide) {
-          gridFresh = _collideParticles();
-        }
-        if (hasPolygons) {
-          _collidePolygons(reuseParticleGrid: gridFresh);
-        }
-        if (windowEdges) {
-          _collideWindowBounds();
-          if (hasPolygons) _collidePolygonsWithWindow();
-        }
+    final hasStaticPolygons = _particles.isNotEmpty && _hasStaticPolygons;
+    if (hasStaticPolygons) _refreshPolygonShapes();
+    // Walls and static polygons run inside every pass, not once after them
+    // all: a body a collision pushed into a wall is pushed back out before
+    // the next pass, so a pile resting on the floor is held up by it.
+    final hasPasses = particlesCanCollide || hasPolygons || hasSoftBodies;
+    final passes = hasPasses ? _collisionIterations : 1;
+    for (var pass = 0; pass < passes; pass++) {
+      if (hasSoftBodies) _reshapeSoftBodies();
+      if (particlesCanCollide) {
+        if (pass == 0) _nearbyPairs.refresh(_state, _reach);
+        _collideParticles();
+        if (sleeping) _fallingAsleep.joinParticles(_state, _nearbyPairs);
       }
-    } else if (windowEdges) {
+      if (hasStaticPolygons) _collideParticlesWithStaticPolygons();
       _collideWindowBounds();
     }
+    if (hasPolygons && _hasMovablePolygons) {
+      _solvePolygonContacts();
+      // Once more, for particles that polygons pushed into something.
+      if (hasStaticPolygons) _collideParticlesWithStaticPolygons();
+      _collideWindowBounds();
+    }
+    if (_holdsParticles) _restingParticles.remember(this);
   }
 
   void _wakeManuallyMovedBodies() {
@@ -398,26 +591,6 @@ final class Flut5PhysicsEngine({Size Function()? windowSize})
           p.acceleration.length2 > 0) {
         p.wake();
       }
-    }
-  }
-
-  void _updateSleepingBodies() {
-    final speedSq = sleepSpeedThreshold * sleepSpeedThreshold;
-    final angThresh = sleepAngularThreshold;
-    final frames = sleepFrames < 1 ? 1 : sleepFrames;
-    for (var i = 0; i < _particles.length; i++) {
-      final p = _particles[i];
-      if (p.isStatic || p.softBody != null) continue;
-      final calm =
-          p.velocity.length2 <= speedSq && p.angularVelocity.abs() <= angThresh;
-      p.updateSleepCounter(calm, frames);
-    }
-    for (var i = 0; i < _polygons.length; i++) {
-      final p = _polygons[i];
-      if (p.isStatic) continue;
-      final calm =
-          p.velocity.length2 <= speedSq && p.angularVelocity.abs() <= angThresh;
-      p.updateSleepCounter(calm, frames);
     }
   }
 

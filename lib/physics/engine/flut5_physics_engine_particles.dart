@@ -8,6 +8,15 @@ mixin _PhysicsParticles {
   void _register(Flut5PhysicsBody body);
   PhysicsRotationMode get rotationMode;
   double get friction;
+  _WindowLimits? _windowLimits();
+  bool get _hasStaticPolygons;
+  void Function(Flut5PhysicsCollisionEvent event)? get onCollision;
+  void _findPolygonsNearParticles(
+    _ParticleGrid grid,
+    _NearbyWalls walls,
+    double reachInRadii,
+  );
+  set _membersChanged(bool value);
   set collisionIterations(int iterations);
   void _notifyCollision(
     Flut5PhysicsRigidBody a,
@@ -30,6 +39,7 @@ mixin _PhysicsParticles {
   void _addParticle(Flut5PhysicsParticle particle) {
     _register(particle);
     _particles.add(particle);
+    _membersChanged = true;
   }
 
   bool _particleCollision = true;
@@ -50,19 +60,21 @@ mixin _PhysicsParticles {
   /// Two particles touch when the distance between their centers is less
   /// than the sum of their `radius`es, so a particle with radius `0` only
   /// collides with ones that have a radius. On contact they are pushed apart
-  /// until they just touch — the lighter one moving more — and, if they were
-  /// approaching, exchange an impulse along the line between their centers:
-  /// heavier particles push lighter ones around, and how much of their
-  /// approach speed bounces back is [particleRestitution]. They also grip
-  /// each other and start to spin, unless [Flut5PhysicsEngine.rotationMode]
-  /// says otherwise. Particles of the same soft body never collide with each
-  /// other — its springs keep them apart.
+  /// until they just touch — the lighter one moving more — or, in a crowd
+  /// where many overlap deeply, a share of the way, so that a deep pile comes
+  /// to rest. If they were approaching, they also exchange an impulse along
+  /// the line between their centers: heavier particles push lighter ones
+  /// around, and how much of their approach speed bounces back is
+  /// [particleRestitution]. They also grip each other and start to spin,
+  /// unless [Flut5PhysicsEngine.rotationMode] says otherwise. Particles of the
+  /// same soft body never collide with each other — its springs keep them
+  /// apart.
   ///
-  /// Particles are sorted into a grid of cells about one particle wide, and
-  /// each is only tested against the ones in its own cell and the cells
-  /// around it, so the cost grows with how many particles actually touch,
-  /// not with how many there are. A few particles much bigger than the rest
-  /// are tested against every other instead.
+  /// The engine keeps a list of the particles that are near each other, and
+  /// looks for new neighbors only around those that have moved away from where
+  /// they were. So the cost grows with how many particles are close together
+  /// and how fast they move, not with how many there are.
+  ///
   /// [iterations], if given, sets
   /// [Flut5PhysicsEngine.collisionIterations]: how many collision passes run
   /// per frame (default `2`). Turn collisions off again with
@@ -95,533 +107,492 @@ mixin _PhysicsParticles {
     _particleRestitution = restitution;
   }
 
-  // Every particle's position and radius, copied into flat lists while a
-  // collision pass runs. The pair loop reads two particles per test, and
-  // flat lists are much faster to walk than every particle's position
-  // object. Index i holds _particles[i]. They grow with the particle count.
-  Float64List _collisionX = Float64List(0);
-  Float64List _collisionY = Float64List(0);
-  Float64List _collisionZ = Float64List(0);
-  Float64List _collisionRadius = Float64List(0);
-  bool _collisionHasZ = false;
+  /// Every particle's numbers, while a step runs.
+  late final _ParticleState _state = _ParticleState(_particles);
 
-  /// Where the particles are, for finding the ones near each other — and,
-  /// in the polygons part, the ones near a polygon.
-  final _ParticleGrid _particleGrid = _ParticleGrid();
+  /// The pairs of particles to test in a collision pass.
+  final _NearbyPairs _nearbyPairs = _NearbyPairs();
 
-  /// Copies every particle's position and radius into the collision lists,
-  /// files them in [_particleGrid] and returns it.
-  _ParticleGrid _fileParticles() {
-    final particles = _particles;
-    final count = particles.length;
-    if (_collisionX.length < count) {
-      final capacity = count * 2;
-      _collisionX = Float64List(capacity);
-      _collisionY = Float64List(capacity);
-      _collisionZ = Float64List(capacity);
-      _collisionRadius = Float64List(capacity);
+  /// How deep two particles may overlap, as a share of the smaller radius, to
+  /// be pushed apart on the spot. Deeper overlaps go to [_particlePushes].
+  static const double _shallowOverlap = 0.2;
+
+  /// What pushes particles out of deep overlaps.
+  final _GatheredPushes _particlePushes = _GatheredPushes(fullPushes: 3);
+
+  /// How close particles are noticed, as a radius for each, and how far apart
+  /// they are pushed. Both are the radius itself, unless [_holdsParticles].
+  Float64List _reach = Float64List(0), _apartRadius = Float64List(0);
+
+  /// Whether [_restingParticles] is at work. While it is, particles have a
+  /// margin, see [_RestingParticles.touchMargin]: they are noticed a bit
+  /// before they touch, and between those that lie on something, a small
+  /// overlap is left alone.
+  bool _holdsParticles = false;
+
+  /// What particles lie on.
+  final _RestingParticles _restingParticles = _RestingParticles();
+
+  /// What [_separateCrowd] must not push particles into.
+  final _NearbyWalls _nearbyWalls = _NearbyWalls();
+
+  /// Works out [_reach] and [_apartRadius] for this step.
+  @_standsAlone
+  void _measureReach() {
+    final state = _state;
+    if (_reach.length < state.count) {
+      _reach = _NumberLists.doubles(state.x.length);
+      _apartRadius = _NumberLists.doubles(state.x.length);
     }
-    final positionX = _collisionX;
-    final positionY = _collisionY;
-    final positionZ = _collisionZ;
-    final radius = _collisionRadius;
-    var hasZ = false;
-    for (var i = 0; i < count; i++) {
-      final particle = particles[i];
-      final pos = particle.position;
-      positionX[i] = pos.x;
-      positionY[i] = pos.y;
-      final z = pos.z;
-      positionZ[i] = z;
-      if (z != 0.0) hasZ = true;
-      radius[i] = particle.radius;
+    if (!_holdsParticles) {
+      _reach.setRange(0, state.count, state.radius);
+      _apartRadius.setRange(0, state.count, state.radius);
+      return;
     }
-    _collisionHasZ = hasZ;
-    return _particleGrid..file(count, positionX, positionY, radius);
+    const margin = _RestingParticles.touchMargin;
+    final reach = _reach, apartRadius = _apartRadius;
+    final radius = state.radius, softBody = state.softBody;
+    final isHeld = _restingParticles.isHeld;
+    for (var i = 0; i < state.count; i++) {
+      final isLoose = softBody[i] == _ParticleState.isLoose;
+      reach[i] = isLoose ? radius[i] * (1 + margin) : radius[i];
+      apartRadius[i] = isHeld[i] == 1 ? radius[i] * (1 - margin) : radius[i];
+    }
   }
+
+  /// The grid to find particles in, each less than half a cell from where it
+  /// is filed.
+  _ParticleGrid _freshGrid() =>
+      (_nearbyPairs..refreshGrid(_state, _reach)).grid;
 
   /// Separates every overlapping pair of particles and bounces the ones that
-  /// are approaching each other, testing each pair that could touch once.
+  /// are closing in on each other: one collision pass.
+  void _collideParticles() {
+    _particlePushes.start(_state.count);
+    final isUsual =
+        !_state.hasDepth && !_state.hasSleepers && onCollision == null;
+    final hasDeep = isUsual ? _collideUsualPairs() : _collidePairs();
+    if (hasDeep) _separateCrowd();
+  }
+
+  /// A collision pass for particles in the plane that are all awake, when
+  /// nobody wants to know who collides. Returns whether some overlap deeply.
   ///
-  /// Returns `true` when [_particleGrid] remained accurate enough (no particle
-  /// was pushed past half a cell) for [_PhysicsPolygons] to reuse without
-  /// re-filing.
-  bool _collideParticles() {
-    final grid = _fileParticles();
-    // Without a radius anywhere, no two particles can touch.
-    if (grid.largestRadius == 0) return true;
-
-    if (grid.isHashed) {
-      _collideNeighborsHashed(grid);
-    } else {
-      _collideNeighbors(grid);
-    }
-    _collideLargeParticles(grid);
-
-    final particles = _particles;
-    final positionX = _collisionX;
-    final positionY = _collisionY;
-    final positionZ = _collisionZ;
-    final maxShift = grid.cellSize * 0.45;
-    var gridFresh = true;
-    for (var i = 0; i < particles.length; i++) {
-      final pos = particles[i].position;
-      final nx = positionX[i], ny = positionY[i], nz = positionZ[i];
-      if (gridFresh &&
-          ((nx - pos.x).abs() > maxShift || (ny - pos.y).abs() > maxShift)) {
-        gridFresh = false;
+  /// Does the same as [_collidePairs], in half the time. More goes into this
+  /// loop than into any other: without the rare cases there is no call in it,
+  /// and numbers can stay in the processor's registers.
+  @pragma('vm:unsafe:no-bounds-checks')
+  @_standsAlone
+  bool _collideUsualPairs() {
+    final state = _state, pairs = _nearbyPairs;
+    final a = pairs.a, b = pairs.b, reachSquared = pairs.reachSquared;
+    final pushPerSpeed = pairs.pushPerSpeed, rubPerSlip = pairs.rubPerSlip;
+    final touching = pairs.touching, count = pairs.count;
+    final x = state.x, y = state.y;
+    final speedX = state.speedX, speedY = state.speedY, spin = state.spin;
+    final inverseMass = state.inverseMass, spinPerRub = state.spinPerRub;
+    final radius = state.radius, turningRadius = state.turningRadius;
+    final apartRadius = _apartRadius;
+    final contacts = _particlePushes.contacts;
+    final pushX = _particlePushes.x, pushY = _particlePushes.y;
+    final bounce = -(1 + _particleRestitution);
+    final friction = rotationMode == .physical ? this.friction : 0.0;
+    final hasFriction = friction > 0;
+    var touchingCount = 0;
+    var hasDeep = false;
+    for (var pair = 0; pair < count; pair++) {
+      final one = a[pair], other = b[pair];
+      final xOfA = x[one], yOfA = y[one], xOfB = x[other], yOfB = y[other];
+      var dx = xOfB - xOfA;
+      final dy = yOfB - yOfA;
+      var distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared >= reachSquared[pair]) continue;
+      touching[touchingCount++] = pair;
+      if (distanceSquared == 0) {
+        // On top of each other: split them along x.
+        dx = _hair;
+        distanceSquared = _hair * _hair;
       }
-      pos.setValues(nx, ny, nz);
-    }
-    return gridFresh;
-  }
+      final distance = math.sqrt(distanceSquared);
+      final perDistance = 1 / distance;
+      final normalX = dx * perDistance, normalY = dy * perDistance;
+      final radiusA = radius[one], radiusB = radius[other];
+      if (radiusA + radiusB <= distance) continue;
 
-  /// Collides every filed particle in a hashed [_ParticleGrid] with the rest
-  /// of its own cell and the four forward neighbor cells — each pair once.
-  void _collideNeighborsHashed(_ParticleGrid grid) {
-    final filedParticles = grid.filedParticles;
-    final filedCount = grid.filedCount;
-    final cellX = grid.cellX;
-    final cellY = grid.cellY;
-    final hashHeads = grid.hashHeads;
-    final hashNext = grid.hashNext;
-    for (var slot = 0; slot < filedCount; slot++) {
-      final a = filedParticles[slot];
-      final cx = cellX[a], cy = cellY[a];
-      // Same cell: bucket chains are in ascending creation order, so every
-      // later particle in (cx, cy) sits strictly after `a` along hashNext.
-      for (var b = hashNext[a]; b >= 0; b = hashNext[b]) {
-        if (cellX[b] == cx && cellY[b] == cy) _collideIfTouching(a, b);
+      // Move them apart.
+      contacts[one]++;
+      contacts[other]++;
+      final massA = inverseMass[one], massB = inverseMass[other];
+      final perMass = pushPerSpeed[pair];
+      final apart = math.max(
+        0.0,
+        apartRadius[one] + apartRadius[other] - distance,
+      );
+      final moveA = apart * (massA * perMass), moveB = apart - moveA;
+      if (apart > _shallowOverlap * math.min(radiusA, radiusB)) {
+        hasDeep = true;
+        pushX[one] -= normalX * moveA;
+        pushY[one] -= normalY * moveA;
+        pushX[other] += normalX * moveB;
+        pushY[other] += normalY * moveB;
+      } else {
+        x[one] = xOfA - normalX * moveA;
+        y[one] = yOfA - normalY * moveA;
+        x[other] = xOfB + normalX * moveB;
+        y[other] = yOfB + normalY * moveB;
       }
-      _collideHashedCell(a, grid, hashHeads, hashNext, cellX, cellY, cx + 1, cy);
-      _collideHashedCell(
-        a,
-        grid,
-        hashHeads,
-        hashNext,
-        cellX,
-        cellY,
-        cx - 1,
-        cy + 1,
-      );
-      _collideHashedCell(a, grid, hashHeads, hashNext, cellX, cellY, cx, cy + 1);
-      _collideHashedCell(
-        a,
-        grid,
-        hashHeads,
-        hashNext,
-        cellX,
-        cellY,
-        cx + 1,
-        cy + 1,
-      );
+
+      // Bounce them apart, and let friction rub.
+      final speedAX = speedX[one], speedAY = speedY[one];
+      final speedBX = speedX[other], speedBY = speedY[other];
+      final fromAToBX = speedBX - speedAX, fromAToBY = speedBY - speedAY;
+      final partingSpeed = fromAToBX * normalX + fromAToBY * normalY;
+      final impulse = math.max(0.0, bounce * partingSpeed * perMass);
+      var impulseX = normalX * impulse, impulseY = normalY * impulse;
+      if (hasFriction) {
+        final spinA = spin[one], spinB = spin[other];
+        final slip =
+            fromAToBY * normalX -
+            fromAToBX * normalY -
+            (spinA * turningRadius[one] + spinB * turningRadius[other]);
+        final maxRub = friction * impulse;
+        final rub = math.max(
+          -maxRub,
+          math.min(maxRub, -slip * rubPerSlip[pair]),
+        );
+        spin[one] = spinA - rub * spinPerRub[one];
+        spin[other] = spinB - rub * spinPerRub[other];
+        impulseX -= normalY * rub;
+        impulseY += normalX * rub;
+      }
+      speedX[one] = speedAX - impulseX * massA;
+      speedY[one] = speedAY - impulseY * massA;
+      speedX[other] = speedBX + impulseX * massB;
+      speedY[other] = speedBY + impulseY * massB;
     }
+    pairs.touchingCount = touchingCount;
+    return hasDeep;
   }
 
-  void _collideHashedCell(
-    int a,
-    _ParticleGrid grid,
-    Int32List hashHeads,
-    Int32List hashNext,
-    Int32List cellX,
-    Int32List cellY,
-    int nx,
-    int ny,
-  ) {
-    for (var b = hashHeads[grid.hashSlot(nx, ny)]; b >= 0; b = hashNext[b]) {
-      if (cellX[b] == nx && cellY[b] == ny) _collideIfTouching(a, b);
+  /// How far apart two particles in the very same place count as, to have a
+  /// direction to push them in.
+  static const double _hair = 1e-9;
+
+  /// Like [_collideUsualPairs], for all cases: with depth, for particles that
+  /// are asleep and with reports to [onCollision].
+  @pragma('vm:unsafe:no-bounds-checks')
+  @_standsAlone
+  bool _collidePairs() {
+    final state = _state, pairs = _nearbyPairs;
+    final pushes = _particlePushes;
+    final a = pairs.a, b = pairs.b, reachSquared = pairs.reachSquared;
+    final pushPerSpeed = pairs.pushPerSpeed, touching = pairs.touching;
+    final inverseMass = state.inverseMass;
+    final x = state.x, y = state.y, z = state.z, rest = state.rest;
+    final radius = state.radius, apartRadius = _apartRadius;
+    final contacts = pushes.contacts;
+    final pushX = pushes.x, pushY = pushes.y, pushZ = pushes.z;
+    final hasDepth = state.hasDepth, isReported = onCollision != null;
+    var touchingCount = 0;
+    var hasDeep = false;
+    for (var pair = 0; pair < pairs.count; pair++) {
+      final one = a[pair], other = b[pair];
+      var dx = x[other] - x[one];
+      final dy = y[other] - y[one];
+      final dz = hasDepth ? z[other] - z[one] : 0.0;
+      // Squared lengths: no square root for the ones that aren't touching.
+      var distanceSquared = dx * dx + dy * dy + dz * dz;
+      if (distanceSquared >= reachSquared[pair]) continue;
+      if (rest[one] + rest[other] > 0 && !_wakeForCollision(one, other)) {
+        continue;
+      }
+      touching[touchingCount++] = pair;
+
+      // The unit vector from one to the other. Exactly on top of each other
+      // there is no direction between them; split them along x so they don't
+      // stay stuck together.
+      if (distanceSquared == 0) {
+        dx = _hair;
+        distanceSquared = _hair * _hair;
+      }
+      final distance = math.sqrt(distanceSquared);
+      final perDistance = 1 / distance;
+      final normalX = dx * perDistance, normalY = dy * perDistance;
+      final normalZ = dz * perDistance;
+      final radiusA = radius[one], radiusB = radius[other];
+      final overlap = radiusA + radiusB - distance;
+      // Close enough to lie on each other, but not a collision.
+      if (overlap <= 0) continue;
+
+      // Move them apart until they just touch, the lighter one more. A deep
+      // overlap waits in [_particlePushes] for the end of the pass. In a pile
+      // that is too deep for the passes to hold up, pushing particles all the
+      // way for every neighbor in turn throws them around.
+      contacts[one]++;
+      contacts[other]++;
+      final apart = math.max(
+        0.0,
+        apartRadius[one] + apartRadius[other] - distance,
+      );
+      final moveA = apart * (inverseMass[one] * pushPerSpeed[pair]);
+      final moveB = apart - moveA;
+      if (apart > _shallowOverlap * math.min(radiusA, radiusB)) {
+        hasDeep = true;
+        pushX[one] -= normalX * moveA;
+        pushY[one] -= normalY * moveA;
+        pushX[other] += normalX * moveB;
+        pushY[other] += normalY * moveB;
+        if (hasDepth) {
+          pushZ[one] -= normalZ * moveA;
+          pushZ[other] += normalZ * moveB;
+        }
+      } else {
+        x[one] -= normalX * moveA;
+        y[one] -= normalY * moveA;
+        x[other] += normalX * moveB;
+        y[other] += normalY * moveB;
+        if (hasDepth) {
+          z[one] -= normalZ * moveA;
+          z[other] += normalZ * moveB;
+        }
+      }
+      _bounceApart(state, pairs, pair, one, other, normalX, normalY, normalZ);
+      if (isReported) {
+        _notifyCollision(
+          _particles[one],
+          _particles[other],
+          normalX,
+          normalY,
+          normalZ,
+          overlap,
+        );
+      }
     }
+    pairs.touchingCount = touchingCount;
+    return hasDeep;
   }
 
-  /// Collides every particle filed in [grid] with the ones in its own cell
-  /// and in the cells around it.
+  /// Wakes [a] and [b] if one of them can move. Otherwise returns `false`: two
+  /// that are both pinned or asleep have nothing to do with each other.
+  bool _wakeForCollision(int a, int b) {
+    final rest = _state.rest;
+    if (rest[a] != _ParticleState.isMoving &&
+        rest[b] != _ParticleState.isMoving) {
+      return false;
+    }
+    _state
+      ..wake(a)
+      ..wake(b);
+    // Both pinned, but one of them on its way.
+    return _state.inverseMass[a] + _state.inverseMass[b] > 0;
+  }
+
+  /// Pushes particles out of the overlaps that were too deep to undo one by
+  /// one: moves them by what [_particlePushes] gathered in this pass, then
+  /// does the same once more for what is left of the pass's overlaps.
   ///
-  /// Each pair of cells is visited from one side only: a particle looks at
-  /// the rest of its own cell, the cell to its right and the three cells
-  /// below. The cells above and to its left have already looked at it.
-  void _collideNeighbors(_ParticleGrid grid) {
-    final columns = grid.columns;
-    final rows = grid.rows;
-    final cellStarts = grid.cellStarts;
-    final filedParticles = grid.filedParticles;
-    for (var row = 0; row < rows; row++) {
-      final hasRowBelow = row + 1 < rows;
-      for (var column = 0; column < columns; column++) {
-        final cell = row * columns + column;
-        final cellStart = cellStarts[cell];
-        final cellEnd = cellStarts[cell + 1];
-        if (cellStart == cellEnd) continue;
+  /// Shared pushes are gentle, and each round only passes them on to the next
+  /// particle. With one round alone a pile would sink deeper into itself than
+  /// it does with full pushes. The second only measures distances, so it
+  /// costs far less than another collision pass.
+  @_standsAlone
+  void _separateCrowd() {
+    final walls = _nearbyWalls..count = 0;
+    if (_hasStaticPolygons) {
+      const reachInRadii = _NearbyWalls.reachInRadii;
+      _findPolygonsNearParticles(_nearbyPairs.grid, walls, reachInRadii);
+    }
+    _particlePushes.workOutShares(_state.count);
+    _moveByGatheredPushes(walls);
+    _gatherPushesOfPairs();
+    _moveByGatheredPushes(walls);
+  }
 
-        // Cells side by side are side by side in the list too, so the rest
-        // of this cell and the cell to its right are one run, and the three
-        // cells below are another.
-        final hasColumnRight = column + 1 < columns;
-        final rightEnd = hasColumnRight ? cellStarts[cell + 2] : cellEnd;
-        var belowStart = 0, belowEnd = 0;
-        if (hasRowBelow) {
-          final cellBelow = cell + columns;
-          belowStart = cellStarts[column > 0 ? cellBelow - 1 : cellBelow];
-          belowEnd =
-              cellStarts[(hasColumnRight ? cellBelow + 1 : cellBelow) + 1];
-        }
+  /// Lists the window edges and static polygons that particles lie on, or are
+  /// about to.
+  _NearbyWalls _findWallsTouchingParticles() {
+    final walls = _nearbyWalls..count = 0;
+    const reachInRadii = 1 + 2 * _RestingParticles.touchMargin;
+    if (_hasStaticPolygons) {
+      _findPolygonsNearParticles(_freshGrid(), walls, reachInRadii);
+    }
+    _findWindowEdgesNearParticles(walls, reachInRadii);
+    return walls;
+  }
 
-        for (var slot = cellStart; slot < cellEnd; slot++) {
-          final particle = filedParticles[slot];
-          _collideWithRun(particle, filedParticles, slot + 1, rightEnd);
-          if (belowStart < belowEnd) {
-            _collideWithRun(particle, filedParticles, belowStart, belowEnd);
-          }
-        }
+  /// Lists in [walls] the window edges that are at most [reachInRadii] of its
+  /// radius from a particle's center.
+  @_standsAlone
+  void _findWindowEdgesNearParticles(_NearbyWalls walls, double reachInRadii) {
+    final limits = _windowLimits();
+    if (limits == null) return;
+    final (:left, :top, :right, :bottom) = limits;
+    final positionX = _state.x, positionY = _state.y;
+    final radius = _reach;
+    for (var i = 0; i < _state.count; i++) {
+      final x = positionX[i], y = positionY[i], r = radius[i];
+      final reach = r * reachInRadii;
+      // Most particles are nowhere near an edge.
+      if (x - reach >= left &&
+          x + reach <= right &&
+          y - reach >= top &&
+          y + reach <= bottom) {
+        continue;
       }
+      if (x - reach < left) walls.add(i, x, y, 1, 0, left + r, 0);
+      if (x + reach > right) walls.add(i, x, y, -1, 0, r - right, 2);
+      if (y - reach < top) walls.add(i, x, y, 0, 1, top + r, 1);
+      if (y + reach > bottom) walls.add(i, x, y, 0, -1, r - bottom, 3);
     }
   }
 
-  /// Collides particle [a] with each of `others[from]` up to, not
-  /// including, `others[to]`.
-  void _collideWithRun(int a, Int32List others, int from, int to) {
-    final particles = _particles;
-    final positionX = _collisionX;
-    final positionY = _collisionY;
-    final radius = _collisionRadius;
-    var aX = positionX[a], aY = positionY[a];
-    final aRadius = radius[a];
-    if (!_collisionHasZ) {
-      for (var slot = from; slot < to; slot++) {
-        final b = others[slot];
-        final dx = positionX[b] - aX;
-        final dy = positionY[b] - aY;
-        final touchingDistance = aRadius + radius[b];
-        if (dx * dx + dy * dy < touchingDistance * touchingDistance) {
-          final aSoftBody = particles[a].softBody;
-          if (aSoftBody != null && identical(aSoftBody, particles[b].softBody)) {
-            continue;
-          }
-          if (a < b) {
-            _resolveCollision(a, b);
-          } else {
-            _resolveCollision(b, a);
-          }
-          aX = positionX[a];
-          aY = positionY[a];
-        }
-      }
-      return;
-    }
-    final positionZ = _collisionZ;
-    var aZ = positionZ[a];
-    for (var slot = from; slot < to; slot++) {
-      final b = others[slot];
-      final dx = positionX[b] - aX;
-      final dy = positionY[b] - aY;
-      final dz = positionZ[b] - aZ;
-      final touchingDistance = aRadius + radius[b];
-      // Squared lengths: no square root for the neighbors that aren't
-      // touching.
+  /// Gathers in [_particlePushes] what would separate each pair of this pass
+  /// that still overlaps.
+  @pragma('vm:unsafe:no-bounds-checks')
+  @_standsAlone
+  void _gatherPushesOfPairs() {
+    final x = _state.x, y = _state.y, z = _state.z;
+    final hasDepth = _state.hasDepth;
+    final radius = _apartRadius;
+    final pushX = _particlePushes.x, pushY = _particlePushes.y;
+    final pushZ = _particlePushes.z;
+    final pairs = _nearbyPairs;
+    final touching = pairs.touching, pushPerSpeed = pairs.pushPerSpeed;
+    final inverseMass = _state.inverseMass;
+    for (var i = 0; i < pairs.touchingCount; i++) {
+      final pair = touching[i];
+      final a = pairs.a[pair], b = pairs.b[pair];
+      final dx = x[b] - x[a], dy = y[b] - y[a];
+      final dz = hasDepth ? z[b] - z[a] : 0.0;
       final distanceSquared = dx * dx + dy * dy + dz * dz;
-      if (distanceSquared < touchingDistance * touchingDistance) {
-        // A soft body's springs hold its particles apart; colliding them
-        // too would fight the springs wherever neighbors overlap.
-        final aSoftBody = particles[a].softBody;
-        if (aSoftBody != null && identical(aSoftBody, particles[b].softBody)) {
-          continue;
-        }
-        // Older particle first, so two exactly on top of each other always
-        // split the same way.
-        if (a < b) {
-          _resolveCollision(a, b);
-        } else {
-          _resolveCollision(b, a);
-        }
-        // The collision moved a; keep testing from where it is now.
-        aX = positionX[a];
-        aY = positionY[a];
-        aZ = positionZ[a];
+      if (distanceSquared == 0) continue;
+      // Per unit of the (unnormalized) a→b vector, and zero if the first round
+      // has separated them. Not a branch: it would often be guessed wrong.
+      final apart = math.max(
+        0.0,
+        (radius[a] + radius[b]) / math.sqrt(distanceSquared) - 1,
+      );
+      final moveA = apart * (inverseMass[a] * pushPerSpeed[pair]);
+      final moveB = apart - moveA;
+      pushX[a] -= dx * moveA;
+      pushY[a] -= dy * moveA;
+      pushX[b] += dx * moveB;
+      pushY[b] += dy * moveB;
+      if (hasDepth) {
+        pushZ[a] -= dz * moveA;
+        pushZ[b] += dz * moveB;
       }
     }
   }
 
-  /// Collides each particle too big for [grid]'s cells with the filed
-  /// particles around it, and then the big ones with each other.
-  void _collideLargeParticles(_ParticleGrid grid) {
-    if (grid.largeCount == 0) return;
-    final largeParticles = grid.largeParticles;
-    for (var slot = 0; slot < grid.largeCount; slot++) {
-      _collideLargeWithFiled(largeParticles[slot], grid);
+  /// Moves every particle by its share of [_particlePushes], and empties
+  /// those. Neither a window edge nor one of [walls] lets a particle in, but
+  /// one that is in there already may stay as deep as it is: pushing it out is
+  /// for the collision with the wall, which has to find it there.
+  @pragma('vm:unsafe:no-bounds-checks')
+  @_standsAlone
+  void _moveByGatheredPushes(_NearbyWalls walls) {
+    final (:left, :top, :right, :bottom) = _windowLimits() ?? _noLimits;
+    final x = _state.x, y = _state.y, reach = _reach;
+    final pushes = _particlePushes, share = pushes.share;
+    final pushX = pushes.x, pushY = pushes.y;
+    for (var i = 0; i < _state.count; i++) {
+      final itsShare = share[i], itsReach = reach[i];
+      final fromX = x[i], fromY = y[i];
+      x[i] = math.min(
+        math.max(fromX + pushX[i] * itsShare, math.min(fromX, left + itsReach)),
+        math.max(fromX, right - itsReach),
+      );
+      y[i] = math.min(
+        math.max(fromY + pushY[i] * itsShare, math.min(fromY, top + itsReach)),
+        math.max(fromY, bottom - itsReach),
+      );
+      pushX[i] = pushY[i] = 0;
     }
-    _collideLargeWithLarge(grid);
-  }
-
-  /// Collides the large particle [large] with the filed particles in the
-  /// cells it can reach.
-  void _collideLargeWithFiled(int large, _ParticleGrid grid) {
-    final x = _collisionX[large], y = _collisionY[large];
-    // A filed particle's edge is at most half a cell from its center. The
-    // other half is for particles that pushes earlier in this pass moved
-    // since they were filed.
-    final reach = _collisionRadius[large] + grid.cellSize;
-    if (!grid.isHashed) {
-      final firstColumn = grid.columnAt(x - reach);
-      final lastColumn = grid.columnAt(x + reach);
-      final lastRow = grid.rowAt(y + reach);
-      final cellStarts = grid.cellStarts;
-      final columns = grid.columns;
-      for (var row = grid.rowAt(y - reach); row <= lastRow; row++) {
-        // Cells side by side are side by side in the list too.
-        final runStart = cellStarts[row * columns + firstColumn];
-        final runEnd = cellStarts[row * columns + lastColumn + 1];
-        if (runStart < runEnd) {
-          _collideWithRun(large, grid.filedParticles, runStart, runEnd);
-        }
-      }
-      return;
-    }
-    if (!grid.hashedBoxIsWalkable(x - reach, y - reach, x + reach, y + reach)) {
-      final filed = grid.filedParticles;
-      for (var slot = 0; slot < grid.filedCount; slot++) {
-        _collideIfTouching(large, filed[slot]);
-      }
-      return;
-    }
-    final firstColumn = grid.hashColumnAt(x - reach);
-    final lastColumn = grid.hashColumnAt(x + reach);
-    final lastRow = grid.hashRowAt(y + reach);
-    final hashHeads = grid.hashHeads;
-    final hashNext = grid.hashNext;
-    final cellX = grid.cellX;
-    final cellY = grid.cellY;
-    for (var row = grid.hashRowAt(y - reach); row <= lastRow; row++) {
-      for (var column = firstColumn; column <= lastColumn; column++) {
-        for (
-          var filed = hashHeads[grid.hashSlot(column, row)];
-          filed >= 0;
-          filed = hashNext[filed]
-        ) {
-          if (cellX[filed] == column && cellY[filed] == row) {
-            _collideIfTouching(large, filed);
-          }
-        }
+    if (_state.hasDepth) {
+      final z = _state.z, pushZ = pushes.z;
+      for (var i = 0; i < _state.count; i++) {
+        z[i] += pushZ[i] * share[i];
+        pushZ[i] = 0;
       }
     }
+    walls.holdBack(x, y);
   }
 
-  /// The large particles, kept in order along [_largeSweepsAlongY]'s axis
-  /// between passes so re-sorting them is close to one walk of the list.
-  Int32List _largeSweepOrder = Int32List(0);
-  Float64List _largeSweepMin = Float64List(0);
-  int _largeSweepCount = 0;
-  bool _largeSweepsAlongY = false;
+  static const _WindowLimits _noLimits = (
+    left: double.negativeInfinity,
+    top: double.negativeInfinity,
+    right: double.infinity,
+    bottom: double.infinity,
+  );
 
-  /// Collides the large particles with each other, sweeping along whichever
-  /// axis they are more spread out on so a tall column stays cheap too.
-  void _collideLargeWithLarge(_ParticleGrid grid) {
-    final count = grid.largeCount;
-    if (count < 2) return;
-    _refreshLargeSweepOrder(grid);
-    final order = _largeSweepOrder;
-    final radius = _collisionRadius;
-    final along = _largeSweepsAlongY ? _collisionY : _collisionX;
-    if (_largeSweepMin.length < count) {
-      _largeSweepMin = Float64List(order.length);
-    }
-    final minEdge = _largeSweepMin;
-    for (var i = 1; i < count; i++) {
-      final particle = order[i];
-      final start = along[particle] - radius[particle];
-      var j = i - 1;
-      while (j >= 0 && along[order[j]] - radius[order[j]] > start) {
-        order[j + 1] = order[j];
-        j--;
-      }
-      order[j + 1] = particle;
-    }
-    // Snapshot pre-sweep leading edges: resolving earlier pairs mutates
-    // positions in place, so the break guard subtracts the maximum leftward
-    // displacement observed so far instead of assuming sorted order holds.
-    for (var i = 0; i < count; i++) {
-      final particle = order[i];
-      minEdge[i] = along[particle] - radius[particle];
-    }
-    var maxLeftShift = 0.0;
-    for (var i = 0; i < count; i++) {
-      final a = order[i];
-      final minA = minEdge[i];
-      for (var j = i + 1; j < count; j++) {
-        if (minEdge[j] - maxLeftShift > along[a] + radius[a]) break;
-        final b = order[j];
-        _collideIfTouching(a, b);
-        final shiftA = minA - (along[a] - radius[a]);
-        if (shiftA > maxLeftShift) maxLeftShift = shiftA;
-        final shiftB = minEdge[j] - (along[b] - radius[b]);
-        if (shiftB > maxLeftShift) maxLeftShift = shiftB;
-      }
-    }
-  }
-
-  /// Brings [_largeSweepOrder] in line with [grid]'s large particles, and
-  /// picks the sweep axis. Swaps axis only on a clear difference: every swap
-  /// costs a full re-sort.
-  void _refreshLargeSweepOrder(_ParticleGrid grid) {
-    final count = grid.largeCount;
-    final large = grid.largeParticles;
-    var lowX = double.infinity, highX = double.negativeInfinity;
-    var lowY = double.infinity, highY = double.negativeInfinity;
-    for (var slot = 0; slot < count; slot++) {
-      final particle = large[slot];
-      final x = _collisionX[particle], y = _collisionY[particle];
-      if (x < lowX) lowX = x;
-      if (x > highX) highX = x;
-      if (y < lowY) lowY = y;
-      if (y > highY) highY = y;
-    }
-    final spreadX = highX - lowX, spreadY = highY - lowY;
-    var orderIsStale = _largeSweepCount != count;
-    if (_largeSweepsAlongY ? spreadX > spreadY * 1.25 : spreadY > spreadX * 1.25) {
-      _largeSweepsAlongY = !_largeSweepsAlongY;
-      orderIsStale = true;
-    }
-    if (!orderIsStale) {
-      // Removing a particle shifts the indices after it, so an old entry can
-      // point past the end of the list.
-      final particleCount = _particles.length;
-      for (var i = 0; i < count; i++) {
-        final particle = _largeSweepOrder[i];
-        if (particle >= particleCount || !grid.isLarge(particle)) {
-          orderIsStale = true;
-          break;
-        }
-      }
-    }
-    if (!orderIsStale) return;
-    if (_largeSweepOrder.length < count) {
-      _largeSweepOrder = Int32List(count * 2);
-    }
-    _largeSweepOrder.setRange(0, count, large);
-    _largeSweepCount = count;
-    final radius = _collisionRadius;
-    final along = _largeSweepsAlongY ? _collisionY : _collisionX;
-    // A full sort: insertion sort from creation order would be quadratic.
-    Int32List.sublistView(_largeSweepOrder, 0, count).sort(
-      (a, b) => (along[a] - radius[a]).compareTo(along[b] - radius[b]),
-    );
-  }
-
-  /// Resolves the collision between particles [a] and [b] if they overlap.
-  void _collideIfTouching(int a, int b) {
-    final dx = _collisionX[b] - _collisionX[a];
-    final dy = _collisionY[b] - _collisionY[a];
-    final dz = _collisionZ[b] - _collisionZ[a];
-    final touchingDistance = _collisionRadius[a] + _collisionRadius[b];
-    final distanceSquared = dx * dx + dy * dy + dz * dz;
-    if (distanceSquared >= touchingDistance * touchingDistance) return;
-    final aSoftBody = _particles[a].softBody;
-    if (aSoftBody != null && identical(aSoftBody, _particles[b].softBody)) {
-      return;
-    }
-    if (a < b) {
-      _resolveCollision(a, b);
-    } else {
-      _resolveCollision(b, a);
-    }
-  }
-
-  /// Unit vector from a colliding pair's first particle to its second.
-  /// Reused for every collision so resolving one allocates nothing.
-  final Flut5Vector _collisionNormal = Flut5Vector.zero();
-
-  /// Resolves overlapping particles [a] and [b] (indices into [_particles]
-  /// and the collision lists) in two steps: [_correctOverlap] pushes them
-  /// apart, then [_bounceApart] changes their velocities if they were
-  /// approaching each other.
-  void _resolveCollision(int a, int b) {
-    final pa = _particles[a];
-    final pb = _particles[b];
-    final aImmobile =
-        pa.isSleeping || (pa.isStatic && pa.velocity.length2 == 0.0);
-    final bImmobile =
-        pb.isSleeping || (pb.isStatic && pb.velocity.length2 == 0.0);
-    if (aImmobile && bImmobile) return;
-    if (pa.isSleeping) pa.wake();
-    if (pb.isSleeping) pb.wake();
-
-    final dx = _collisionX[b] - _collisionX[a];
-    final dy = _collisionY[b] - _collisionY[a];
-    final dz = _collisionZ[b] - _collisionZ[a];
-    final distance = math.sqrt(dx * dx + dy * dy + dz * dz);
-
-    final normal = _collisionNormal;
-    if (distance > 0) {
-      normal.setValues(dx / distance, dy / distance, dz / distance);
-    } else {
-      // Exactly on top of each other there is no direction between them;
-      // split them along x so they don't stay stuck together.
-      normal.setValues(1, 0, 0);
-    }
-
-    final overlap = _collisionRadius[a] + _collisionRadius[b] - distance;
-    _correctOverlap(a, b, normal, overlap);
-    _bounceApart(pa, pb, normal);
-    _notifyCollision(pa, pb, normal.x, normal.y, normal.z, overlap);
-  }
-
-  /// Moves particles [a] and [b] apart along [normal] by [overlap] in total,
-  /// so they end up just touching. The distance is split by mass: the
-  /// lighter particle moves more.
-  void _correctOverlap(int a, int b, Flut5Vector normal, double overlap) {
-    final inverseMassA = _particles[a].inverseMass;
-    final inverseMassB = _particles[b].inverseMass;
-    final inverseMassSum = inverseMassA + inverseMassB;
-    if (inverseMassSum == 0) return;
-    final moveA = overlap * inverseMassA / inverseMassSum;
-    final moveB = overlap * inverseMassB / inverseMassSum;
-
-    _collisionX[a] -= normal.x * moveA;
-    _collisionY[a] -= normal.y * moveA;
-    _collisionZ[a] -= normal.z * moveA;
-    _collisionX[b] += normal.x * moveB;
-    _collisionY[b] += normal.y * moveB;
-    _collisionZ[b] += normal.z * moveB;
-  }
-
-  /// If [a] and [b] are closing in along [normal], bounces them off each
-  /// other: an equal and opposite impulse along [normal], sized by their
-  /// masses and [particleRestitution]. Only the velocity along [normal]
-  /// changes, so particles that graze each other keep sliding past — unless
-  /// [rotationMode] is [PhysicsRotationMode.physical], where friction then
-  /// grips them and sets them spinning.
+  /// If [a] and [b], which are [pair] in [_nearbyPairs], are closing in along
+  /// the normal, bounces them off each other: an equal and opposite impulse
+  /// along it, sized by their masses and [particleRestitution]. Only the
+  /// velocity along the normal changes, so particles that graze each other keep
+  /// sliding past — unless [rotationMode] is [PhysicsRotationMode.physical],
+  /// where friction then grips them and sets them spinning. See
+  /// [_PhysicsRotation] for how friction works.
+  @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   void _bounceApart(
-    Flut5PhysicsParticle a,
-    Flut5PhysicsParticle b,
-    Flut5Vector normal,
+    _ParticleState state,
+    _NearbyPairs pairs,
+    int pair,
+    int a,
+    int b,
+    double normalX,
+    double normalY,
+    double normalZ,
   ) {
-    final inverseMassA = a.inverseMass;
-    final inverseMassB = b.inverseMass;
-    final inverseMassSum = inverseMassA + inverseMassB;
-    if (inverseMassSum == 0) return;
-
-    final velocityA = a.velocity;
-    final velocityB = b.velocity;
+    final speedX = state.speedX, speedY = state.speedY;
+    final inverseMassA = state.inverseMass[a];
+    final inverseMassB = state.inverseMass[b];
+    final fromAToBX = speedX[b] - speedX[a], fromAToBY = speedY[b] - speedY[a];
     // How fast b moves away from a along the normal (a dot product).
-    final separatingSpeed =
-        (velocityB.x - velocityA.x) * normal.x +
-        (velocityB.y - velocityA.y) * normal.y +
-        (velocityB.z - velocityA.z) * normal.z;
-    if (separatingSpeed >= 0) return; // already moving apart
-
-    final impulse =
-        -(1 + _particleRestitution) * separatingSpeed / inverseMassSum;
-    final changeA = impulse * inverseMassA;
-    final changeB = impulse * inverseMassB;
-    velocityA
-      ..x -= normal.x * changeA
-      ..y -= normal.y * changeA
-      ..z -= normal.z * changeA;
-    velocityB
-      ..x += normal.x * changeB
-      ..y += normal.y * changeB
-      ..z += normal.z * changeB;
-
-    if (rotationMode == .physical) {
-      _rubParticles(a, b, normal, impulse, friction);
+    var separatingSpeed = fromAToBX * normalX + fromAToBY * normalY;
+    if (normalZ != 0) {
+      final speedZ = state.speedZ;
+      separatingSpeed += (speedZ[b] - speedZ[a]) * normalZ;
     }
+    // Nothing if they are moving apart already. There is so little left to do
+    // that an impulse of zero is cheaper than a branch, which the processor
+    // guesses wrong in a crowd.
+    final impulse = math.max(
+      0.0,
+      -(1 + _particleRestitution) * separatingSpeed * pairs.pushPerSpeed[pair],
+    );
+    var impulseX = normalX * impulse, impulseY = normalY * impulse;
+    if (normalZ != 0) {
+      state.speedZ[a] -= normalZ * impulse * inverseMassA;
+      state.speedZ[b] += normalZ * impulse * inverseMassB;
+    }
+    if (rotationMode == .physical) {
+      // Rotation is in the screen plane, so friction acts along the tangent:
+      // the normal turned a quarter clockwise.
+      final spin = state.spin, spinPerRub = state.spinPerRub;
+      final radiusA = state.turningRadius[a], radiusB = state.turningRadius[b];
+      // How fast b's surface slides past a's where they touch: their speed
+      // along the tangent, minus what their spins carry the surfaces along.
+      final slip =
+          fromAToBY * normalX -
+          fromAToBX * normalY -
+          (spin[a] * radiusA + spin[b] * radiusB);
+      final maxRub = friction * impulse;
+      final rub = math.max(
+        -maxRub,
+        math.min(maxRub, -slip * pairs.rubPerSlip[pair]),
+      );
+      impulseX -= normalY * rub;
+      impulseY += normalX * rub;
+      // Both turn the same way: friction pushes their touching surfaces in
+      // opposite directions, but those surfaces are on opposite sides of each.
+      spin[a] -= rub * spinPerRub[a];
+      spin[b] -= rub * spinPerRub[b];
+    }
+    speedX[a] -= impulseX * inverseMassA;
+    speedY[a] -= impulseY * inverseMassA;
+    speedX[b] += impulseX * inverseMassB;
+    speedY[b] += impulseY * inverseMassB;
   }
 }

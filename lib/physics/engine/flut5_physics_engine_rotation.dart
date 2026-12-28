@@ -23,12 +23,15 @@ enum PhysicsRotationMode() {
   /// rolling, grazing hits set both spinning, and a spinning ball kicks
   /// sideways when it lands. Particles are solid discs; how hard surfaces
   /// grip is [Flut5PhysicsEngine.friction]. Costs a little extra per contact.
+  ///
+  /// The particles of a soft body don't turn one by one. Friction only slows
+  /// them, and so holds the body in its place or makes it roll as a whole.
   physical,
 }
 
 /// The rotation side of [Flut5PhysicsEngine]: the rotation mode and, for
 /// [PhysicsRotationMode.physical], the friction at contacts that turns
-/// particles (applied by [_rubParticles] and [_rubAgainstEdge] below).
+/// particles (applied by `_rubParticles` and `_rubAgainstEdge`).
 ///
 /// Every contact works the same way. Friction acts on the *slip*: how fast
 /// the two surfaces slide past each other where they touch, from both the
@@ -90,87 +93,4 @@ mixin _PhysicsRotation {
     }
     _friction = friction;
   }
-}
-
-/// Friction between particles [a] and [b], which just bounced apart along
-/// [normal] (from a to b) with an impulse of [normalImpulse]; [friction] is
-/// [Flut5PhysicsEngine.friction].
-void _rubParticles(
-  Flut5PhysicsParticle a,
-  Flut5PhysicsParticle b,
-  Flut5Vector normal,
-  double normalImpulse,
-  double friction,
-) {
-  // Rotation is in the screen plane, so friction acts along the tangent:
-  // the normal turned a quarter clockwise.
-  var tangentX = -normal.y, tangentY = normal.x;
-  final tangentLength = math.sqrt(tangentX * tangentX + tangentY * tangentY);
-  if (tangentLength == 0) return; // touching straight along z
-  tangentX /= tangentLength;
-  tangentY /= tangentLength;
-
-  final radiusA = a.radius;
-  final radiusB = b.radius;
-  final velocityA = a.velocity;
-  final velocityB = b.velocity;
-  // How fast b's surface slides past a's where they touch: their speed
-  // along the tangent, minus what their spins carry the surfaces along.
-  final slip =
-      (velocityB.x - velocityA.x) * tangentX +
-      (velocityB.y - velocityA.y) * tangentY -
-      (a.angularVelocity * radiusA + b.angularVelocity * radiusB);
-
-  // How much the slip changes per unit of friction impulse: through each
-  // particle's speed (1 / mass) and, for a solid disc, twice that through
-  // its spin. A particle without a radius has nothing to turn, and a pinned
-  // one takes no push at all.
-  final inverseMassA = a.inverseMass;
-  final inverseMassB = b.inverseMass;
-  final slipPerImpulse =
-      inverseMassA +
-      inverseMassB +
-      (radiusA > 0 ? 2 * inverseMassA : 0) +
-      (radiusB > 0 ? 2 * inverseMassB : 0);
-  final maxImpulse = friction * normalImpulse;
-  final impulse = _within(maxImpulse, -slip / slipPerImpulse);
-
-  velocityA
-    ..x -= tangentX * impulse * inverseMassA
-    ..y -= tangentY * impulse * inverseMassA;
-  velocityB
-    ..x += tangentX * impulse * inverseMassB
-    ..y += tangentY * impulse * inverseMassB;
-  // Both turn the same way: friction pushes their touching surfaces in
-  // opposite directions, but those surfaces are on opposite sides of each.
-  if (radiusA > 0) a.angularVelocity -= 2 * impulse * inverseMassA / radiusA;
-  if (radiusB > 0) b.angularVelocity -= 2 * impulse * inverseMassB / radiusB;
-}
-
-/// Friction between [particle] and [edge], after a hit that changed its
-/// speed into the edge by [normalSpeedChange]; [friction] is
-/// [Flut5PhysicsEngine.friction].
-void _rubAgainstEdge(
-  Flut5PhysicsParticle particle,
-  _WindowEdge edge,
-  double normalSpeedChange,
-  double friction,
-) {
-  final radius = particle.radius;
-  if (radius <= 0) return; // a point has no surface to turn
-  final velocity = particle.velocity;
-  final along = edge.alongAxis;
-  final spinDirection = edge.spinDirection;
-
-  // How fast the particle's surface slides along the edge where it
-  // touches: its speed along the edge plus what its spin carries the
-  // surface along.
-  final slip =
-      velocity[along] + particle.angularVelocity * radius * spinDirection;
-  // A solid disc against an immovable wall: a third of the slip comes off
-  // its speed, two thirds off its spin.
-  final maxChange = friction * normalSpeedChange;
-  final speedChange = _within(maxChange, -slip / 3);
-  velocity[along] += speedChange;
-  particle.angularVelocity += 2 * spinDirection * speedChange / radius;
 }

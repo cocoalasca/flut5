@@ -46,6 +46,9 @@ final class Flut5PhysicsParticle(super.x, super.y)
   @override
   double get inverseMass => isStatic ? 0.0 : super.inverseMass;
 
+  // Where it is in its engine's list, as of the last time that changed.
+  int _place = -1;
+
   Flut5PhysicsSoftBody? _softBody;
 
   /// The soft body this particle is part of, or `null` for a particle on its
@@ -104,3 +107,12 @@ final class Flut5PhysicsParticle(super.x, super.y)
     angle += angularVelocity * dt;
   }
 }
+
+/// Where [particle] was in its engine's list when that last called
+/// [notePlaceOfParticle], or `-1`. For the engine only: from a particle to its
+/// numbers in the engine's lists without a search.
+int placeOfParticle(Flut5PhysicsParticle particle) => particle._place;
+
+/// Notes for [placeOfParticle] that [particle] is at [place].
+void notePlaceOfParticle(Flut5PhysicsParticle particle, int place) =>
+    particle._place = place;

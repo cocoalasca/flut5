@@ -5,10 +5,13 @@ part of 'flut5_physics_engine.dart';
 mixin _PhysicsEdges {
   // Provided by Flut5PhysicsEngine and its other parts.
   List<Flut5PhysicsParticle> get _particles;
+  _ParticleState get _state;
   Size Function()? get _windowSize;
   Flut5Vector get gravity;
   PhysicsRotationMode get rotationMode;
   double get friction;
+  Float64List get _stepStartX;
+  Float64List get _stepStartY;
 
   /// Where the enabled window edges are now, or `null` before the window
   /// has a size. A disabled edge sits at infinity, so nothing ever crosses
@@ -79,10 +82,6 @@ mixin _PhysicsEdges {
   /// Turns off every window edge, same as `windowBoundsCollision(all: false)`.
   void noWindowBoundsCollision() => windowBoundsCollision(all: false);
 
-  /// Whether any window edge is enabled.
-  bool get _hasWindowEdges =>
-      _boundsLeft || _boundsTop || _boundsRight || _boundsBottom;
-
   double _windowBoundsRestitution = 1.0;
 
   /// How bouncy the window edges are: the share of a particle's speed into
@@ -110,73 +109,239 @@ mixin _PhysicsEdges {
   /// every bounce. A particle reaching a wall with no more speed than one
   /// frame of gravity toward it is resting on it — it stops there instead of
   /// hopping in place forever.
+  ///
+  /// In a corner both edges stop the particle before either rubs on it. The
+  /// first one would otherwise grip a surface the second is about to stop
+  /// anyway, and a ball pressed into a corner would never stop turning.
+  ///
+  /// A particle wider than the window stays in the middle. It can't leave one
+  /// wall without hitting the other, and would jump between them.
+  @pragma('vm:unsafe:no-bounds-checks')
+  @_standsAlone
   void _collideWindowBounds() {
-    final limits = _windowLimits();
+    final limits = _enabledLimits();
     if (limits == null) return;
     final (:left, :top, :right, :bottom) = limits;
-
-    for (final particle in _particles) {
-      if (particle.isStatic || particle.isSleeping) continue;
-      // A particle touches an edge when its center is one radius away.
-      final radius = particle.radius;
-      final x = particle.position.x;
-      if (x < left + radius) {
-        _bounceOffEdge(particle, .left, left + radius);
-      } else if (x > right - radius) {
-        _bounceOffEdge(particle, .right, right - radius);
+    final state = _state, count = _state.count;
+    final x = state.x, y = state.y, radius = state.radius;
+    for (var i = 0; i < count; i++) {
+      final itsRadius = radius[i];
+      // Most particles are nowhere near an edge.
+      if (x[i] >= left + itsRadius &&
+          x[i] <= right - itsRadius &&
+          y[i] >= top + itsRadius &&
+          y[i] <= bottom - itsRadius) {
+        continue;
       }
-      final y = particle.position.y;
-      if (y < top + radius) {
-        _bounceOffEdge(particle, .top, top + radius);
-      } else if (y > bottom - radius) {
-        _bounceOffEdge(particle, .bottom, bottom - radius);
+      if (state.inverseMass[i] == 0) continue;
+      if (state.rest[i] == _ParticleState.isAsleep) continue;
+      final isLoose = state.softBody[i] == _ParticleState.isLoose;
+      final particle = _atEdge
+        ..x = x[i]
+        ..y = y[i]
+        ..speedX = state.speedX[i]
+        ..speedY = state.speedY[i]
+        ..spin = state.spin[i]
+        ..radius = itsRadius;
+      _bounceInside(particle, limits, isLoose: isLoose);
+      x[i] = particle.x;
+      y[i] = particle.y;
+      state.speedX[i] = particle.speedX;
+      state.speedY[i] = particle.speedY;
+      state.spin[i] = particle.spin;
+      if (isLoose || rotationMode != .physical) continue;
+      if (particle.sideHit > 0) {
+        _holdSoftParticle(i, .left, friction * particle.sideHit);
+      }
+      if (particle.flatHit > 0) {
+        _holdSoftParticle(i, .top, friction * particle.flatHit);
       }
     }
   }
 
-  /// Bounces [particle] off [edge], which it has crossed. [touching] is the
-  /// coordinate its center has when it just touches the edge.
-  void _bounceOffEdge(
-    Flut5PhysicsParticle particle,
+  /// [_collideWindowBounds] for particles whose numbers aren't in the engine's
+  /// lists.
+  void _keepLoneParticlesInside() {
+    final limits = _enabledLimits();
+    if (limits == null) return;
+    final (:left, :top, :right, :bottom) = limits;
+    for (var i = 0; i < _particles.length; i++) {
+      final lone = _particles[i];
+      final position = lone.position, radius = lone.radius;
+      final x = position.x, y = position.y;
+      if (x >= left + radius &&
+          x <= right - radius &&
+          y >= top + radius &&
+          y <= bottom - radius) {
+        continue;
+      }
+      if (lone.isStatic || lone.isSleeping) continue;
+      final velocity = lone.velocity;
+      final particle = _atEdge
+        ..x = x
+        ..y = y
+        ..speedX = velocity.x
+        ..speedY = velocity.y
+        ..spin = lone.angularVelocity
+        ..radius = radius;
+      _bounceInside(particle, limits, isLoose: true);
+      position
+        ..x = particle.x
+        ..y = particle.y;
+      velocity
+        ..x = particle.speedX
+        ..y = particle.speedY;
+      lone.angularVelocity = particle.spin;
+    }
+  }
+
+  /// [_windowLimits], or `null` if every edge is off.
+  _WindowLimits? _enabledLimits() =>
+      _boundsLeft || _boundsTop || _boundsRight || _boundsBottom
+      ? _windowLimits()
+      : null;
+
+  /// The particle that is being bounced off the window's edges.
+  final _ParticleAtEdge _atEdge = _ParticleAtEdge();
+
+  /// Bounces [particle] off each window edge it is past. A loose one, not part
+  /// of a soft body, then rubs on them.
+  void _bounceInside(
+    _ParticleAtEdge particle,
+    _WindowLimits limits, {
+    required bool isLoose,
+  }) {
+    final (:left, :top, :right, :bottom) = limits;
+    // A particle touches an edge when its center is one radius away.
+    final radius = particle.radius;
+    var sideEdge = _WindowEdge.left, flatEdge = _WindowEdge.top;
+    var sideHit = 0.0, flatHit = 0.0;
+    if (left + radius > right - radius) {
+      particle
+        ..x = (left + right) / 2
+        ..speedX = 0;
+    } else if (particle.x < left + radius) {
+      sideHit = _bounceOffEdge(particle, .left, left + radius);
+    } else if (particle.x > right - radius) {
+      sideEdge = .right;
+      sideHit = _bounceOffEdge(particle, .right, right - radius);
+    }
+    if (top + radius > bottom - radius) {
+      particle
+        ..y = (top + bottom) / 2
+        ..speedY = 0;
+    } else if (particle.y < top + radius) {
+      flatHit = _bounceOffEdge(particle, .top, top + radius);
+    } else if (particle.y > bottom - radius) {
+      flatEdge = .bottom;
+      flatHit = _bounceOffEdge(particle, .bottom, bottom - radius);
+    }
+    particle
+      ..sideHit = sideHit
+      ..flatHit = flatHit;
+    if (!isLoose || rotationMode != .physical) return;
+    if (sideHit > 0) _rubAgainstEdge(particle, sideEdge, sideHit);
+    if (flatHit > 0) _rubAgainstEdge(particle, flatEdge, flatHit);
+  }
+
+  /// Bounces [particle], which is past [edge], back inside. It touches the
+  /// edge when its center is at [touching]. Returns how much its speed toward
+  /// the edge changed, for friction.
+  double _bounceOffEdge(
+    _ParticleAtEdge particle,
     _WindowEdge edge,
     double touching,
   ) {
-    final axis = edge.axis;
-    final outward = edge.outward;
-    final position = particle.position;
-    final velocity = particle.velocity;
-    final outwardSpeed = velocity[axis] * outward;
-    final outwardGravity = gravity[axis] * outward;
+    final isSide = edge.axis == 0, outward = edge.outward;
+    final position = isSide ? particle.x : particle.y;
+    final speed = isSide ? particle.speedX : particle.speedY;
+    final outwardSpeed = speed * outward;
+    final outwardGravity = (isSide ? gravity.x : gravity.y) * outward;
 
-    if (outwardSpeed <= 0) {
-      // Already heading back inside, e.g. the window shrank past it.
-      position[axis] = touching;
-      return;
-    }
-
-    // How much the hit changes its speed into the edge.
-    final double normalSpeedChange;
-    if (outwardSpeed <= outwardGravity) {
-      // No faster than one frame of gravity: it is resting on the edge.
-      position[axis] = touching;
-      velocity[axis] = 0;
-      normalSpeedChange = outwardSpeed;
-    } else {
+    // Already heading back inside, e.g. the window shrank past it.
+    var newPosition = touching, newSpeed = speed, change = 0.0;
+    if (outwardSpeed > outwardGravity && outwardSpeed > 0) {
       // Mirror the overshoot back inside, but never by more than this
       // frame's movement, so a particle a resize left far outside isn't
       // flung deep into the window.
       final restitution = _windowBoundsRestitution;
-      final overshoot = (position[axis] - touching) * outward;
+      final overshoot = (position - touching) * outward;
       final bounceBack = math.min(overshoot, outwardSpeed) * restitution;
-      position[axis] = touching - bounceBack * outward;
-      velocity[axis] = -velocity[axis] * restitution;
-      normalSpeedChange = outwardSpeed * (1 + restitution);
+      newPosition = touching - bounceBack * outward;
+      newSpeed = -speed * restitution;
+      change = outwardSpeed * (1 + restitution);
+    } else if (outwardSpeed > 0) {
+      // No faster than one frame of gravity: it is resting on the edge.
+      newSpeed = 0;
+      change = outwardSpeed;
     }
+    if (isSide) {
+      particle
+        ..x = newPosition
+        ..speedX = newSpeed;
+    } else {
+      particle
+        ..y = newPosition
+        ..speedY = newSpeed;
+    }
+    return change;
+  }
 
-    if (rotationMode == .physical) {
-      _rubAgainstEdge(particle, edge, normalSpeedChange, friction);
+  /// Friction between [particle] and [edge], after a hit that changed its
+  /// speed toward the edge by [normalSpeedChange].
+  void _rubAgainstEdge(
+    _ParticleAtEdge particle,
+    _WindowEdge edge,
+    double normalSpeedChange,
+  ) {
+    final radius = particle.radius;
+    if (radius <= 0) return; // a point has no surface to turn
+    final isSide = edge.axis == 0, spinDirection = edge.spinDirection;
+    final speed = isSide ? particle.speedY : particle.speedX;
+
+    // How fast the particle's surface slides along the edge where it
+    // touches: its speed along the edge plus what its spin carries the
+    // surface along.
+    final slip = speed + particle.spin * radius * spinDirection;
+    // A solid disc against an immovable wall: a third of the slip comes off
+    // its speed, two thirds off its spin.
+    final maxChange = friction * normalSpeedChange;
+    final speedChange = _within(maxChange, -slip / 3);
+    if (isSide) {
+      particle.speedY = speed + speedChange;
+    } else {
+      particle.speedX = speed + speedChange;
+    }
+    particle.spin += 2 * spinDirection * speedChange / radius;
+  }
+
+  /// Friction between a soft body's particle [i] and [edge], which can change
+  /// its speed along the edge by up to [maxChange]. If that is enough to stop
+  /// it, the particle goes back to where the step began: otherwise the body's
+  /// pulls would move it a bit in every step, and the body would creep.
+  void _holdSoftParticle(int i, _WindowEdge edge, double maxChange) {
+    final isSide = edge.axis == 0;
+    final speed = isSide ? _state.speedY : _state.speedX;
+    if (speed[i].abs() > maxChange) {
+      speed[i] -= _within(maxChange, speed[i]);
+      return;
+    }
+    speed[i] = 0;
+    if (isSide) {
+      _state.y[i] = _stepStartY[i];
+    } else {
+      _state.x[i] = _stepStartX[i];
     }
   }
+}
+
+/// A particle past a window edge, for as long as it takes to bounce it back.
+final class _ParticleAtEdge() {
+  double x = 0, y = 0, speedX = 0, speedY = 0, spin = 0, radius = 0;
+
+  /// How much an edge at its side, and one above or below it, changed its
+  /// speed toward that edge.
+  double sideHit = 0, flatHit = 0;
 }
 
 /// Where the window's edges are, in canvas coordinates.
@@ -201,12 +366,8 @@ enum _WindowEdge({
   right(axis: 0, outward: 1),
   bottom(axis: 1, outward: 1);
 
-  /// The coordinate the edge runs along: y for left and right, x for top and
-  /// bottom.
-  int get alongAxis => 1 - axis;
-
   /// Which way a clockwise spin moves a particle's surface along the edge
-  /// where it touches: `1` toward increasing [alongAxis], `-1` toward
+  /// where it touches: `1` toward increasing coordinates, `-1` toward
   /// decreasing. On the floor the touching surface is the bottom of the
   /// ball, which a clockwise spin moves left.
   double get spinDirection => axis == 0 ? outward : -outward;
