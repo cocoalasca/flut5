@@ -80,6 +80,7 @@ export 'widgets/flut5_slider.dart';
 export 'widgets/flut5_toggle.dart';
 export 'widgets/flut5_checkbox.dart';
 export 'widgets/flut5_widgets.dart';
+export 'shape/flut5_metaballs_field.dart';
 export 'shape/flut5_vertex.dart';
 export 'steering/flut5_steering.dart';
 export 'text/flut5_text.dart';

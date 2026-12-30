@@ -1,5 +1,11 @@
 ## 0.0.1
 
+* New `Flut5MetaballsField(rows, columns)`: balls that melt into each other
+  where they come close. `addBall()` takes a `Flut5Metaball(position, radius)` or
+  a class of your own with `Flut5MetaballMixin`, `balls` gives access to each of
+  them, and `draw(x, y)` draws the blobs with the current fill and stroke.
+  `resolution` sets the size of its blocks, `linearInterpolation: false` makes the
+  outline blocky.
 * New `beginDithering()` and `endDithering()` show what is drawn between them in
   a few colours, with the 4x4 pixel pattern of a Game Boy for the tones in
   between. By default in four shades of the fill colour; `palette`, `levels`,
