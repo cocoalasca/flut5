@@ -13,6 +13,7 @@ import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_blend_canvas.dart';
 import 'flut5_blur_joins.dart';
+import 'flut5_blur_parts.dart';
 import 'flut5_blurred_shape.dart';
 import 'flut5_blend_modes.dart';
 import 'flut5_coarse_blur_pass.dart';
@@ -1910,6 +1911,9 @@ class Flut5RenderQueue() {
       Flut5BlendModes.boundless & Flut5BlendModes.bitOf(mode) != 0;
 
   final Flut5BlurNumbers _blurNumbers = Flut5BlurNumbers();
+  final Flut5BlurNumbers _figureNumbers = Flut5BlurNumbers(
+    program: () => Flut5Shaders.blurredFigure,
+  );
 
   // One-entry memo for [_layerPaintFor], shared by blur() and beginBlur().
   Paint? _layerPaint;
@@ -1949,7 +1953,7 @@ class Flut5RenderQueue() {
   /// exception while circle runs apply — a run is one point call, cheaper
   /// still, and draws each circle as it draws alone.
   bool _drawnAlone(Paint? fill, Paint? stroke, {bool circle = false}) {
-    if (_blurLayer != null) return true;
+    if (_blurLayer != null || _staysApartInBlur()) return true;
     if (_webBatching &&
         (stroke != null || (fill != null && fill.color.a < 1.0)) &&
         !(circle &&
@@ -2140,12 +2144,11 @@ class Flut5RenderQueue() {
   /// How many of [_scopes] are pixelate or dithering scopes with markers.
   int _pixelateScopes = 0;
 
-  /// Whether this frame holds a scope with markers, so other frames keep the
-  /// plain replay.
-  bool _hasScopes = false;
-
-  /// How many blur scopes with markers there are.
+  /// How many scopes with markers this frame holds, and how many of them blur.
+  /// Without any it keeps the plain replay.
+  int _scopeCount = 0;
   int _blurScopeCount = 0;
+  bool get _hasScopes => _scopeCount > 0;
 
   /// Only where layers are expensive, and blur the same whatever their size.
   bool get _mayJoinBlurs => _blurScopeCount > 1 && Flut5ScopePasses.usesLayers;
@@ -2307,9 +2310,13 @@ class Flut5RenderQueue() {
       ratioAround: _scopeRatio,
     ));
     _scopeRatio = math.min(_scopeRatio, pixelRatio!);
+    _shapesToKeepApart =
+        kind.isBlur && _scopes.length == 1 && Flut5BlurParts.isUsed
+        ? Flut5BlurParts.mostShapes
+        : 0;
     kind.isBlur ? _blurScopeCount++ : _pixelateScopes++;
     _items.add(marker);
-    _hasScopes = true;
+    _scopeCount++;
   }
 
   void _endScope(_ScopeKind kind) {
@@ -2339,6 +2346,7 @@ class Flut5RenderQueue() {
       popTransform();
     }
     _scopes.removeLast();
+    _shapesToKeepApart = 0;
     final beginIndex = scope.beginIndex;
     if (!kind.isBlur && beginIndex != null) {
       _pixelateScopes--;
@@ -2348,6 +2356,10 @@ class Flut5RenderQueue() {
     popTransform();
     if (beginIndex == null) return;
     flushPending();
+    if (kind.isBlur && _scopes.isEmpty && _takeBlurApart(beginIndex)) {
+      _scopeRatio = scope.ratioAround;
+      return;
+    }
     if (kind.isBlur && BlurRenderItem.boundLayers) {
       final beginItem = _items[beginIndex];
       if (beginItem is BlurBeginRenderItem) {
@@ -2360,6 +2372,39 @@ class Flut5RenderQueue() {
     }
     _items.add(kind.isBlur ? BlurEndRenderItem() : PixelateEndRenderItem());
     _scopeRatio = scope.ratioAround;
+  }
+
+  /// How many of the next shapes are drawn alone because they are the first in a
+  /// blur scope, which may then do without a layer.
+  int _shapesToKeepApart = 0;
+
+  bool _staysApartInBlur() {
+    if (_shapesToKeepApart == 0) return false;
+    _shapesToKeepApart--;
+    return true;
+  }
+
+  /// Blurs what the scope at [beginIndex] holds without a layer, if that looks
+  /// the same. Returns whether it does.
+  bool _takeBlurApart(int beginIndex) {
+    final marker = _items[beginIndex];
+    if (marker is! BlurBeginRenderItem) return false;
+    final parts = Flut5BlurParts.of(
+      _items,
+      beginIndex + 1,
+      sigma: marker.sigma,
+      pixelRatio: pixelRatio,
+      mayBeScaled: _canvasLinear,
+      layerPaint: marker.layerPaint,
+      numbers: _figureNumbers,
+    );
+    if (parts == null) return false;
+    _items
+      ..removeRange(beginIndex, _items.length)
+      ..addAll(parts);
+    _scopeCount--;
+    _blurScopeCount--;
+    return true;
   }
 
   /// Whether the scope at [beginIndex] holds one of
@@ -5579,6 +5624,7 @@ class Flut5RenderQueue() {
     if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes, isOpaque: isOpaque);
+    if (!kIsWeb && _hasBackgroundInScope) canvas.drawPaint(_nearlyNothing);
     Flut5GlyphGrid.beginReplay(canvas);
     if (_drawsMeshes) {
       _meshReplay.draw(canvas, _items, pixelRatio: pixelRatio);
@@ -5593,6 +5639,25 @@ class Flut5RenderQueue() {
     Flut5GlyphGrid.endReplay();
     _balanceSaveStack(canvas, baseline);
   }
+
+  /// Whether the frame starts with a scope that holds its background.
+  bool get _hasBackgroundInScope {
+    if (!_hasScopes || !lastBackgroundIsOpaqueFullCanvas) return false;
+    for (final item in _items) {
+      if (item is BackgroundRenderItem) return false;
+      if (item is ScopeMarkerRenderItem) return true;
+    }
+    return false;
+  }
+
+  /// Fills the canvas without being seen.
+  ///
+  /// Desktop engines add up which parts of the window a picture covers, shape by
+  /// shape: 1 to 2 ms for 3,000 of them, also for those in layers. They stop at
+  /// something that covers all of it, as a background does unless it is in a
+  /// layer itself. A colour that is any fainter is left out.
+  static final Paint _nearlyNothing = Paint()
+    ..color = const Color.from(alpha: 1e-6, red: 0, green: 0, blue: 0);
 
   /// Puts the whole frame into [mesh], for a trail that is kept in a texture.
   /// Returns whether that takes everything in it. If not, the frame can still
@@ -5754,7 +5819,9 @@ class Flut5RenderQueue() {
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
     Flut5SoftStamps.noteFrameEnded();
-    _blurNumbers.noteFrameEnded(joinsTrail: !lastBackgroundIsOpaqueFullCanvas);
+    final joinsTrail = !lastBackgroundIsOpaqueFullCanvas;
+    _blurNumbers.noteFrameEnded(joinsTrail: joinsTrail);
+    _figureNumbers.noteFrameEnded(joinsTrail: joinsTrail);
     if (Flut5ShapeMesh.isUsed) _meshReplay.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
       for (final image in _heldImages) {
@@ -5858,7 +5925,7 @@ class Flut5RenderQueue() {
     _inkless.clear();
     _scopeRatio = double.infinity;
     _pixelateScopes = 0;
-    _hasScopes = false;
+    _scopeCount = 0;
     _blurScopeCount = 0;
     _passes.noteFrameEnded();
   }

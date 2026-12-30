@@ -61,7 +61,7 @@ class MarksRenderItem(
             _lengthOf(downX - alongX, downY - alongY);
         narrowest = 2 * (alongX * downY - alongY * downX).abs() / around;
       }
-      if (_isOutline(kind)) narrowest -= numbers[at + size - 1];
+      if (Flut5MarkList.isOutline(kind)) narrowest -= numbers[at + size - 1];
       smallest = math.min(smallest, narrowest);
       at += size;
     }
@@ -69,16 +69,6 @@ class MarksRenderItem(
   }
 
   static double _lengthOf(double x, double y) => math.sqrt(x * x + y * y);
-
-  static bool _isOutline(int kind) => switch (kind) {
-    Flut5MarkList.ring ||
-    Flut5MarkList.frame ||
-    Flut5MarkList.hoop ||
-    Flut5MarkList.cardFrame ||
-    Flut5MarkList.turnedFrame ||
-    Flut5MarkList.triangleFrame => true,
-    _ => false,
-  };
 
   Rect? _bounds() {
     double left = double.infinity, top = double.infinity;

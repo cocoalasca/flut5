@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_overlap_index.dart';
 import 'package:flut5/core/render/flut5_paint_bounds.dart';
+import 'package:flut5/core/render/flut5_blur_parts.dart';
 import 'package:flut5/flut5.dart';
 import 'package:flut5/image/flut5_image_shadows.dart';
 import 'package:flut5/text/flut5_text_shaping.dart';
@@ -1459,6 +1460,9 @@ void main() {
     });
 
     test('beginBlur scope bounding matches unbounded saveLayer under transforms', () async {
+      // So few plain shapes would do without a layer.
+      Flut5BlurParts.debugIsUsed = false;
+      addTearDown(() => Flut5BlurParts.debugIsUsed = true);
       void scene(Flut5Engine e) => e
         ..noFill()
         ..stroke(Colors.cyan)

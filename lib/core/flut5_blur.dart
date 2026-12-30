@@ -55,7 +55,9 @@ mixin Flut5Blur {
   /// first and blurred once — like CSS `filter` on a container — so where
   /// shapes overlap you see the blur of the combined picture. Shapes inside
   /// still batch, and the whole group costs one offscreen layer. In browsers,
-  /// groups of the same radius that lie side by side can share one. A
+  /// groups of the same radius that lie side by side can share one. A group
+  /// of up to eight plain circles, ellipses, rects, lines or points that don't
+  /// cross each other costs less still: it needs no layer. A
   /// `background()` inside the group is blurred with it; its edges fade at
   /// the canvas border. `0` draws the group sharp and costs no more than
   /// [push]/[pop].

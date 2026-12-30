@@ -58,6 +58,19 @@ class Flut5MarkList() {
   /// How many numbers each of them takes.
   static const List<int> sizes = [3, 4, 5, 5, 5, 4, 5, 4, 5, 5, 6, 5, 6, 6, 7];
 
+  /// Whether [kind] is the outline of a shape. One that is filled as well is two
+  /// marks, first the filled one and then this with the same numbers.
+  static bool isOutline(int kind) => switch (kind) {
+    ring || frame || hoop || cardFrame || turnedFrame || triangleFrame => true,
+    _ => false,
+  };
+
+  static bool isLine(int kind) => kind >= line && kind < box;
+
+  /// Whether [outline] goes around what [filled] fills.
+  static bool goesAround(int outline, int filled) =>
+      outline == filled + 1 && isOutline(outline);
+
   static const int _mostNumbers = 7;
 
   /// Marks in one item. A mesh that is full is only drawn between two items.

@@ -51,6 +51,11 @@
   side are blurred together there. Ten groups in a frame mostly add less than
   half of what they did (with `--wasm` the gain is smaller), and sketches of long
   lines no longer slow down with several groups.
+* `beginBlur()` groups of up to eight plain shapes no longer need a layer, on
+  every platform: circles, ellipses, rects, cards, dots and lines in one colour
+  each that lie apart or on top of each other, but don't cross. In the browser
+  such a group mostly costs a third of what it did, or less. Very large shapes
+  keep the layer there, which is faster for them.
 * `blur()` on many outlined shapes is much faster on every platform. Rects,
   cards, circles and ellipses with an outline are drawn by a shader instead of a
   layer each, and other outlined shapes and labels that look the same from frame

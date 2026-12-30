@@ -3,11 +3,7 @@
 // outline: the picture a layer with a blur would leave, worked out in one go.
 // See Flut5BlurredShape.
 //
-// How much of the bell curve around a pixel lies in a rect is known exactly:
-// what lies between its sides, times what lies between its top and bottom. A
-// shape with round corners is a pile of rows, each as wide as the shape is
-// there. And an outline is what the shape around it has more than the one
-// inside.
+// An outline is what the shape around it has more than the one inside.
 #include <flutter/runtime_effect.glsl>
 
 precision highp float;
@@ -22,10 +18,8 @@ uniform vec2 u_radii;
 // draws around sharp ones.
 uniform float u_reach;
 uniform float u_join;
-// 1 / (sigma * sqrt(2))
+// The blur, see flut5_bell.glsl.
 uniform float u_focus;
-// Where the engine cuts the bell curve off, times u_focus, and what makes up
-// for what is missing.
 uniform float u_end;
 uniform float u_gain;
 // Premultiplied.
@@ -34,51 +28,7 @@ uniform vec4 u_stroke;
 
 out vec4 frag_color;
 
-const int kRows = 8;
-// Rows further away than this, times u_focus, are taken together.
-const float kFarthest = 2.4;
-
-// How much of the bell curve lies between -x and x. That is erf(x), within
-// 0.0005 (Abramowitz and Stegun, 7.1.27).
-vec2 bell(vec2 x) {
-  vec2 a = min(abs(x), u_end);
-  vec2 d = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
-  d *= d;
-  return sign(x) * (1.0 - 1.0 / (d * d)) * u_gain;
-}
-
-// How much of the blur around `at` lies between -size and size.
-float between(float at, float size) {
-  vec2 ends = bell(vec2(size + at, size - at) * u_focus);
-  return 0.5 * (ends.x + ends.y);
-}
-
-float blurred(vec2 at, vec2 size, vec2 radii) {
-  float light = 0.0;
-  if (min(size.x, size.y) > 0.0) {
-    if (min(radii.x, radii.y) <= 0.0) {
-      light = between(at.x, size.x) * between(at.y, size.y);
-    } else {
-      radii = min(radii, size);
-      vec2 straight = size - radii;
-      float far = min(kFarthest, u_end) / u_focus;
-      float top = clamp(at.y - far, -size.y, size.y);
-      float bottom = clamp(at.y + far, -size.y, size.y);
-      float high = (bottom - top) / float(kRows);
-      float above = bell(vec2((-size.y - at.y) * u_focus)).x;
-      for (int i = 0; i < kRows; i++) {
-        float middle = top + (float(i) + 0.5) * high;
-        float end = i == kRows - 1 ? size.y : top + float(i + 1) * high;
-        float below = bell(vec2((end - at.y) * u_focus)).x;
-        float bend = clamp((abs(middle) - straight.y) / radii.y, 0.0, 1.0);
-        float wide = straight.x + radii.x * sqrt(1.0 - bend * bend);
-        light += 0.5 * (below - above) * between(at.x, wide);
-        above = below;
-      }
-    }
-  }
-  return light;
-}
+#include "flut5_bell.glsl"
 
 void main() {
   vec2 away = FlutterFragCoord().xy - u_middle;

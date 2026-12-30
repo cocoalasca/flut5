@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../text/flut5_text_cache.dart';
 import '../flut5_blur_layer.dart';
+import '../flut5_blurred_figure.dart';
 import '../flut5_blurred_shape.dart';
 import '../flut5_glyph_grid.dart';
 import '../flut5_paint_bounds.dart';
@@ -48,9 +49,13 @@ class BlurRenderItem(
 
   /// Where the shader's numbers are kept. Without it there are only layers.
   final Flut5BlurNumbers? numbers,
+
+  /// The same as [items], for the shader that draws several shapes at once.
+  /// [numbers] are for that one then.
+  final Flut5BlurredFigure? figure,
 }) extends Flut5RenderItem {
   @override
-  late final Rect? bounds = _unionBounds(items);
+  late final Rect? bounds = figure?.box ?? _unionBounds(items);
 
   /// Whether layers need explicit bounds — false on Impeller.
   static final bool _boundLayers = !ui.ImageFilter.isShaderFilterSupported;
@@ -88,6 +93,10 @@ class BlurRenderItem(
   bool _drawByShader(Canvas canvas) {
     final numbers = this.numbers, mode = layerPaint.blendMode;
     if (numbers == null || !_isSimple(mode)) return false;
+    final figure = this.figure;
+    if (figure != null) {
+      return figure.draw(canvas, numbers, sigma: sigma, mode: mode);
+    }
     final Flut5BlurredShape? shape;
     final Paint? fill, stroke;
     switch (_single) {
@@ -120,7 +129,8 @@ class BlurRenderItem(
   }
 
   /// What there may be an image of.
-  late final Flut5SoftSubject? _subject = _isSimple(layerPaint.blendMode)
+  late final Flut5SoftSubject? _subject =
+      figure == null && _isSimple(layerPaint.blendMode)
       ? _single?.softSubject
       : null;
 
@@ -197,6 +207,8 @@ class BlurRenderItem(
   /// clip the blurred result too, so this reaches three sigmas past the paint,
   /// where Skia's kernel ends.
   Rect? paintBounds(double aa) {
+    final figure = this.figure;
+    if (figure != null) return figure.box.inflate(aa + 3 * sigma);
     Rect? result;
     for (final item in items) {
       final r = flut5PaintBounds(item, aa);

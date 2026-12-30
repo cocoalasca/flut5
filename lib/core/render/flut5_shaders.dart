@@ -17,6 +17,7 @@ abstract final class Flut5Shaders() {
   static ui.FragmentProgram? _palette;
   static ui.FragmentProgram? _dither;
   static ui.FragmentProgram? _blurredShape;
+  static ui.FragmentProgram? _blurredFigure;
   static ui.FragmentProgram? _shapes;
   static ui.FragmentProgram? _sprites;
 
@@ -36,6 +37,10 @@ abstract final class Flut5Shaders() {
   /// Draws shapes under `blur()` — see `shaders/flut5_blurred_shape.frag`.
   /// `null` until [load] completes: layers do it until then.
   static ui.FragmentProgram? get blurredShape => _blurredShape;
+
+  /// Draws `beginBlur()` groups of a few shapes — see
+  /// `shaders/flut5_blurred_figure.frag`. `null` until [load] completes.
+  static ui.FragmentProgram? get blurredFigure => _blurredFigure;
 
   /// Draws the meshes of `Flut5ShapeMesh` — see `shaders/flut5_shapes.frag`.
   /// Only loaded in browsers, and `null` until [load] completes.
@@ -59,10 +64,12 @@ abstract final class Flut5Shaders() {
     final shapes = drawsMeshes ? _program('flut5_shapes.frag') : null;
     final sprites = drawsMeshes ? _program('flut5_sprites.frag') : null;
     final blurredShape = _program('flut5_blurred_shape.frag');
+    final blurredFigure = _program('flut5_blurred_figure.frag');
     final dither = _program('flut5_dither.frag');
     _palette = await _program('flut5_palette.frag');
     _dither = await dither;
     _blurredShape = await blurredShape;
+    _blurredFigure = await blurredFigure;
     _shapes = await shapes;
     _sprites = await sprites;
     _loaded = true;

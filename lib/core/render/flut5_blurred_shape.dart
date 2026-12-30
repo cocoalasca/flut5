@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/painting.dart';
 
 import 'flut5_glyph_grid.dart';
+import 'flut5_placement.dart';
 import 'flut5_shaders.dart';
 import 'flut5_soft_fill.dart';
 
@@ -96,6 +97,22 @@ class const Flut5BlurredShape(
     );
   }
 
+  /// The same on a canvas that isn't placed, if this one is on a canvas that
+  /// [placement] places and scales by [scale].
+  Flut5BlurredShape placedBy(Flut5Placement placement, double scale) =>
+      identical(placement, Flut5Placement.none)
+      ? this
+      : Flut5BlurredShape(
+          placement.xx * x + placement.xy * y + placement.dx,
+          placement.yx * x + placement.yy * y + placement.dy,
+          halfWidth * scale,
+          halfHeight * scale,
+          cos: (placement.xx * cos + placement.xy * sin) / scale,
+          sin: (placement.yx * cos + placement.yy * sin) / scale,
+          radiusX: radiusX * scale,
+          radiusY: radiusY * scale,
+        );
+
   /// Draws it on [canvas] with the colours of [fill] and [stroke], blurred by
   /// [sigma] and blended in [mode]. Returns whether that is possible: if not,
   /// nothing is drawn.
@@ -110,9 +127,9 @@ class const Flut5BlurredShape(
     required BlendMode mode,
   }) {
     if (Flut5Shaders.blurredShape == null ||
-        !_isPlain(fill) ||
-        !_isPlain(stroke) ||
-        stroke != null && !_canOutline(stroke)) {
+        !isPlain(fill) ||
+        !isPlain(stroke) ||
+        stroke != null && !canOutline(stroke)) {
       return false;
     }
     final reach = stroke == null ? 0.0 : stroke.strokeWidth / 2;
@@ -124,7 +141,6 @@ class const Flut5BlurredShape(
     if (pixels == null) return false;
     final shader = numbers.take();
     if (shader == null) return false;
-    final end = _endOfBell(sigma * pixels) * math.sqrt1_2;
     shader
       ..setFloat(0, x)
       ..setFloat(1, y)
@@ -135,10 +151,8 @@ class const Flut5BlurredShape(
       ..setFloat(6, radiusX)
       ..setFloat(7, radiusY)
       ..setFloat(8, reach)
-      ..setFloat(9, stroke?.strokeJoin == StrokeJoin.round ? reach : 0)
-      ..setFloat(10, 1 / (sigma * math.sqrt2))
-      ..setFloat(11, end)
-      ..setFloat(12, 1 / _bell(end));
+      ..setFloat(9, stroke?.strokeJoin == StrokeJoin.round ? reach : 0);
+    setBlur(shader, 10, sigma, pixels);
     _setColor(shader, 13, fill);
     _setColor(shader, 17, stroke);
     canvas.drawRect(
@@ -151,16 +165,33 @@ class const Flut5BlurredShape(
     return true;
   }
 
-  static bool _isPlain(Paint? paint) =>
+  /// Sets the three uniforms of `shaders/flut5_bell.glsl`, from [first] on, for a
+  /// blur by [sigma] on a canvas with [pixels] of them in a unit.
+  static void setBlur(
+    ui.FragmentShader shader,
+    int first,
+    double sigma,
+    double pixels,
+  ) {
+    final width = _widthOfBell(sigma);
+    final end = _endOfBell(width * pixels) * math.sqrt1_2;
+    shader
+      ..setFloat(first, 1 / (width * math.sqrt2))
+      ..setFloat(first + 1, end)
+      ..setFloat(first + 2, 1 / _bell(end));
+  }
+
+  /// Whether [paint] is only a colour.
+  static bool isPlain(Paint? paint) =>
       paint == null ||
       paint.shader == null &&
           paint.maskFilter == null &&
           paint.colorFilter == null &&
           paint.imageFilter == null;
 
-  /// Not one as thin as a pixel whatever the scale, nor one with its corners
-  /// cut off.
-  static bool _canOutline(Paint stroke) =>
+  /// Not with one as thin as a pixel whatever the scale, nor with one that has
+  /// its corners cut off.
+  static bool canOutline(Paint stroke) =>
       stroke.strokeWidth > 0 && stroke.strokeJoin != StrokeJoin.bevel;
 
   static void _setColor(ui.FragmentShader shader, int first, Paint? paint) {
@@ -172,6 +203,14 @@ class const Flut5BlurredShape(
       ..setFloat(first + 3, alpha);
   }
 
+  /// The sigma that the engine uses for a layer it is to blur by [sigma].
+  /// Impeller makes wide blurs a little narrower: 20 comes out as 18.7.
+  static double _widthOfBell(double sigma) {
+    if (!Flut5SoftFill.onImpeller) return sigma;
+    final most = math.min(sigma, 500.0);
+    return most * (1 - 3.4e-3 * most + 3.4e-6 * most * most);
+  }
+
   /// How far the engine follows the bell curve when it blurs a layer by [sigma]
   /// device pixels, in sigmas.
   ///
@@ -181,13 +220,22 @@ class const Flut5BlurredShape(
   /// it has scaled down before if the blur is wide.
   static double _endOfBell(double sigma) {
     if (!Flut5SoftFill.onImpeller) return 3;
-    if (!(sigma > 0)) return _impellerReach;
-    var scaled = sigma * (1 - 3.4e-3 * sigma + 3.4e-6 * sigma * sigma);
-    if (scaled > 4) {
-      final halvings = (math.log(scaled / 4) / math.ln2).round();
-      scaled /= math.pow(2, math.min(halvings, 4));
-    }
-    return ((scaled * _impellerReach).ceil() + 0.5) / scaled;
+    if (!(sigma > 0)) return 1;
+    final reach = math.max(0.0, sigma - .5) * _impellerReach;
+    final pixel = _pixelInImpeller(sigma, reach);
+    // It takes half a pixel more. Small blurs of turned shapes are off by a part
+    // of one, and a little more reach comes closest to those.
+    final more = pixel == 1 ? .75 : .5;
+    return ((reach / pixel).roundToDouble() + more) * pixel / sigma;
+  }
+
+  /// How many pixels wide one of the layer is that Impeller blurs, by [sigma] of
+  /// the screen's and as far as [reach].
+  static int _pixelInImpeller(double sigma, double reach) {
+    if (sigma <= 4) return 1;
+    final halvings = (math.log(sigma / 4) / math.ln2).round();
+    final isStillShort = (reach / 8).round() <= 20;
+    return 1 << math.min(halvings, isStillShort ? 3 : 4);
   }
 
   static const double _impellerReach = 1.7320508;
@@ -199,7 +247,8 @@ class const Flut5BlurredShape(
   }
 }
 
-/// The shaders that hold the numbers of a sketch's [Flut5BlurredShape]s.
+/// The shaders that hold the numbers of a sketch's [Flut5BlurredShape]s, or of
+/// its figures.
 ///
 /// Native engines copy the numbers when a shape is drawn, so there one shader
 /// does for all. Browsers read them when the picture is drawn, not when it is
@@ -210,7 +259,10 @@ class const Flut5BlurredShape(
 class Flut5BlurNumbers({
   /// Whether numbers are read when a picture is drawn.
   final bool _isReadLate = kIsWeb,
+  final ui.FragmentProgram? Function() _program = _shapes,
 }) {
+  static ui.FragmentProgram? _shapes() => Flut5Shaders.blurredShape;
+
   static const int _framesToKeep = 4;
   static const int _framesToKeepInTrail = 128;
 
@@ -245,7 +297,8 @@ class Flut5BlurNumbers({
       return shader;
     }
     if (_count == _most) return null;
-    final shader = Flut5Shaders.blurredShape!.fragmentShader();
+    final shader = _program()?.fragmentShader();
+    if (shader == null) return null;
     _count++;
     (_isReadLate ? _used : _free).add(shader);
     return shader;

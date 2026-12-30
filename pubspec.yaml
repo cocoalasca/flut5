@@ -24,6 +24,7 @@ dev_dependencies:
 # The following section is specific to Flutter packages.
 flutter:
   shaders:
+    - shaders/flut5_blurred_figure.frag
     - shaders/flut5_blurred_shape.frag
     - shaders/flut5_dither.frag
     - shaders/flut5_palette.frag
