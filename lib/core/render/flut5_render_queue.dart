@@ -17,6 +17,7 @@ import 'flut5_blurred_shape.dart';
 import 'flut5_blend_modes.dart';
 import 'flut5_coarse_blur_pass.dart';
 import 'flut5_dash.dart';
+import 'flut5_dither.dart';
 import 'flut5_fill_run.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
@@ -1563,7 +1564,7 @@ class Flut5RenderQueue() {
   /// materialized (`real`) entries emit a canvas restore.
   void popTransform() {
     if (_scopes.isNotEmpty && _foldDepth == _scopes.last.depth) {
-      final name = _scopeName(_scopes.last.pixelate);
+      final name = _scopes.last.kind.title;
       Flut5Console.printLater(
         'pop() inside begin$name()/end$name() has no push() inside the scope '
         'to match and was ignored.',
@@ -2110,15 +2111,16 @@ class Flut5RenderQueue() {
   // rather than 60×/sec. Reset back to false the first balanced frame.
   bool _warnedSaveImbalance = false;
 
-  // ── Pixelate and blur scopes ──────────────────────────────────────────
+  // ── Pixelate, dithering and blur scopes ───────────────────────────────
   //
   // A scope is a pair of marker items, which the replay follows. It draws what
   // lies between those of a blur scope into one layer that is blurred as it
-  // closes, and between those of a pixelate scope at block resolution (see
-  // [Flut5ScopePasses]). Markers, not a wrapper item, because containers patch
-  // queued items by index and a wrapper would have to move the scope's items.
+  // closes, and between those of a pixelate or dithering scope at block
+  // resolution (see [Flut5ScopePasses]). Markers, not a wrapper item, because
+  // containers patch queued items by index and a wrapper would have to move the
+  // scope's items.
   //
-  // Both kinds act as push()/pop(): what lies between the markers replays
+  // All kinds act as push()/pop(): what lies between the markers replays
   // inside a layer or onto the low-resolution canvas, so a transform
   // materialized in there is undone when the scope closes and must not
   // outlive it in the fold either. Scopes nest but cannot cross.
@@ -2130,10 +2132,12 @@ class Flut5RenderQueue() {
   /// Each open scope, innermost last: the fold-stack depth just above its
   /// own entry, its kind, the index of its opening marker in [_items], `null`
   /// for a scope without markers, and what [_scopeRatio] was around it.
-  final List<({int depth, bool pixelate, int? beginIndex, double ratioAround})>
+  final List<
+    ({int depth, _ScopeKind kind, int? beginIndex, double ratioAround})
+  >
   _scopes = [];
 
-  /// How many of [_scopes] are pixelate scopes with markers.
+  /// How many of [_scopes] are pixelate or dithering scopes with markers.
   int _pixelateScopes = 0;
 
   /// Whether this frame holds a scope with markers, so other frames keep the
@@ -2148,8 +2152,6 @@ class Flut5RenderQueue() {
   late final Flut5ScopePasses _passes = Flut5ScopePasses(_scopeContentBounds);
   bool _warnedOpenScope = false;
   bool _warnedScopeLeak = false;
-
-  static String _scopeName(bool pixelate) => pixelate ? 'Pixelate' : 'Blur';
 
   /// Opens a pixelate scope of [blockSize] logical pixels over a canvas of
   /// [width]×[height]. Pending batches flush first, so nothing drawn before
@@ -2167,7 +2169,7 @@ class Flut5RenderQueue() {
     List<Color>? palette,
   }) {
     if (!(blockSize >= 1 && blockSize.isFinite)) {
-      _beginScope(null, pixelate: true);
+      _beginScope(null, .pixelate);
       return;
     }
     final colors = palette == null || palette.isEmpty
@@ -2175,11 +2177,14 @@ class Flut5RenderQueue() {
         : List<Color>.unmodifiable(palette);
     // Flut5Canvas starts this; it covers queues replayed elsewhere.
     if (colors != null) Flut5Shaders.load();
-    _beginScope(
+    _beginBlocks(
       PixelateBeginRenderItem(blockSize, width, height, palette: colors),
-      pixelate: true,
-      pixelRatio: 1 / blockSize,
+      .pixelate,
     );
+  }
+
+  void _beginBlocks(PixelateBeginRenderItem blocks, _ScopeKind kind) {
+    _beginScope(blocks, kind, pixelRatio: 1 / blocks.blockSize);
     for (final scope in _scopes) {
       final index = scope.beginIndex;
       final marker = index == null ? null : _items[index];
@@ -2189,7 +2194,59 @@ class Flut5RenderQueue() {
 
   /// Closes the innermost pixelate scope, restoring the transform active at
   /// [beginPixelate]. A push() left open inside the scope is popped here.
-  void endPixelate() => _endScope(pixelate: true);
+  void endPixelate() => _endScope(.pixelate);
+
+  /// Opens a scope like that of [beginPixelate], whose blocks take the colours
+  /// of [dither] in a pattern.
+  void beginDithering(
+    double blockSize,
+    double width,
+    double height,
+    Flut5Dither dither,
+  ) {
+    if (!(blockSize >= 1 && blockSize.isFinite)) {
+      _beginScope(null, .dithering);
+      return;
+    }
+    Flut5Shaders.load();
+    _beginBlocks(
+      PixelateBeginRenderItem(blockSize, width, height, dither: dither),
+      .dithering,
+    );
+    if (dither.palette == null) _inkless.add(dither);
+  }
+
+  /// Closes the innermost dithering scope, as [endPixelate] does.
+  void endDithering() => _endScope(.dithering);
+
+  /// The open dithering scopes that make shades of the fill and in which nothing
+  /// has been drawn yet, innermost last.
+  final List<Flut5Dither> _inkless = [];
+
+  /// Whether to be told of a new fill by [changeInk].
+  bool get awaitsInk => _inkless.isNotEmpty;
+
+  /// Has the open dithering scopes make shades of [ink], except those in which
+  /// something has been drawn. So it doesn't matter whether a sketch sets its
+  /// fill before a scope or inside of it.
+  void changeInk(Color ink) {
+    flushPending();
+    var reached = _inkless.length;
+    for (var i = _items.length - 1; i >= 0 && reached > 0; i--) {
+      final item = _items[i];
+      if (item is PixelateBeginRenderItem &&
+          identical(item.dither, _inkless[reached - 1])) {
+        _inkless[--reached].ink = ink;
+      } else if (item is! BackgroundRenderItem &&
+          item is! TransformRenderItem &&
+          item is! ClipRenderItem &&
+          item is! ScopeMarkerRenderItem) {
+        break;
+      }
+    }
+    // Those further out hold something.
+    _inkless.removeRange(0, reached);
+  }
 
   /// Opens a blur scope: everything until [endBlur] draws into one layer,
   /// blurred as a whole by a Gaussian of [sigma] when it closes. A [sigma]
@@ -2199,7 +2256,7 @@ class Flut5RenderQueue() {
     final blurs = sigma.isFinite && sigma > 0;
     _beginScope(
       blurs ? BlurBeginRenderItem(_layerPaintFor(sigma), sigma: sigma) : null,
-      pixelate: false,
+      .blur,
       pixelRatio: blurs
           ? pixelRatio /
                 Flut5CoarseBlurPass.coarsenessOf(
@@ -2212,26 +2269,24 @@ class Flut5RenderQueue() {
 
   /// Closes the innermost blur scope, restoring the transform active at
   /// [beginBlur]. A push() left open inside the scope is popped here.
-  void endBlur() => _endScope(pixelate: false);
+  void endBlur() => _endScope(.blur);
 
   /// Opens a scope at [marker], or one that only scopes transforms if that is
   /// `null`. There may be as few as [pixelRatio] pixels in a logical one inside
   /// of it.
   void _beginScope(
-    ScopeMarkerRenderItem? marker, {
-    required bool pixelate,
+    ScopeMarkerRenderItem? marker,
+    _ScopeKind kind, {
     double? pixelRatio,
   }) {
     if (_clipRecordingPath != null) {
-      throw StateError(
-        'begin${_scopeName(pixelate)}() cannot be used inside a clip().',
-      );
+      throw StateError('begin${kind.title}() cannot be used inside a clip().');
     }
     if (marker == null) {
       pushTransform();
       _scopes.add((
         depth: _foldDepth,
-        pixelate: pixelate,
+        kind: kind,
         beginIndex: null,
         ratioAround: _scopeRatio,
       ));
@@ -2247,24 +2302,24 @@ class Flut5RenderQueue() {
     final beginIndex = _items.length;
     _scopes.add((
       depth: _foldDepth,
-      pixelate: pixelate,
+      kind: kind,
       beginIndex: beginIndex,
       ratioAround: _scopeRatio,
     ));
     _scopeRatio = math.min(_scopeRatio, pixelRatio!);
-    pixelate ? _pixelateScopes++ : _blurScopeCount++;
+    kind.isBlur ? _blurScopeCount++ : _pixelateScopes++;
     _items.add(marker);
     _hasScopes = true;
   }
 
-  void _endScope({required bool pixelate}) {
-    final name = _scopeName(pixelate);
+  void _endScope(_ScopeKind kind) {
+    final name = kind.title;
     if (_scopes.isEmpty) {
       throw FlutterError('end$name() called without begin$name()');
     }
     final scope = _scopes.last;
-    if (scope.pixelate != pixelate) {
-      final open = _scopeName(scope.pixelate);
+    if (scope.kind != kind) {
+      final open = scope.kind.title;
       throw FlutterError(
         'end$name() called while a begin$open() scope is open — close it '
         'with end$open() first. Scopes nest but cannot cross.',
@@ -2285,11 +2340,15 @@ class Flut5RenderQueue() {
     }
     _scopes.removeLast();
     final beginIndex = scope.beginIndex;
-    if (pixelate && beginIndex != null) _pixelateScopes--;
+    if (!kind.isBlur && beginIndex != null) {
+      _pixelateScopes--;
+      final marker = _items[beginIndex];
+      if (marker is PixelateBeginRenderItem) _inkless.remove(marker.dither);
+    }
     popTransform();
     if (beginIndex == null) return;
     flushPending();
-    if (!pixelate && BlurRenderItem.boundLayers) {
+    if (kind.isBlur && BlurRenderItem.boundLayers) {
       final beginItem = _items[beginIndex];
       if (beginItem is BlurBeginRenderItem) {
         final result = _blurScopeContentBounds(beginIndex);
@@ -2299,7 +2358,7 @@ class Flut5RenderQueue() {
         beginItem.smallestOfFew = _smallestOfFew(beginIndex);
       }
     }
-    _items.add(pixelate ? PixelateEndRenderItem() : BlurEndRenderItem());
+    _items.add(kind.isBlur ? BlurEndRenderItem() : PixelateEndRenderItem());
     _scopeRatio = scope.ratioAround;
   }
 
@@ -2394,14 +2453,14 @@ class Flut5RenderQueue() {
     }
     if (!_warnedOpenScope) {
       _warnedOpenScope = true;
-      final name = _scopeName(_scopes.last.pixelate);
+      final name = _scopes.last.kind.title;
       Flut5Console.printLater(
         'begin$name() was left open this frame and was closed at the end of '
         'draw(). Add the missing end$name() to fix it.',
       );
     }
     while (_scopes.isNotEmpty) {
-      _endScope(pixelate: _scopes.last.pixelate);
+      _endScope(_scopes.last.kind);
     }
   }
 
@@ -5796,6 +5855,7 @@ class Flut5RenderQueue() {
     _lastBackground = null;
     _hasOpaqueFullCanvasBg = false;
     _scopes.clear();
+    _inkless.clear();
     _scopeRatio = double.infinity;
     _pixelateScopes = 0;
     _hasScopes = false;
@@ -7710,4 +7770,13 @@ class _TransformedImageRenderItem(
     mesh.leave();
     return saves == 0 ? 0 : saves + 1;
   }
+}
+
+/// The kinds of scopes, by what comes after `begin` and `end` in their names.
+enum _ScopeKind(final String title) {
+  pixelate('Pixelate'),
+  dithering('Dithering'),
+  blur('Blur');
+
+  bool get isBlur => this == blur;
 }

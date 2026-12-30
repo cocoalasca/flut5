@@ -8,9 +8,9 @@ import 'scenarios.dart';
 /// Frames kept from the scenes whose picture builds up over time.
 const List<int> _movingCaptureSteps = [0, 12, 30];
 
-/// Scenes for the parts of the library the main ones barely touch: the blur
-/// and pixelate filters, the physics engine, and text turned into points and
-/// grids.
+/// Scenes for the parts of the library the main ones barely touch: the blur,
+/// pixelate and dithering filters, the physics engine, and text turned into
+/// points and grids.
 final List<BenchScenarioSpec> featureScenarioCatalog = [
   BenchScenarioSpec(
     id: 'blur_filters_900',
@@ -31,6 +31,16 @@ final List<BenchScenarioSpec> featureScenarioCatalog = [
     isTrail: false,
     captureSteps: _movingCaptureSteps,
     create: () => PixelateBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'dither_filters_1500',
+    title: 'Dithering: 1,000 shapes and text in shades, 500 on a palette',
+    category: 'feature',
+    seed: 22,
+    elementCount: 1500,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => DitherBenchScenario(),
   ),
   BenchScenarioSpec(
     id: 'physics_particles_2000',
@@ -238,7 +248,7 @@ class PixelateBenchScenario({super.flut5}) extends BenchScenario {
   void drawScenario(int step) {
     background(const Color(0xFFF3EEE3));
 
-    beginPixelate(8);
+    beginFirst();
     noStroke();
     for (var i = 0; i < _averagedShapes; i++) {
       fill(_colors[i % _colors.length]);
@@ -252,15 +262,36 @@ class PixelateBenchScenario({super.flut5}) extends BenchScenario {
     fill(const Color(0xFF1B1B1B));
     textSize(64);
     text('pixels ${step % 10}', width * 0.1, height * 0.4);
-    endPixelate();
+    endFirst();
 
-    beginPixelate(5, _blockPalette);
+    beginSecond(_blockPalette);
     for (var i = _averagedShapes; i < elementCount; i++) {
       fill(_colors[i % _colors.length]);
       circle(_xOf(i, step), _yOf(i, step), 30);
     }
-    endPixelate();
+    endSecond();
   }
+
+  void beginFirst() => beginPixelate(8);
+  void endFirst() => endPixelate();
+  void beginSecond(List<Color> palette) => beginPixelate(5, palette);
+  void endSecond() => endPixelate();
+}
+
+/// The same shapes in dithering scopes.
+class DitherBenchScenario({super.flut5}) extends PixelateBenchScenario {
+  @override
+  String get id => 'dither_filters_1500';
+
+  @override
+  void beginFirst() => beginDithering(resolution: 8);
+  @override
+  void endFirst() => endDithering();
+  @override
+  void beginSecond(List<Color> palette) =>
+      beginDithering(resolution: 5, palette: palette);
+  @override
+  void endSecond() => endDithering();
 }
 
 /// A closed box of particles that bounce off each other, some on springs.

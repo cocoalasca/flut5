@@ -101,6 +101,24 @@ Color flut5InternArgbColor(int argb) {
   return fresh;
 }
 
+/// The colours of a [palette] given to [method], each of them anything that
+/// [flut5TryResolveSingleColor] takes.
+List<Color>? flut5ResolvePalette(String method, List<Object>? palette) {
+  if (palette == null || palette is List<Color>) return palette as List<Color>?;
+  return List<Color>.generate(palette.length, (i) {
+    final resolved = flut5TryResolveSingleColor(palette[i]);
+    if (resolved == null) {
+      throw ArgumentError.value(
+        palette[i],
+        'palette[$i]',
+        '$method() palette entries must be a Color, hex/rgb String, '
+            'grayscale num, or 1–4 element List<num>',
+      );
+    }
+    return resolved;
+  }, growable: false);
+}
+
 /// Resolves a single-value color specification into a [Color], or `null` if
 /// [input] is not a supported color value.
 ///

@@ -60,30 +60,11 @@ mixin Flut5Pixelate {
         'beginPixelate() cannot be called inside beginBatch/endBatch',
       );
     }
-    List<Color>? resolvedPalette;
-    if (palette != null) {
-      if (palette is List<Color>) {
-        resolvedPalette = palette;
-      } else {
-        resolvedPalette = List<Color>.generate(palette.length, (i) {
-          final resolved = flut5TryResolveSingleColor(palette[i]);
-          if (resolved == null) {
-            throw ArgumentError.value(
-              palette[i],
-              'palette[$i]',
-              'beginPixelate() palette entries must be a Color, hex/rgb '
-                  'String, grayscale num, or 1–4 element List<num>',
-            );
-          }
-          return resolved;
-        }, growable: false);
-      }
-    }
     renderQueue.beginPixelate(
       blockSize,
       width,
       height,
-      palette: resolvedPalette,
+      palette: flut5ResolvePalette('beginPixelate', palette),
     );
   }
 

@@ -51,6 +51,7 @@ const ALL_SCENARIOS = [
 const FEATURE_SCENARIOS = [
   'blur_filters_900',
   'pixelate_filters_1500',
+  'dither_filters_1500',
   'physics_particles_2000',
   'physics_bodies_200',
   'text_outlines',

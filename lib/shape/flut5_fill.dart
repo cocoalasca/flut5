@@ -7,6 +7,7 @@ import '../core/flut5_color_resolver.dart';
 import '../core/flut5_engine_colors.dart';
 import '../core/flut5_console.dart';
 import '../core/flut5_slot_hash.dart';
+import '../core/render/flut5_dither.dart';
 import '../core/render/flut5_render_queue.dart';
 import '../core/render/flut5_wide_gamut.dart';
 
@@ -40,13 +41,20 @@ mixin Flut5Fill {
   Color get fillColor => _assignedFillColor ?? _appliedFillColor;
   set fillColor(Color color) {
     _assignedFillColor = identical(color, _appliedFillColor) ? null : color;
+    if (renderQueue.awaitsInk) _changeInk();
   }
 
   /// What a sketch has assigned to [fillColor] since the last [fill].
   Color? _assignedFillColor;
 
   /// Current fill gradient, or `null` when filling with a solid color.
-  Gradient? fillGradient;
+  Gradient? get fillGradient => _fillGradient;
+  set fillGradient(Gradient? gradient) {
+    _fillGradient = gradient;
+    if (renderQueue.awaitsInk) _changeInk();
+  }
+
+  Gradient? _fillGradient;
 
   /// Explicit rect the gradient shader is built against, or `null` to fall
   /// back to the full canvas rect.
@@ -193,7 +201,7 @@ mixin Flut5Fill {
           _appliedFillColor == flut5Black) {
         return;
       }
-      fillGradient = input;
+      _fillGradient = input;
       fillGradientRect = rect;
       _madeFillColor = flut5Black;
       _appliedFillArgb = 0xFF000000;
@@ -203,6 +211,7 @@ mixin Flut5Fill {
         _shaderRect = null;
       }
       _fillVersion++;
+      if (renderQueue.awaitsInk) _changeInk();
       return;
     }
     final res = flut5ResolveColorArgs('fill', input, a, b, c, d, true);
@@ -247,12 +256,22 @@ mixin Flut5Fill {
     _madeFillColor = color;
     _appliedFillArgb = argb;
     if (_assignedFillColor != null) _assignedFillColor = null;
-    if (fillGradient != null) fillGradient = null;
+    if (_fillGradient != null) _fillGradient = null;
     if (fillGradientRect != null) fillGradientRect = null;
     if (_shaderGradient != null) _shaderGradient = null;
     if (_shaderRect != null) _shaderRect = null;
     _fillVersion++;
+    if (renderQueue.awaitsInk) _changeInk();
   }
+
+  void _changeInk() => renderQueue.changeInk(ditherInk);
+
+  /// Internal: what `beginDithering()` makes shades of. Shapes are drawn in the
+  /// colour given to [fill], not in one assigned to [fillColor].
+  Color get ditherInk => Flut5Dither.inkOf(
+    _hasFill ? _appliedFillColor : flut5Transparent,
+    fillGradient,
+  );
 
   /// Disables fill — shapes will be drawn outline-only.
   void noFill() {

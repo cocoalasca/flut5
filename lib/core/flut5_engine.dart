@@ -26,6 +26,7 @@ import '../text/flut5_text.dart';
 import '../widgets/flut5_widgets.dart';
 import 'flut5_blur.dart';
 import 'flut5_engine_colors.dart';
+import 'flut5_dithering.dart';
 import 'flut5_pixelate.dart';
 import 'flut5_platform.dart';
 import 'flut5_clip.dart';
@@ -64,6 +65,7 @@ final class Flut5Engine()
         Flut5Shadow,
         Flut5Blur,
         Flut5Pixelate,
+        Flut5Dithering,
         Flut5Text,
         Flut5ImageMixin,
         Flut52DPrimitives,

@@ -15,6 +15,7 @@ abstract final class Flut5Shaders() {
   static Future<void>? _loading;
   static bool _loaded = false;
   static ui.FragmentProgram? _palette;
+  static ui.FragmentProgram? _dither;
   static ui.FragmentProgram? _blurredShape;
   static ui.FragmentProgram? _shapes;
   static ui.FragmentProgram? _sprites;
@@ -26,6 +27,11 @@ abstract final class Flut5Shaders() {
   /// `shaders/flut5_palette.frag`. `null` until [load] completes, or when
   /// the shader could not be loaded.
   static ui.FragmentProgram? get palette => _palette;
+
+  /// Turns an image into a pattern of a few colours — see
+  /// `shaders/flut5_dither.frag`. `null` until [load] completes, or when the
+  /// shader could not be loaded.
+  static ui.FragmentProgram? get dither => _dither;
 
   /// Draws shapes under `blur()` — see `shaders/flut5_blurred_shape.frag`.
   /// `null` until [load] completes: layers do it until then.
@@ -53,7 +59,9 @@ abstract final class Flut5Shaders() {
     final shapes = drawsMeshes ? _program('flut5_shapes.frag') : null;
     final sprites = drawsMeshes ? _program('flut5_sprites.frag') : null;
     final blurredShape = _program('flut5_blurred_shape.frag');
+    final dither = _program('flut5_dither.frag');
     _palette = await _program('flut5_palette.frag');
+    _dither = await dither;
     _blurredShape = await blurredShape;
     _shapes = await shapes;
     _sprites = await sprites;

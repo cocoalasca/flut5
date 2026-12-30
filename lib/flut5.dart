@@ -534,6 +534,20 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
       flut5.beginPixelate(blockSize, palette);
   void endPixelate() => flut5.endPixelate();
 
+  // ── Dithering ────────────────────────────────────────────────────────────
+  void beginDithering({
+    double resolution = 4,
+    int? levels,
+    double threshold = 0.5,
+    List<Object>? palette,
+  }) => flut5.beginDithering(
+    resolution: resolution,
+    levels: levels,
+    threshold: threshold,
+    palette: palette,
+  );
+  void endDithering() => flut5.endDithering();
+
   // ── Vertex API ───────────────────────────────────────────────────────────
   void beginShape([ShapeMode mode = .polygon]) => flut5.beginShape(mode);
   void vertex(double x, double y) => flut5.vertex(x, y);

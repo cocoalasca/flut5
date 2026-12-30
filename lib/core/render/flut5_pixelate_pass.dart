@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
+import 'flut5_dither.dart';
 import 'flut5_palettes.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_scope_pass.dart';
@@ -21,8 +22,8 @@ import 'items/flut5_pixelate_render_item.dart';
 /// reads the pixels of such an image back from the GPU and uploads them again,
 /// which takes 0.7 to 3 ms: as much as drawing a thousand shapes. A layer stays
 /// where it is. But its pixels are those of the canvas, so that must lie exactly
-/// on them. Only a palette always needs the image: its shader has to look at the
-/// blocks.
+/// on them. Only a palette or a dither always needs the image: its shader has to
+/// look at the blocks.
 ///
 /// A degenerate scope (empty canvas, or a transform that collapses the plane)
 /// passes its items straight through to the parent canvas.
@@ -54,6 +55,11 @@ class Flut5PixelatePass(
       firstRow = math.max(0, painted.top.floor() - 1);
       lastCol = math.min(cols, painted.right.ceil() + 1);
       lastRow = math.min(rows, painted.bottom.ceil() + 1);
+      if (_scope.dither != null) {
+        // The pattern stays anchored too, or it would crawl under what moves.
+        firstCol -= firstCol % Flut5Dither.period;
+        firstRow -= firstRow % Flut5Dither.period;
+      }
       if (firstCol >= lastCol || firstRow >= lastRow) {
         // Nothing lands on the canvas: one empty block will do.
         firstCol = firstRow = 0;
@@ -85,11 +91,12 @@ class Flut5PixelatePass(
   void end() {
     final picture = endPicture();
     if (picture == null) return;
-    final palette = _scope.palette;
-    if (palette == null) {
+    final palette = _scope.palette, dither = _scope.dither;
+    if (palette == null && dither == null) {
       _drawBlocks(picture);
-    } else if (Flut5Shaders.palette != null || !Flut5Shaders.isLoading) {
-      _drawSnapped(picture, palette);
+    } else if (!Flut5Shaders.isLoading ||
+        (dither != null ? Flut5Shaders.dither : Flut5Shaders.palette) != null) {
+      _drawRecoloured(picture);
     }
     // Otherwise the shader isn't ready yet: draw nothing rather than the
     // unmatched colours. The canvas draws every frame, so the scope appears
@@ -97,20 +104,24 @@ class Flut5PixelatePass(
     picture.dispose();
   }
 
-  void _drawSnapped(ui.Picture picture, List<Color> palette) {
+  void _drawRecoloured(ui.Picture picture) {
     final (width, height) = Flut5PictureImages.roomySize(_cols, _rows);
     final blocks = Flut5PictureImages.make(picture, width, height);
-    final snapping = _palettes.snapping(blocks, width, height, palette);
-    if (snapping == null) {
+    final dither = _scope.dither;
+    final colours = dither != null
+        ? _palettes.dithering(blocks, width, height, dither)
+        : _palettes.snapping(blocks, width, height, _scope.palette!);
+    if (colours == null) {
       _drawImage(blocks);
     } else {
       // Runs at one pixel per block, so it costs a few thousand shader runs,
       // not a screenful.
-      final snapped = Flut5ScopePass.pictureOf(
-        (canvas) => canvas.drawRect(_cells, Paint()..shader = snapping),
+      final recoloured = Flut5ScopePass.pictureOf(
+        (canvas) => canvas.drawRect(_cells, Paint()..shader = colours),
       );
-      _drawBlocks(snapped);
-      snapped.dispose();
+      _palettes.releaseBlocks(blocks);
+      _drawBlocks(recoloured);
+      recoloured.dispose();
     }
     // The recorded frame keeps its own reference to the pixels.
     blocks.dispose();

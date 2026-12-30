@@ -1,14 +1,17 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:flutter/painting.dart';
 
 import '../flut5_console.dart';
+import 'flut5_dither.dart';
+import 'flut5_oklab.dart';
 import 'flut5_picture_images.dart';
 import 'flut5_shaders.dart';
 
-/// What snaps the blocks of pixelate scopes to the colours of their palettes:
-/// `shaders/flut5_palette.frag`, and palettes as images for it.
+/// What gives the pixels of pixelate and dithering scopes the colours of their
+/// palettes: `shaders/flut5_palette.frag` and `shaders/flut5_dither.frag`, and
+/// palettes as images for them.
 class Flut5Palettes() {
   // ── Images ────────────────────────────────────────────────────────────
   //
@@ -19,19 +22,17 @@ class Flut5Palettes() {
   // just ended did not draw with, so there are as many as a frame needs and an
   // animated palette never piles up images.
 
-  Map<_PaletteKey, ui.Image> _current = {};
-  Map<_PaletteKey, ui.Image> _previous = {};
+  Map<_PaletteKey, _PaletteImage> _current = {};
+  Map<_PaletteKey, _PaletteImage> _previous = {};
 
-  static double _srgbToLinear(double v) =>
-      v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
-
-  static double _cbrt(double v) =>
-      v <= 0.0 ? 0.0 : math.pow(v, 1.0 / 3.0).toDouble();
+  /// How far the hues of a palette may be apart in OKLab to count as one. Those
+  /// of a Game Boy are 0.09, and grey and a vivid red are 0.2.
+  static const double _oneHue = 0.12;
 
   static int _encode16(double normalized) =>
       (normalized.clamp(0.0, 1.0) * 65535.0).round();
 
-  ui.Image _imageOf(List<Color> palette) {
+  _PaletteImage _imageOf(List<Color> palette) {
     final key = _PaletteKey(palette);
     final hit = _current[key] ?? _previous.remove(key);
     if (hit != null) return _current[key] = hit;
@@ -44,25 +45,18 @@ class Flut5Palettes() {
     final paint = Paint()
       ..blendMode = BlendMode.src
       ..isAntiAlias = false;
+    var hues = Rect.zero;
     for (var i = 0; i < palette.length; i++) {
       final c = palette[i];
       final x = i.toDouble();
       canvas.drawRect(Rect.fromLTWH(x, 0, 1, 1), paint..color = c);
 
-      final hasAlpha = c.a > 0.0;
-      final r = hasAlpha ? _srgbToLinear(c.r) : 0.0;
-      final g = hasAlpha ? _srgbToLinear(c.g) : 0.0;
-      final b = hasAlpha ? _srgbToLinear(c.b) : 0.0;
-      final l = _cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-      final m = _cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-      final s = _cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-      final labL = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
-      final labA = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-      final labB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-
-      final qL = _encode16(labL);
-      final qA = _encode16(labA + 0.5);
-      final qB = _encode16(labB + 0.5);
+      final lab = c.a > 0.0 ? Flut5Oklab.of(c) : const Flut5Oklab(0, 0, 0);
+      final hue = Rect.fromLTRB(lab.a, lab.b, lab.a, lab.b);
+      hues = i == 0 ? hue : hues.expandToInclude(hue);
+      final qL = _encode16(lab.lightness);
+      final qA = _encode16(lab.a + 0.5);
+      final qB = _encode16(lab.b + 0.5);
       canvas.drawRect(
         Rect.fromLTWH(x, 1, 1, 1),
         paint..color = Color.fromARGB(255, qL >> 8, qA >> 8, qB >> 8),
@@ -75,13 +69,16 @@ class Flut5Palettes() {
     final picture = recorder.endRecording();
     final image = Flut5PictureImages.make(picture, palette.length, 3);
     picture.dispose();
-    return _current[key] = image;
+    return _current[key] = _PaletteImage(
+      image,
+      isOneHue: hues.size.longestSide < _oneHue,
+    );
   }
 
   void endFrame() {
     // Recorded frames hold their own references, so disposing is safe.
-    for (final image in _previous.values) {
-      image.dispose();
+    for (final palette in _previous.values) {
+      palette.image.dispose();
     }
     _previous = _current;
     _current = {};
@@ -91,6 +88,7 @@ class Flut5Palettes() {
       if (isOld) entry.shader.dispose();
       return isOld;
     });
+    _dropUnusedStands();
   }
 
   // ── Shaders ───────────────────────────────────────────────────────────
@@ -98,14 +96,100 @@ class Flut5Palettes() {
   // Browsers read the numbers of a shader when the picture is drawn, not when it
   // is recorded, and a trail keeps pictures for a while. So there is one for
   // each set of numbers, which never change, and it outlives those pictures. Its
-  // images may change: they are read at once.
+  // images may change, to others of the same size: they are read at once.
 
   /// Longer than a picture waits to be drawn into a trail.
   static const int _framesToKeep = 200;
 
-  final Map<(int, int, int), _PaletteShader> _shaders = {};
+  final Map<Object, _PaletteShader> _shaders = {};
   int _frame = 0;
-  static bool _warnedNoShader = false;
+
+  /// The one that came from here last, until its image is released.
+  _PaletteShader? _latest;
+
+  static final Set<String> _warnedNoShader = {};
+
+  ui.FragmentShader _shaderFor(
+    Object numbers,
+    ui.FragmentProgram program,
+    void Function(ui.FragmentShader shader) setNumbers, {
+    bool drawsShades = false,
+  }) {
+    var entry = _shaders[numbers];
+    if (entry == null) {
+      entry = _shaders[numbers] = _PaletteShader(
+        program.fragmentShader(),
+        drawsShades: drawsShades,
+      );
+      setNumbers(entry.shader);
+    }
+    entry.lastFrame = _frame;
+    _latest = entry;
+    return entry.shader;
+  }
+
+  /// Has the shader that last came from here let go of [blocks], once what it
+  /// draws is recorded. It is kept for much longer than they are needed, and
+  /// there is one for every frame while its numbers change.
+  ///
+  /// With an image, a shader is given its size as two more numbers. Browsers read
+  /// those late too, so there only an image of the same size can take its place.
+  void releaseBlocks(ui.Image blocks) {
+    final entry = _latest;
+    if (entry == null) return;
+    _latest = null;
+    final stand = kIsWeb
+        ? _stands[(blocks.width, blocks.height)] ??= _standFor(blocks)
+        : _noImage;
+    entry.stand = stand;
+    entry.shader.setImageSampler(0, stand);
+    // A palette is tiny, and may stay.
+    if (entry.drawsShades) entry.shader.setImageSampler(1, stand);
+    if (kIsWeb && !kIsWasm) _drawNowhere(entry.shader);
+  }
+
+  /// CanvasKit keeps what a shader last drew with, images included, until it
+  /// draws again.
+  static void _drawNowhere(ui.Shader shader) {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+        .drawRect(const Rect.fromLTWH(0, 0, 1, 1), Paint()..shader = shader);
+    recorder.endRecording().dispose();
+  }
+
+  /// What shaders hold in place of images that are gone, by size.
+  final Map<(int, int), ui.Image> _stands = {};
+
+  static final ui.Image _noImage = _emptyImage(1, 1);
+
+  /// An empty image is free where it is a picture until it is drawn, and a used
+  /// one would hold on to all it shows. Elsewhere making one takes time.
+  static ui.Image _standFor(ui.Image blocks) => pictureImagesReplay
+      ? _emptyImage(blocks.width, blocks.height)
+      : blocks.clone();
+
+  static ui.Image _emptyImage(int width, int height) {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder);
+    final picture = recorder.endRecording();
+    final image = Flut5PictureImages.make(picture, width, height);
+    picture.dispose();
+    return image;
+  }
+
+  void _dropUnusedStands() {
+    if (_stands.isEmpty) return;
+    final used = {for (final entry in _shaders.values) entry.stand};
+    _stands.removeWhere((_, stand) {
+      final isUnused = !used.contains(stand);
+      if (isUnused) stand.dispose();
+      return isUnused;
+    });
+  }
+
+  static void _warnNoShader(String warning) {
+    if (_warnedNoShader.add(warning)) Flut5Console.printLater(warning);
+  }
 
   /// What draws [blocks], an image of [width] × [height], with every pixel
   /// snapped to the nearest colour of [palette]. It is good for one draw. `null`
@@ -118,31 +202,124 @@ class Flut5Palettes() {
   ) {
     final program = Flut5Shaders.palette;
     if (program == null) {
-      if (!_warnedNoShader) {
-        _warnedNoShader = true;
-        Flut5Console.printLater(
-          'beginPixelate(): the palette shader is unavailable, so the scope '
-          'was drawn without its palette.',
-        );
-      }
+      _warnNoShader(
+        'beginPixelate(): the palette shader is unavailable, so the scope '
+        'was drawn without its palette.',
+      );
       return null;
     }
-    final entry = _shaders[(width, height, palette.length)] ??= _PaletteShader(
-      program.fragmentShader()
-        ..setFloat(0, width.toDouble())
-        ..setFloat(1, height.toDouble())
-        ..setFloat(2, palette.length.toDouble()),
-    );
-    entry.lastFrame = _frame;
-    return entry.shader
+    return _shaderFor(
+        (width, height, palette.length),
+        program,
+        (shader) => shader
+          ..setFloat(0, width.toDouble())
+          ..setFloat(1, height.toDouble())
+          ..setFloat(2, palette.length.toDouble()),
+      )
       ..setImageSampler(0, blocks)
-      ..setImageSampler(1, _imageOf(palette));
+      ..setImageSampler(1, _imageOf(palette).image);
   }
+
+  /// Like [snapping], but with the pattern of [dither].
+  ui.Shader? dithering(
+    ui.Image blocks,
+    int width,
+    int height,
+    Flut5Dither dither,
+  ) {
+    final program = Flut5Shaders.dither;
+    if (program == null) {
+      _warnNoShader(
+        'beginDithering(): the dithering shader is unavailable, so the scope '
+        'was drawn as plain blocks.',
+      );
+      return null;
+    }
+    final palette = dither.palette, threshold = dither.threshold;
+    if (palette != null) {
+      // Shades of one hue go by lightness alone, as on a Game Boy: a grey is as
+      // far from all of their hues, and would skip some.
+      final colours = _imageOf(palette), isOneHue = colours.isOneHue;
+      return _shaderFor(
+          (width, height, palette.length, threshold, isOneHue),
+          program,
+          (shader) => _setDither(
+            shader,
+            width,
+            height,
+            threshold,
+            count: palette.length,
+            inkLightness: isOneHue ? 0 : 1,
+            inkIndex: -1,
+          ),
+        )
+        ..setImageSampler(0, blocks)
+        ..setImageSampler(1, colours.image);
+    }
+    // As numbers, shades need no image: a fill that changes all the time would
+    // take a new one in every frame.
+    final numbers = (width, height, dither.ink, dither.shadeCount, threshold);
+    return _shaderFor(numbers, program, (shader) {
+        final shades = Flut5Shades.of(dither.ink, dither.shadeCount);
+        _setDither(
+          shader,
+          width,
+          height,
+          threshold,
+          count: shades.colors.length,
+          inkLightness: shades.inkLightness,
+          inkIndex: shades.inkIndex,
+        );
+        var index = _firstShade;
+        for (final color in shades.colors) {
+          shader
+            ..setFloat(index++, color.r)
+            ..setFloat(index++, color.g)
+            ..setFloat(index++, color.b)
+            ..setFloat(index++, 1);
+        }
+      }, drawsShades: true)
+      ..setImageSampler(0, blocks)
+      ..setImageSampler(1, blocks);
+  }
+
+  static const int _firstShade = 6;
+
+  static void _setDither(
+    ui.FragmentShader shader,
+    int width,
+    int height,
+    double threshold, {
+    required int count,
+    required double inkLightness,
+    required int inkIndex,
+  }) => shader
+    ..setFloat(0, width.toDouble())
+    ..setFloat(1, height.toDouble())
+    ..setFloat(2, threshold)
+    ..setFloat(3, count.toDouble())
+    ..setFloat(4, inkLightness)
+    ..setFloat(5, inkIndex.toDouble());
 }
 
-class _PaletteShader(final ui.FragmentShader shader) {
+class _PaletteShader(
+  final ui.FragmentShader shader, {
+
+  /// Whether its colours are numbers, so that it has no image of a palette.
+  required final bool drawsShades,
+}) {
   int lastFrame = 0;
+
+  /// What it holds in place of the last image it drew.
+  ui.Image? stand;
 }
+
+class _PaletteImage(
+  final ui.Image image, {
+
+  /// Whether its colours differ in little but lightness.
+  required final bool isOneHue,
+});
 
 class _PaletteKey(final List<Color> colors) {
   this : hashCode = Object.hashAll(colors);

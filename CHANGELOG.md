@@ -1,5 +1,9 @@
 ## 0.0.1
 
+* New `beginDithering()` and `endDithering()` show what is drawn between them in
+  a few colours, with the 4x4 pixel pattern of a Game Boy for the tones in
+  between. By default in four shades of the fill colour; `palette`, `levels`,
+  `threshold` and `resolution` change that.
 * Faster with the same picture: text, trails, custom shapes, turned ellipses,
   arcs and rounded rects, small blurred or glowing shapes, lines and points,
   separate `beginBlur()` and `beginPixelate()` groups, physics bodies that
