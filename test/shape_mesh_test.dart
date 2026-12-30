@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flut5/core/render/flut5_light.dart';
 import 'package:flut5/core/render/flut5_mesh_paints.dart';
 import 'package:flut5/core/render/flut5_mesh_replay.dart';
 import 'package:flut5/core/render/flut5_shape_mesh.dart';
@@ -286,6 +287,71 @@ void main() {
   tearDown(() {
     Flut5RenderQueue.debugWebBatching = null;
     Flut5ShapeMesh.debugIsUsed = null;
+  });
+
+  group('What only adds light', () {
+    test('is the same in a mesh as on a canvas, and covers nothing', () async {
+      final lines = [
+        for (var i = 0; i < 40; i++)
+          Offset(20 + i % 8 * 36.0, 20 + i ~/ 8 * 40.0),
+      ];
+      Paint light(int i) {
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 6;
+        Flut5Light.shineLike(paint, 0x80000000 | i * 0x030507);
+        return paint;
+      }
+
+      Future<Uint8List> pixels(void Function(Canvas canvas) draw) async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder)
+          ..drawColor(const Color(0x40204060), BlendMode.src);
+        draw(canvas);
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(_width, _height);
+        picture.dispose();
+        final bytes = (await image.toByteData())!.buffer.asUint8List();
+        image.dispose();
+        return bytes;
+      }
+
+      final mesh = Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 1);
+      for (final (i, at) in lines.indexed) {
+        expect(
+          mesh.addLine(at.dx, at.dy, at.dx + 20, at.dy + 9, light(i)),
+          true,
+        );
+      }
+      expect(mesh.takesMode(BlendMode.plus), isFalse, reason: 'other shader');
+      final inMesh = await pixels(mesh.draw);
+      final onCanvas = await pixels((canvas) {
+        for (final (i, at) in lines.indexed) {
+          canvas.drawLine(at, at + const Offset(20, 9), light(i));
+        }
+      });
+      final off = _compare(inMesh, onCanvas);
+      expect(off.worst, lessThan(60));
+      expect(off.mean, lessThan(.2));
+      for (var i = 3; i < inMesh.length; i += 4) {
+        expect(inMesh[i], 0x40);
+      }
+    });
+  });
+
+  test('Slim ellipses with wide outlines never run out of room', () {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7;
+    for (final height in [8.2, 8.5, 9.0, 11.0]) {
+      final mesh = Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 1);
+      for (var i = 0; i < 400; i++) {
+        final box = Rect.fromLTWH(0, 0, 49.4 - i % 7, height);
+        mesh.addEllipse(box, paint);
+      }
+      expect(mesh.vertexCount, greaterThan(0), reason: '$height');
+    }
   });
 
   group('A mesh gives the picture of its shapes one by one:', () {

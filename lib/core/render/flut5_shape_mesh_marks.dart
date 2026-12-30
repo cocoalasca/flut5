@@ -15,9 +15,10 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
     BlendMode mode,
     int firstWord,
     int wordEnd,
-    int firstNumber,
-  ) {
-    if (!takesMode(mode)) return 0;
+    int firstNumber, {
+    bool isLight = false,
+  }) {
+    if (!takesMode(mode, isLight: isLight)) return 0;
     var at = firstNumber;
     // Those that share a call elsewhere save an eighth of one.
     var savedEighths = 0;

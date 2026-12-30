@@ -151,6 +151,11 @@
 * The console advice about a low frame rate in the browser only comes for
   sketches that are slow, no longer after a pause, with `noLoop()` or with a
   `frameRate()` above the display's.
+* New `beginNeon()`/`endNeon()` turn every stroke in between into a tube of
+  light: almost white in the middle, with a glow in its own colour. `blur` sets
+  how far the light reaches, `spread` how full it is and `brightness` how white
+  the middle is, for the whole group. Each shape keeps its own stroke colour and
+  weight. A group takes two blurs at most, however many shapes it holds.
 * New `platform`, readable from any `Flut5` subclass, says where the sketch
   runs and how it was built: `platform.target` (a `Flut5Target`: `web`,
   `android`, `iOS`, `macOS`, `windows`, `linux`, `fuchsia`), `isWeb`,

@@ -549,6 +549,14 @@ abstract class Flut5._((Flut5Engine, bool) resolved, bool listenEvents)
   );
   void endDithering() => flut5.endDithering();
 
+  // ── Neon ─────────────────────────────────────────────────────────────────
+  void beginNeon({
+    double blur = 8,
+    double spread = 2,
+    double brightness = 0.9,
+  }) => flut5.beginNeon(blur: blur, spread: spread, brightness: brightness);
+  void endNeon() => flut5.endNeon();
+
   // ── Vertex API ───────────────────────────────────────────────────────────
   void beginShape([ShapeMode mode = .polygon]) => flut5.beginShape(mode);
   void vertex(double x, double y) => flut5.vertex(x, y);

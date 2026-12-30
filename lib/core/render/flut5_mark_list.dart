@@ -244,7 +244,9 @@ class Flut5MarkList() {
   }
 
   /// The marks since the last call as an item, which blends them with [mode].
-  MarksRenderItem take(BlendMode mode) {
+  ///
+  /// [holdsPoints] as in [MarksRenderItem.holdsPoints].
+  MarksRenderItem take(BlendMode mode, {bool holdsPoints = false}) {
     final item = MarksRenderItem(
       _words,
       _numbers,
@@ -252,6 +254,7 @@ class Flut5MarkList() {
       firstWord: _firstWord,
       wordEnd: _word,
       firstNumber: _firstNumber,
+      holdsPoints: holdsPoints,
     );
     _wordsInFrame += _word - _firstWord;
     _numbersInFrame += _number - _firstNumber;

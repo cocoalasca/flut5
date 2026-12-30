@@ -41,6 +41,16 @@ class CircleRenderItem(
   );
 
   @override
+  CircleRenderItem repainted(Paint? fill, Paint? stroke) => CircleRenderItem(
+    center,
+    radius,
+    fill,
+    stroke,
+    shadow: fill == null ? null : shadow,
+    fillBlur: fillBlur,
+  );
+
+  @override
   void draw(Canvas canvas, Paint paint) =>
       canvas.drawCircle(center, radius, paint);
 

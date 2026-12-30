@@ -98,6 +98,17 @@ class RectRenderItem(
   }
 
   @override
+  RectRenderItem repainted(Paint? fill, Paint? stroke) => RectRenderItem(
+    rect,
+    rrect,
+    fill,
+    stroke,
+    shadow: fill == null ? null : shadow,
+    soft: soft,
+    fillBlur: fillBlur,
+  );
+
+  @override
   void draw(Canvas canvas, Paint paint) {
     final card = rrect;
     if (card == null) {

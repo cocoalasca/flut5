@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart'
     show kIsWasm, kIsWeb, visibleForTesting;
 
+import 'flut5_light.dart';
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_canvas.dart';
 import 'flut5_mesh_contour.dart';
@@ -198,6 +199,7 @@ class Flut5ShapeMesh({
   double _lastStrokeWidth = 0;
   double _lastStrokeScale = 0;
   bool _lastStrokeIsPlain = false;
+  bool _lastStrokeIsLight = false;
   BlendMode _lastStrokeMode = BlendMode.srcOver;
 
   /// Whether [paint] is nothing but a colour and a blend mode the mesh takes.
@@ -213,7 +215,8 @@ class Flut5ShapeMesh({
     return _lastFillIsPlain && takesMode(_lastFillMode);
   }
 
-  /// [_takesFill] for outlines, with [_lastStrokeWidth] for the width.
+  /// [_takesFill] for outlines, with [_lastStrokeWidth] for the width. They may
+  /// only add light too.
   ///
   /// A line can't cover less than a pixel from side to side. One that is thinner
   /// has a fainter colour instead, as it does on a canvas.
@@ -221,7 +224,9 @@ class Flut5ShapeMesh({
     if (!identical(paint, _lastStroke) || _scale != _lastStrokeScale) {
       _lastStroke = paint;
       _lastStrokeScale = _scale;
-      _lastStrokeColor = paint.color.toARGB32();
+      final light = Flut5Light.colorOf(paint);
+      _lastStrokeIsLight = light != null;
+      _lastStrokeColor = light ?? paint.color.toARGB32();
       _lastStrokeWidth = paint.strokeWidth;
       final pixels = _lastStrokeWidth * _scale;
       if (pixels > 0 && pixels < _thinnest) {
@@ -229,11 +234,15 @@ class Flut5ShapeMesh({
         _lastStrokeColor = alpha << 24 | _lastStrokeColor & 0xFFFFFF;
         _lastStrokeWidth = _thinnest / _scale * (1 + 1e-12);
       }
-      _lastStrokeIsPlain = _isPlain(paint);
+      _lastStrokeIsPlain = _isPlain(paint, isLight: light != null);
       _lastStrokeMode = paint.blendMode;
     }
-    return _lastStrokeIsPlain && takesMode(_lastStrokeMode);
+    return _lastStrokeIsPlain &&
+        takesMode(_lastStrokeMode, isLight: _lastStrokeIsLight);
   }
+
+  static int _colorOf(Paint paint) =>
+      Flut5Light.colorOf(paint) ?? paint.color.toARGB32();
 
   /// Whether the canvas multiplies by one triangle after the other, see
   /// [Flut5BlendCanvas.multipliesInOneCall].
@@ -244,9 +253,13 @@ class Flut5ShapeMesh({
   /// triangle after the other. In them a pixel that is half covered changes by
   /// half as much.
   ///
-  /// [BlendMode.multiply] is one of them only if [canMultiply].
-  bool takesMode(BlendMode mode) {
-    if (mode == _part.mode && !_part.isClosed) return true;
+  /// [BlendMode.multiply] is one of them only if [canMultiply]. What only adds
+  /// light, as [Flut5Light] does, is a part of its own.
+  bool takesMode(BlendMode mode, {bool isLight = false}) {
+    if (mode == _part.mode && isLight == _part.isLight && !_part.isClosed) {
+      return true;
+    }
+    if (isLight && Flut5Shaders.shapesOfLight == null) return false;
     if (mode != BlendMode.srcOver &&
         mode != BlendMode.plus &&
         mode != BlendMode.screen &&
@@ -254,14 +267,18 @@ class Flut5ShapeMesh({
       return false;
     }
     if (isEmpty) {
-      _part.mode = mode;
+      _part
+        ..mode = mode
+        ..isLight = isLight;
     } else if (_isFrame) {
       final part = _part;
       if (!part.isClosed && _vertexCount == part.firstVertex) {
-        part.mode = mode;
+        part
+          ..mode = mode
+          ..isLight = isLight;
       } else {
         // A surface can draw both at once if images keep their places.
-        final next = _openPart(mode);
+        final next = _openPart(mode, isLight: isLight);
         if (!part.isClosed) next.images.take(part.images);
       }
     } else {
@@ -270,9 +287,9 @@ class Flut5ShapeMesh({
     return true;
   }
 
-  static bool _isPlain(Paint paint) =>
+  static bool _isPlain(Paint paint, {bool isLight = false}) =>
       paint.isAntiAlias &&
-      paint.shader == null &&
+      (isLight || paint.shader == null) &&
       paint.maskFilter == null &&
       paint.colorFilter == null &&
       paint.imageFilter == null;
@@ -1700,10 +1717,10 @@ class Flut5ShapeMesh({
   void _reserve(int vertices) {
     final part = _part;
     if (part.isClosed) {
-      _openPart(part.mode);
+      _openPart(part.mode, isLight: part.isLight);
     } else if (_vertexCount + vertices - part.firstVertex >
         _mostVerticesPerCall) {
-      _openPart(part.mode).images.take(part.images);
+      _openPart(part.mode, isLight: part.isLight).images.take(part.images);
     }
     if (_vertexCount + vertices > _colors.length) {
       final capacity = math.max(2 * _colors.length, _vertexCount + vertices);
@@ -1713,9 +1730,9 @@ class Flut5ShapeMesh({
     }
   }
 
-  Flut5MeshPart _openPart(BlendMode mode) {
+  Flut5MeshPart _openPart(BlendMode mode, {bool isLight = false}) {
     if (_partCount == _parts.length) _parts.add(Flut5MeshPart());
-    return _parts[_partCount++]..start(_vertexCount, mode);
+    return _parts[_partCount++]..start(_vertexCount, mode, isLight: isLight);
   }
 
   // ── Whole frames ──────────────────────────────────────────────────────
@@ -1919,7 +1936,9 @@ class Flut5ShapeMesh({
       canvas.drawVertices(
         vertices,
         BlendMode.modulate,
-        _paints.of(part.images)..blendMode = part.mode,
+        part.isLight
+            ? Flut5MeshPaints.ofLight
+            : (_paints.of(part.images)..blendMode = part.mode),
       );
       vertices.dispose();
     }
@@ -1962,6 +1981,9 @@ class Flut5MeshMark() {
 class Flut5MeshPart() {
   int firstVertex = 0;
   BlendMode mode = BlendMode.srcOver;
+
+  /// Whether it only adds light, see [Flut5Light]. It has no images then.
+  bool isLight = false;
   final Flut5MeshImages images = Flut5MeshImages();
 
   /// Fills everything, if it isn't `null`. Whatever is there goes if it
@@ -1987,9 +2009,10 @@ class Flut5MeshPart() {
   /// Whether it takes no corners.
   bool get isClosed => fill != null || spriteCount > 0;
 
-  void start(int vertex, BlendMode mode) {
+  void start(int vertex, BlendMode mode, {bool isLight = false}) {
     firstVertex = vertex;
     this.mode = mode;
+    this.isLight = isLight;
     images.cutTo(0);
     fill = null;
     replaces = false;

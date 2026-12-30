@@ -38,31 +38,53 @@ final class Flut5TextDynamicEntry(
 
   /// The fold's scale, tracked apart from [foldA] and [foldB] so rounding in
   /// a rotation can't change the density glyphs are rasterized at.
-  final double _foldScale,
-) {
+  final double _foldScale, [
+
+  /// What is drawn with the stroke: [Flut5LetterPass.outline] or
+  /// [Flut5LetterPass.core].
+  final int _strokePass = Flut5LetterPass.outline,
+]) {
   /// The same text with other paints that hold nothing but colours.
   Flut5TextDynamicEntry painted(Paint? fill, Paint? stroke) =>
-      Flut5TextDynamicEntry(
-        _text,
-        _x,
-        _y,
-        _font,
-        _align,
-        _maxWidth,
-        _leading,
-        _letterSpacing,
-        fill,
-        stroke,
-        fill?.color.toARGB32() ?? 0,
-        stroke?.color.toARGB32() ?? 0,
-        _strokeWidth,
-        _shadow,
-        _foldA,
-        _foldB,
-        _foldDx,
-        _foldDy,
-        _foldScale,
-      );
+      _copy(fill, stroke, _strokeWidth, _shadow, _strokePass);
+
+  /// The same text without its outline.
+  Flut5TextDynamicEntry get filledOnly => _copy(_fillPaint, null, 0, _shadow);
+
+  /// Only the outline of the text, drawn with [stroke] instead.
+  Flut5TextDynamicEntry outlined(
+    Paint stroke, {
+    int pass = Flut5LetterPass.outline,
+  }) => _copy(null, stroke, stroke.strokeWidth, null, pass);
+
+  Flut5TextDynamicEntry _copy(
+    Paint? fill,
+    Paint? stroke,
+    double strokeWidth,
+    Flut5ShadowSpec? shadow, [
+    int strokePass = Flut5LetterPass.outline,
+  ]) => Flut5TextDynamicEntry(
+    _text,
+    _x,
+    _y,
+    _font,
+    _align,
+    _maxWidth,
+    _leading,
+    _letterSpacing,
+    fill,
+    stroke,
+    fill?.color.toARGB32() ?? 0,
+    stroke?.color.toARGB32() ?? 0,
+    strokeWidth,
+    shadow,
+    _foldA,
+    _foldB,
+    _foldDx,
+    _foldDy,
+    _foldScale,
+    strokePass,
+  );
 
   String get text => _text;
   double get x => _x;
@@ -78,11 +100,13 @@ final class Flut5TextDynamicEntry(
   Paint? get fillPaint => _fillPaint;
   Paint? get strokePaint => _strokePaint;
   double get strokeWidth => _strokeWidth;
+  int get strokePass => _strokePass;
   Flut5ShadowSpec? get shadow => _shadow;
   double get foldA => _foldA;
   double get foldB => _foldB;
   double get foldDx => _foldDx;
   double get foldDy => _foldDy;
+  double get foldScale => _foldScale;
 
   /// Spacing applied when composing the glyphs. Wrapped layouts have it
   /// baked in, because it decides their line breaks.

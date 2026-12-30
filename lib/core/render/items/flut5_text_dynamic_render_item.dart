@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+import 'package:flut5/text/flut5_letter_pass.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
 import 'package:flut5/text/flut5_text_shaping.dart';
 
@@ -100,6 +101,7 @@ class TextDynamicRenderItem.of(
   double? get letterSpacing => _entry.letterSpacing;
   Paint? get fillPaint => _entry.fillPaint;
   Paint? get strokePaint => _entry.strokePaint;
+  double get foldScale => _entry.foldScale;
 
   /// Drop shadow drawn beneath the text, or `null` for none.
   Flut5ShadowSpec? get shadow => _entry.shadow;
@@ -145,6 +147,7 @@ class TextDynamicRenderItem.of(
   Flut5SoftSubject? get softSubject {
     if (!_isPlain ||
         shadow != null ||
+        _entry.strokePass != Flut5LetterPass.outline ||
         text.isEmpty ||
         flut5HasColorEmoji(text)) {
       return null;
@@ -167,6 +170,24 @@ class TextDynamicRenderItem.of(
       return (canvas) => Flut5SoftText.drawOnSheet(() => text.execute(canvas));
     });
   }
+
+  /// The same text without its outline.
+  TextDynamicRenderItem get filledOnly => TextDynamicRenderItem.of(
+    _entry.filledOnly,
+    maxHeight: maxHeight,
+    fillGradient: fillGradient,
+  );
+
+  /// Only [pass] of the text's outline, drawn with [stroke] instead. A gradient
+  /// goes with it.
+  TextDynamicRenderItem outlined(
+    Paint stroke, {
+    int pass = Flut5LetterPass.outline,
+  }) => TextDynamicRenderItem.of(
+    _entry.outlined(stroke, pass: pass),
+    maxHeight: maxHeight,
+    strokeGradient: strokeGradient,
+  );
 
   @override
   bool get keepsCanvasTransform => true;
@@ -227,7 +248,12 @@ final class _LineByLinePainter(
   /// What is painted of each line, from the bottom up.
   late final List<_TextPass> _passes = [
     if (_item.strokePaint case final paint?)
-      _TextPass(1, paint.strokeWidth, paint, _item.strokeGradient),
+      _TextPass(
+        _entry.strokePass,
+        paint.strokeWidth,
+        paint,
+        _item.strokeGradient,
+      ),
     if (_item.fillPaint case final paint?)
       _TextPass(0, 0, paint, _item.fillGradient),
   ];
@@ -353,7 +379,7 @@ final class _LineByLinePainter(
     final paint = pass.paint;
     final layer = ink.inflate(_layerPad);
     _layerPaint
-      ..colorFilter = null
+      ..colorFilter = paint.colorFilter
       ..blendMode = paint.blendMode
       ..maskFilter = paint.maskFilter
       ..imageFilter = paint.imageFilter;

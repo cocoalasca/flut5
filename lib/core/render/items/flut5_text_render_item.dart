@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flut5/text/flut5_glyph_tint.dart';
+import 'package:flut5/text/flut5_letter_pass.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
 import 'package:flut5/text/flut5_text_shaping.dart';
 
@@ -46,6 +47,10 @@ class TextRenderItem({
 
   /// Canonical cache-key string for [fontVariations] (`''` when unused).
   final String fontVariationKey = '',
+
+  /// What is drawn with [strokePaint]: [Flut5LetterPass.outline] or
+  /// [Flut5LetterPass.core].
+  final int strokePass = Flut5LetterPass.outline,
 }) extends Flut5RenderItem {
   /// GPU tint paints for the stroke and fill passes, rebuilt only when the
   /// source paint changes — see [Flut5GlyphTint].
@@ -179,10 +184,18 @@ class TextRenderItem({
       (fillPaint == null || _isPlainPaint(fillPaint!)) &&
       (strokePaint == null || _isPlainPaint(strokePaint!));
 
-  void _paintNatively(Canvas canvas) {
+  void _paintNatively(Canvas canvas, double pixels) {
     final limit = maxWidth ?? double.infinity;
     final stroke = strokePaint;
-    if (stroke != null) {
+    final strokes = stroke == null
+        ? const <Paint>[]
+        : Flut5LetterPass.paintsOf(
+            strokePass,
+            stroke,
+            stroke.strokeWidth,
+            pixels,
+          );
+    for (final stroke in strokes) {
       final painter = TextPainter(
         text: TextSpan(
           text: text,
@@ -229,7 +242,10 @@ class TextRenderItem({
 
   @override
   Flut5SoftSubject? get softSubject {
-    if (!_mayDrawNatively || text.isEmpty || flut5HasColorEmoji(text)) {
+    if (!_mayDrawNatively ||
+        strokePass != Flut5LetterPass.outline ||
+        text.isEmpty ||
+        flut5HasColorEmoji(text)) {
       return null;
     }
     final look = Flut5SoftText.lookOf(
@@ -269,6 +285,45 @@ class TextRenderItem({
     fontVariationKey: fontVariationKey,
   );
 
+  /// The same text without its outline.
+  TextRenderItem get filledOnly =>
+      _copy(fill: fillPaint, fillGradient: fillGradient, shadow: shadow);
+
+  /// Only [pass] of the text's outline, drawn with [stroke] instead. A gradient
+  /// goes with it.
+  TextRenderItem outlined(Paint stroke, {int pass = Flut5LetterPass.outline}) =>
+      _copy(stroke: stroke, strokeGradient: strokeGradient, strokePass: pass);
+
+  TextRenderItem _copy({
+    Paint? fill,
+    Paint? stroke,
+    Gradient? fillGradient,
+    Gradient? strokeGradient,
+    Flut5ShadowSpec? shadow,
+    int strokePass = Flut5LetterPass.outline,
+  }) => TextRenderItem(
+    text: text,
+    x: x,
+    y: y,
+    maxWidth: maxWidth,
+    maxHeight: maxHeight,
+    fontFamily: fontFamily,
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    fontStyle: fontStyle,
+    textAlign: textAlign,
+    textLeading: textLeading,
+    letterSpacing: letterSpacing,
+    fillPaint: fill,
+    strokePaint: stroke,
+    fillGradient: fillGradient,
+    strokeGradient: strokeGradient,
+    shadow: shadow,
+    fontVariations: fontVariations,
+    fontVariationKey: fontVariationKey,
+    strokePass: strokePass,
+  );
+
   @override
   bool get keepsCanvasTransform => true;
 
@@ -297,13 +352,15 @@ class TextRenderItem({
           strokePaint != null &&
           cache.drawsNatively(
             _font,
-            1,
+            strokePass,
             strokePaint!.strokeWidth,
             rasterScale,
             requestedScale,
           );
       if (fillGoesNative || strokeGoesNative || flut5HasColorEmoji(text)) {
-        canvas is Flut5MeshCanvas ? canvas.fail() : _paintNatively(canvas);
+        canvas is Flut5MeshCanvas
+            ? canvas.fail()
+            : _paintNatively(canvas, cache.pixelRatio * requestedScale);
         return;
       }
     }
@@ -368,7 +425,13 @@ class TextRenderItem({
     if (strokePaint != null) {
       _drawPass(
         canvas,
-        _raster(cache, 1, strokePaint!.strokeWidth, phase, rasterScale),
+        _raster(
+          cache,
+          strokePass,
+          strokePaint!.strokeWidth,
+          phase,
+          rasterScale,
+        ),
         strokePaint!,
         strokeGradient,
         _strokeTint,
@@ -433,7 +496,7 @@ class TextRenderItem({
     );
     final layer = box.expandToInclude(blit);
     _layerPaint
-      ..colorFilter = null
+      ..colorFilter = paint.colorFilter
       ..blendMode = paint.blendMode
       ..maskFilter = paint.maskFilter
       ..imageFilter = paint.imageFilter;

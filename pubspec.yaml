@@ -27,8 +27,10 @@ flutter:
     - shaders/flut5_blurred_figure.frag
     - shaders/flut5_blurred_shape.frag
     - shaders/flut5_dither.frag
+    - shaders/flut5_light.frag
     - shaders/flut5_palette.frag
     - shaders/flut5_shapes.frag
+    - shaders/flut5_shapes_light.frag
     - shaders/flut5_sprites.frag
 
   # To add assets to your package, add an assets section, like this:

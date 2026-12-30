@@ -87,6 +87,12 @@ class Flut5MeshPaints() {
     ..shader = Flut5Shaders.shapes!.fragmentShader()
     ..isAntiAlias = false;
 
+  /// The same for shapes that only add light.
+  static final Paint ofLight = Paint()
+    ..shader = Flut5Shaders.shapesOfLight!.fragmentShader()
+    ..blendMode = BlendMode.plus
+    ..isAntiAlias = false;
+
   /// The paint for a mesh with sprites from [images].
   Paint of(Flut5MeshImages images) {
     if (images.count == 0) return ofShapes;

@@ -26,6 +26,9 @@ import 'flut5_paint_bounds.dart';
 import 'flut5_join_tally.dart';
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_replay.dart';
+import 'flut5_neon_groups.dart';
+import 'flut5_neon_ink.dart';
+import 'flut5_neon_look.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_scope_passes.dart';
@@ -37,6 +40,7 @@ import 'flut5_traced_path.dart';
 import 'flut5_turned_outline.dart';
 import 'items/flut5_multi_line_render_item.dart';
 import 'items/flut5_multi_point_render_item.dart';
+import 'items/flut5_neon_render_item.dart';
 import 'items/flut5_path_render_item.dart';
 import 'items/flut5_pixelate_render_item.dart';
 import 'items/flut5_rect_render_item.dart';
@@ -546,9 +550,7 @@ class Flut5RenderQueue() {
 
   /// The first [count] corners of [corners], moved by [off], for a mesh.
   Float32List? _cornersForMesh(List<double> corners, int count, Offset off) {
-    if (!_usesCorners ||
-        count < 3 ||
-        count > Flut5ShapeMesh.mostCorners) {
+    if (!_usesCorners || count < 3 || count > Flut5ShapeMesh.mostCorners) {
       return null;
     }
     final moved = Float32List(2 * count);
@@ -613,6 +615,9 @@ class Flut5RenderQueue() {
   // with the shapes of their paint drawn right before and after them, and a
   // batch holding one closes at the next change of paint.
   final List<PathRenderItem> _openBatches = [];
+
+  /// Whether the newest batch may have corners under 90 degrees.
+  bool _pendingHasSharpCorners = true;
 
   /// Whether circles, ellipses and rounded rects take part in the open
   /// colour batches too. That would give every one of them in a sketch of
@@ -713,6 +718,10 @@ class Flut5RenderQueue() {
   double _scopeRatio = double.infinity;
   double get _leastRatio => _scopeRatio < pixelRatio ? _scopeRatio : pixelRatio;
 
+  /// The same without the neon groups around it: only their light may have
+  /// fewer pixels, not the tubes.
+  double _tubeRatio = double.infinity;
+
   // Larger shapes, in device pixels, have triangles of another kind, and
   // smaller ones are worked out pixel by pixel. They stay items.
   static const double _smallestMark = 0.5001;
@@ -728,7 +737,11 @@ class Flut5RenderQueue() {
       ? fill
       : -1;
 
-  void _startMark() {
+  /// Whether the marks are points. In a neon group those don't mix with others:
+  /// circles are drawn with the fill, and look the same.
+  bool _marksArePoints = false;
+
+  void _startMark({bool isPoint = false}) {
     if (_pendingShapeHasContent ||
         _pendingPointPaint != null ||
         _pendingLinePaint != null ||
@@ -741,18 +754,20 @@ class Flut5RenderQueue() {
       }
       _flushImages();
     }
-    if (_marks.isEmpty) {
-      _marksMode = _blendMode;
-    } else if (_marksMode != _blendMode || _marks.isFull) {
+    final arePoints = isPoint && _neonGroups > 0;
+    if (_marksMode != _blendMode ||
+        _marks.isFull ||
+        _marksArePoints != arePoints) {
       _flushMarks();
       _marksMode = _blendMode;
+      _marksArePoints = arePoints;
     }
   }
 
   void _flushMarks() {
     if (_marks.isEmpty) return;
     _lastFillArgb = -1;
-    _items.add(_marks.take(_marksMode));
+    _items.add(_marks.take(_marksMode, holdsPoints: _marksArePoints));
   }
 
   // Each of these draws a shape as a mark and returns `true`, or returns `false`
@@ -767,7 +782,7 @@ class Flut5RenderQueue() {
     }
     final px = _foldX(x, y), py = _foldY(x, y);
     if ((px + py) * 0 != 0) return false;
-    _startMark();
+    _startMark(isPoint: true);
     _lastFillArgb = -1;
     _marks.addDot(px, py, radius, color);
     return true;
@@ -903,7 +918,9 @@ class Flut5RenderQueue() {
     _startMark();
     _noteFill(fill, stroke);
     const box = Flut5MarkList.turnedBox, frame = Flut5MarkList.turnedFrame;
-    if (fill != 0) _marks.addFive(box, px, py, sideX, sideY, halfHeight, 0, fill);
+    if (fill != 0) {
+      _marks.addFive(box, px, py, sideX, sideY, halfHeight, 0, fill);
+    }
     if (stroke != 0) {
       _marks.addFive(frame, px, py, sideX, sideY, halfHeight, outline, stroke);
     }
@@ -940,8 +957,7 @@ class Flut5RenderQueue() {
     final around = sideA + sideB + sideC, pixel = 1 / _leastRatio;
     final radius = (abX * acY - abY * acX).abs() / around;
     final outline = stroke == 0 ? 0.0 : weight * _foldScale;
-    final reach =
-        (stroke == 0 ? pixel : pixel + math.max(outline, pixel)) / 2;
+    final reach = (stroke == 0 ? pixel : pixel + math.max(outline, pixel)) / 2;
     if (!(radius >= reach * 1.001 && around * pixelRatio <= _longestLine) ||
         stroke != 0 && !(outline > 0)) {
       return false;
@@ -1007,7 +1023,8 @@ class Flut5RenderQueue() {
     }
     if (_foldHasLinear || !_isMark(fill, stroke)) return false;
     final outline = stroke == 0 ? 0.0 : weight;
-    final long = math.max(width, height) / 2, short = math.min(width, height) / 2;
+    final long = math.max(width, height) / 2,
+        short = math.min(width, height) / 2;
     // The ends of a thin one bend too sharply for a single band.
     final room = stroke == 0 ? 1.0 : 0.5;
     if (!((short * short / long - outline / 2) * _leastRatio >= room) ||
@@ -1057,7 +1074,8 @@ class Flut5RenderQueue() {
         case Flut5MarkList.box:
           _fillRun.addRect(a, b, c, d, 1, 0, 0, 0);
         case Flut5MarkList.turnedBox:
-          final halfWidth = math.sqrt(c * c + d * d), high = marks.lastNumber(4);
+          final halfWidth = math.sqrt(c * c + d * d),
+              high = marks.lastNumber(4);
           final cos = c / halfWidth, sin = d / halfWidth;
           _fillRun.addRect(-halfWidth, -high, halfWidth, high, cos, sin, a, b);
         case Flut5MarkList.triangle:
@@ -1065,8 +1083,7 @@ class Flut5RenderQueue() {
           for (var i = 0; i < 6; i++) {
             corners[i] = marks.lastNumber(i);
           }
-          final turn =
-              (c - a) * (corners[5] - b) - (d - b) * (corners[4] - a);
+          final turn = (c - a) * (corners[5] - b) - (d - b) * (corners[4] - a);
           _fillRun.addPolygon(corners, 6, reversed: turn < 0);
         case Flut5MarkList.card:
           final radius = Radius.circular(marks.lastNumber(4));
@@ -1107,12 +1124,11 @@ class Flut5RenderQueue() {
       _flushPoints();
       _flushLines();
     }
-    if (_marks.isNotEmpty && _marksMode != _blendMode) _flushMarks();
+    if (_marksMode != _blendMode || _marksArePoints) _flushMarks();
     _marksMode = _blendMode;
+    _marksArePoints = false;
     final argb = fill.color.toARGB32();
-    _fillRun.handCirclesTo(
-      (x, y, radius) => _marks.addDot(x, y, radius, argb),
-    );
+    _fillRun.handCirclesTo((x, y, radius) => _marks.addDot(x, y, radius, argb));
     _fillRun.handRectsTo(
       (left, top, right, bottom) =>
           _marks.addFilled(Flut5MarkList.box, left, top, right, bottom, argb),
@@ -1270,9 +1286,8 @@ class Flut5RenderQueue() {
     return path;
   }
 
-  Path _takeTransformPath() => kIsWasm && !Flut5ShapeMesh.isUsed
-      ? Path()
-      : (_transformPath..reset());
+  Path _takeTransformPath() =>
+      kIsWasm && !Flut5ShapeMesh.isUsed ? Path() : (_transformPath..reset());
 
   /// Hands every path taken this frame back for the next one.
   void _releaseBatchPaths() {
@@ -1871,7 +1886,11 @@ class Flut5RenderQueue() {
   double _blurSigma = 0;
 
   /// The active blur's Gaussian sigma in logical pixels, `0` when off.
-  double get activeBlur => _blurSigma;
+  double get activeBlur => _blurAfterNeon ?? _blurSigma;
+
+  /// The blur to go on with after the open neon group, `null` outside of one.
+  /// Nothing in there is blurred by itself: the light is, all at once.
+  double? _blurAfterNeon;
 
   /// Updates the active blur. A [sigma] that is not a positive finite number
   /// turns it off. Unchanged values return early, keeping the layer paint
@@ -1879,6 +1898,10 @@ class Flut5RenderQueue() {
   /// [setShadowState].
   void setBlurState(double sigma) {
     if (!(sigma.isFinite && sigma > 0)) sigma = 0;
+    if (_blurAfterNeon != null) {
+      _blurAfterNeon = sigma;
+      return;
+    }
     if (sigma == _blurSigma) return;
     flushPending();
     _blurSigma = sigma;
@@ -1965,6 +1988,16 @@ class Flut5RenderQueue() {
     if (canBatchPaint(fill) && canBatchPaint(stroke)) return false;
     return !_batchesApart(fill, stroke);
   }
+
+  /// Whether the light of a circle in a neon group leaves nothing free inside of
+  /// it. It is a filled one then, which it can't be in a batch, and Skia leaves a
+  /// hole in the middle of an outline that is as wide.
+  bool _hasFullLight(double radius, Paint? stroke) =>
+      _neonGroups > 0 &&
+      stroke != null &&
+      !_webBatching &&
+      !Flut5SoftFill.onImpeller &&
+      2 * radius <= stroke.strokeWidth + _neonSpread / _foldScale;
 
   /// True when translucent shapes painted with [fill]/[stroke] may share a
   /// batch with the shapes they keep clear of — see [_keepsApart] for what
@@ -2135,9 +2168,16 @@ class Flut5RenderQueue() {
 
   /// Each open scope, innermost last: the fold-stack depth just above its
   /// own entry, its kind, the index of its opening marker in [_items], `null`
-  /// for a scope without markers, and what [_scopeRatio] was around it.
+  /// for a scope without markers, and what [_scopeRatio] and [_tubeRatio] were
+  /// around it.
   final List<
-    ({int depth, _ScopeKind kind, int? beginIndex, double ratioAround})
+    ({
+      int depth,
+      _ScopeKind kind,
+      int? beginIndex,
+      double ratioAround,
+      double tubeRatioAround,
+    })
   >
   _scopes = [];
 
@@ -2149,6 +2189,17 @@ class Flut5RenderQueue() {
   int _scopeCount = 0;
   int _blurScopeCount = 0;
   bool get _hasScopes => _scopeCount > 0;
+
+  /// How many of [_scopes] are neon groups, and whether this frame holds any
+  /// that still have to be replaced by what they look like.
+  int _neonGroups = 0;
+  bool _holdsNeon = false;
+
+  /// How much wider the light of the innermost one is than its strokes, before
+  /// it is blurred. Shapes have to keep clear of each other's as well.
+  double _neonSpread = 0;
+  final List<double> _neonSpreadsAround = [];
+  final Flut5NeonInks _neonInks = Flut5NeonInks();
 
   /// Only where layers are expensive, and blur the same whatever their size.
   bool get _mayJoinBlurs => _blurScopeCount > 1 && Flut5ScopePasses.usesLayers;
@@ -2274,6 +2325,76 @@ class Flut5RenderQueue() {
   /// [beginBlur]. A push() left open inside the scope is popped here.
   void endBlur() => _endScope(.blur);
 
+  /// Opens a neon group: every stroke drawn until [endNeon] is a tube that
+  /// gives off light, as [look] says. [blur] rests inside of it.
+  ///
+  /// The items stay as they are until the frame is drawn. Only then does
+  /// [Flut5NeonGroups] put the light and the tubes in place of the strokes.
+  void beginNeon(Flut5NeonLook look) {
+    final coarseness = look.blur == 0
+        ? 1.0
+        : Flut5CoarseBlurPass.coarsenessOf(
+            look.blur * pixelRatio,
+            most: Flut5CoarseBlurPass.mostIfFull,
+          );
+    _beginScope(
+      // In another group it still keeps out of the light of that one.
+      look.isNone && _neonGroups == 0
+          ? null
+          : NeonBeginRenderItem(
+              look,
+              pixelRatio: math.min(_tubeRatio, pixelRatio),
+            ),
+      .neon,
+      pixelRatio: pixelRatio / coarseness,
+    );
+    if (_neonGroups++ == 0) {
+      final blur = _blurSigma;
+      setBlurState(0);
+      _blurAfterNeon = blur;
+    }
+    _neonSpreadsAround.add(_neonSpread);
+    _setNeonSpread(2 * look.spread);
+  }
+
+  /// Closes the innermost neon group, restoring the transform active at
+  /// [beginNeon]. A push() left open inside the group is popped here.
+  void endNeon() => _endScope(.neon);
+
+  void _setNeonSpread(double spread) {
+    // Shapes on both sides of the change are never in one batch.
+    if (spread != _neonSpread) flushPending();
+    _neonSpread = spread;
+    _forgetClearance();
+  }
+
+  void _noteNeonEnded() {
+    _setNeonSpread(_neonSpreadsAround.removeLast());
+    if (--_neonGroups > 0) return;
+    final blur = _blurAfterNeon!;
+    _blurAfterNeon = null;
+    setBlurState(blur);
+  }
+
+  /// Puts what they look like in place of the neon groups in this frame.
+  void _replaceNeon() {
+    if (!_holdsNeon) return;
+    _holdsNeon = false;
+    Flut5NeonGroups.replaceAll(
+      _items,
+      inks: _neonInks,
+      closeBlur: (items, beginIndex, {required isOutermost, required scale}) =>
+          _closeBlur(items, beginIndex, isOutermost ? () => scale : null),
+    );
+    _scopeCount = 0;
+    _blurScopeCount = 0;
+    for (final item in _items) {
+      if (item is! ScopeMarkerRenderItem || !item.begins) continue;
+      _scopeCount++;
+      if (item is BlurBeginRenderItem) _blurScopeCount++;
+    }
+  }
+
   /// Opens a scope at [marker], or one that only scopes transforms if that is
   /// `null`. There may be as few as [pixelRatio] pixels in a logical one inside
   /// of it.
@@ -2292,6 +2413,7 @@ class Flut5RenderQueue() {
         kind: kind,
         beginIndex: null,
         ratioAround: _scopeRatio,
+        tubeRatioAround: _tubeRatio,
       ));
       return;
     }
@@ -2308,13 +2430,22 @@ class Flut5RenderQueue() {
       kind: kind,
       beginIndex: beginIndex,
       ratioAround: _scopeRatio,
+      tubeRatioAround: _tubeRatio,
     ));
     _scopeRatio = math.min(_scopeRatio, pixelRatio!);
+    if (kind != .neon) _tubeRatio = math.min(_tubeRatio, pixelRatio);
     _shapesToKeepApart =
-        kind.isBlur && _scopes.length == 1 && Flut5BlurParts.isUsed
+        !kind.hasBlocks && _scopes.length == 1 && Flut5BlurParts.isUsed
         ? Flut5BlurParts.mostShapes
         : 0;
-    kind.isBlur ? _blurScopeCount++ : _pixelateScopes++;
+    switch (kind) {
+      case .pixelate || .dithering:
+        _pixelateScopes++;
+      case .blur:
+        _blurScopeCount++;
+      case .neon:
+        _holdsNeon = true;
+    }
     _items.add(marker);
     _scopeCount++;
   }
@@ -2348,30 +2479,78 @@ class Flut5RenderQueue() {
     _scopes.removeLast();
     _shapesToKeepApart = 0;
     final beginIndex = scope.beginIndex;
-    if (!kind.isBlur && beginIndex != null) {
+    if (kind.hasBlocks && beginIndex != null) {
       _pixelateScopes--;
       final marker = _items[beginIndex];
       if (marker is PixelateBeginRenderItem) _inkless.remove(marker.dither);
     }
     popTransform();
-    if (beginIndex == null) return;
-    flushPending();
-    if (kind.isBlur && _scopes.isEmpty && _takeBlurApart(beginIndex)) {
+    if (beginIndex != null) {
+      flushPending();
+      switch (kind) {
+        case .pixelate || .dithering:
+          _items.add(PixelateEndRenderItem());
+        case .neon:
+          _items.add(NeonEndRenderItem());
+        case .blur:
+          final isApart = _closeBlur(
+            _items,
+            beginIndex,
+            _scopes.isEmpty ? () => _scaleBefore(beginIndex) : null,
+          );
+          if (isApart) {
+            _scopeCount--;
+            _blurScopeCount--;
+          }
+      }
       _scopeRatio = scope.ratioAround;
-      return;
+      _tubeRatio = scope.tubeRatioAround;
     }
-    if (kind.isBlur && BlurRenderItem.boundLayers) {
-      final beginItem = _items[beginIndex];
-      if (beginItem is BlurBeginRenderItem) {
-        final result = _blurScopeContentBounds(beginIndex);
-        beginItem.emptyScope = result.empty;
-        beginItem.contentBounds = result.bounds;
-        beginItem.holdsSharpImage = _holdsSharpImage(beginIndex);
-        beginItem.smallestOfFew = _smallestOfFew(beginIndex);
+    if (kind == .neon) _noteNeonEnded();
+  }
+
+  /// How much larger the items make everything from [index] on, or `null` if
+  /// that isn't the same in every direction.
+  double? _scaleBefore(int index) =>
+      _canvasLinear ? Flut5BlurParts.scaleBefore(_items, index) : 1;
+
+  /// Ends the blur scope that begins at [beginIndex] of [items] and holds
+  /// everything after that. If it lies in no other, [scaleAround] is how much
+  /// larger what comes before makes it. Then it may do without a layer: returns
+  /// whether that is so, and there is no scope any more.
+  bool _closeBlur(
+    List<Flut5RenderItem> items,
+    int beginIndex,
+    double? Function()? scaleAround,
+  ) {
+    final marker = items[beginIndex] as BlurBeginRenderItem;
+    if (scaleAround != null) {
+      final parts = Flut5BlurParts.of(
+        items,
+        beginIndex + 1,
+        sigma: marker.sigma,
+        pixelRatio: pixelRatio,
+        scaleAround: scaleAround,
+        layerPaint: marker.layerPaint,
+        numbers: _figureNumbers,
+      );
+      if (parts != null) {
+        items
+          ..length = beginIndex
+          ..addAll(parts);
+        return true;
       }
     }
-    _items.add(kind.isBlur ? BlurEndRenderItem() : PixelateEndRenderItem());
-    _scopeRatio = scope.ratioAround;
+    if (BlurRenderItem.boundLayers) {
+      final result = _blurScopeContentBounds(items, beginIndex);
+      marker
+        ..emptyScope = result.empty
+        ..contentBounds = result.bounds
+        ..holdsSharpImage = _holdsSharpImage(items, beginIndex)
+        ..smallestOfFew = _smallestOfFew(items, beginIndex);
+    }
+    items.add(BlurEndRenderItem());
+    return false;
   }
 
   /// How many of the next shapes are drawn alone because they are the first in a
@@ -2384,44 +2563,21 @@ class Flut5RenderQueue() {
     return true;
   }
 
-  /// Blurs what the scope at [beginIndex] holds without a layer, if that looks
-  /// the same. Returns whether it does.
-  bool _takeBlurApart(int beginIndex) {
-    final marker = _items[beginIndex];
-    if (marker is! BlurBeginRenderItem) return false;
-    final parts = Flut5BlurParts.of(
-      _items,
-      beginIndex + 1,
-      sigma: marker.sigma,
-      pixelRatio: pixelRatio,
-      mayBeScaled: _canvasLinear,
-      layerPaint: marker.layerPaint,
-      numbers: _figureNumbers,
-    );
-    if (parts == null) return false;
-    _items
-      ..removeRange(beginIndex, _items.length)
-      ..addAll(parts);
-    _scopeCount--;
-    _blurScopeCount--;
-    return true;
-  }
-
-  /// Whether the scope at [beginIndex] holds one of
+  /// Whether the scope at [beginIndex] of [items] holds one of
   /// [Flut5RenderItem.isFromSharpImage].
-  bool _holdsSharpImage(int beginIndex) {
-    for (var i = beginIndex + 1; i < _items.length; i++) {
-      if (_items[i].isFromSharpImage) return true;
+  bool _holdsSharpImage(List<Flut5RenderItem> items, int beginIndex) {
+    for (var i = beginIndex + 1; i < items.length; i++) {
+      if (items[i].isFromSharpImage) return true;
     }
     return false;
   }
 
-  /// How small the smallest mark is in the scope at [beginIndex] if there are
+  /// How small the smallest mark is in the scope at [beginIndex] of [items] if there are
   /// only a few shapes in it. `0` if there are more.
-  double _smallestOfFew(int beginIndex) {
+  double _smallestOfFew(List<Flut5RenderItem> items, int beginIndex) {
     var count = 0, smallest = double.infinity;
-    for (var i = beginIndex + 1; i < _items.length; i++) {
-      final item = _items[i];
+    for (var i = beginIndex + 1; i < items.length; i++) {
+      final item = items[i];
       switch (item) {
         case MarksRenderItem():
           count += item.count;
@@ -2453,27 +2609,26 @@ class Flut5RenderQueue() {
 
   static const int _fewShapes = 64;
 
-  /// Paint bounds of everything inside the blur scope at [beginIndex], in the
+  /// Paint bounds of everything inside the blur scope at [beginIndex] of [items], in the
   /// scope's entry coordinates, or `(bounds: null, empty: false)` if any child
   /// has unknown/unbounded extent (backgrounds, nested scopes, or items without
   /// bounds). Distinguishes an empty scope from a zero-area hairline whose
   /// stroke/AA/blur still paints.
-  ({Rect? bounds, bool empty}) _blurScopeContentBounds(int beginIndex) {
+  ({Rect? bounds, bool empty}) _blurScopeContentBounds(
+    List<Flut5RenderItem> items,
+    int beginIndex,
+  ) {
     final stack = <Matrix4>[];
     Matrix4? current;
     Rect? painted;
-    for (var i = beginIndex + 1; i < _items.length; i++) {
-      final item = _items[i];
+    for (var i = beginIndex + 1; i < items.length; i++) {
+      final item = items[i];
       if (item is TransformRenderItem) {
         current = _appliedTo(current, item, stack);
         continue;
       }
       if (item is ClipRenderItem) continue;
-      if (item is BackgroundRenderItem ||
-          item is BlurBeginRenderItem ||
-          item is BlurEndRenderItem ||
-          item is PixelateBeginRenderItem ||
-          item is PixelateEndRenderItem) {
+      if (item is BackgroundRenderItem || item is ScopeMarkerRenderItem) {
         return (bounds: null, empty: false);
       }
       final bounds = flut5PaintBounds(item, 0);
@@ -2653,13 +2808,14 @@ class Flut5RenderQueue() {
   /// How far a point of [paint] reaches from its centre, with the clearance
   /// two points need to count as apart: half its width if it is round, and
   /// as far as its corners if it is not.
-  static double _pointPad(Paint paint) =>
+  double _pointPad(Paint paint) =>
       _apartClearance +
-      paint.strokeWidth *
+      (paint.strokeWidth + _neonSpread) *
           (paint.strokeCap == StrokeCap.round ? 0.5 : 0.5 * math.sqrt2);
 
-  static double _linePad(Paint stroke) =>
-      _apartClearance + flut5StrokeReach(stroke, stroke.strokeWidth);
+  double _linePad(Paint stroke) =>
+      _apartClearance +
+      flut5StrokeReach(stroke, stroke.strokeWidth + _neonSpread);
 
   /// Append a point to the auto-batch buffer. Consecutive calls with the same
   /// [paint] reference coalesce; a change in paint identity parks the open
@@ -3217,11 +3373,10 @@ class Flut5RenderQueue() {
         _addCircleToFillRun(cx, cy, radius, fill!)) {
       return;
     }
-    _prepareGeometry(
-      fill,
-      stroke,
-      alone: _drawnAlone(fill, stroke, circle: true),
-    );
+    final alone =
+        _drawnAlone(fill, stroke, circle: true) ||
+        _hasFullLight(radius, stroke);
+    _prepareGeometry(fill, stroke, alone: alone);
     if (_foldHasLinear) {
       if (fill == null && stroke == null) return;
       final px = _foldX(cx, cy);
@@ -3265,7 +3420,7 @@ class Flut5RenderQueue() {
       );
       return;
     }
-    if (_drawnAlone(fill, stroke, circle: true)) {
+    if (alone) {
       final masked = _maskBlurredFill(fill, stroke);
       _addItem(
         CircleRenderItem(
@@ -3386,9 +3541,7 @@ class Flut5RenderQueue() {
     final oriented = sweepAngle >= 0 && rect.width >= 0 && rect.height >= 0;
     // Blurred it goes as a path, for what stands in for that. Not beyond a full
     // turn though, where a path starts over and an arc stays a full oval.
-    if (stroke == null &&
-        sweepAngle.abs() < 2 * math.pi &&
-        _softens(fill)) {
+    if (stroke == null && sweepAngle.abs() < 2 * math.pi && _softens(fill)) {
       final path = _takeBatchPath();
       _addArcTo(path, rect, startAngle, sweepAngle, useCenter);
       appendShapePath(path, fill, null, oriented: oriented);
@@ -3437,13 +3590,7 @@ class Flut5RenderQueue() {
       rect = rect.shift(Offset(_foldDx, _foldDy));
     }
     if (_clipRecordingPath != null) {
-      _addArcTo(
-        _clipRecordingPath!,
-        rect,
-        startAngle,
-        sweepAngle,
-        useCenter,
-      );
+      _addArcTo(_clipRecordingPath!, rect, startAngle, sweepAngle, useCenter);
       return;
     }
     if (fill == null && stroke == null) return;
@@ -5116,7 +5263,7 @@ class Flut5RenderQueue() {
       }
       // A clip inside only takes more away.
       if (item is ClipRenderItem) continue;
-      final box = flut5PaintBounds(item, 1);
+      final box = flut5PaintBounds(item, 1 + _neonSpread * math.sqrt1_2);
       if (box == null) return false;
       final placed = current == null
           ? box
@@ -5135,11 +5282,15 @@ class Flut5RenderQueue() {
   /// — a rect in the coordinates active at [startIndex], the content's clip.
   /// Call it with nothing pending. Text batches are filtered entry by entry.
   ///
-  /// Items are kept when their extent isn't known, inside blur and pixelate
-  /// scopes (whose content spreads), and when they aren't draws at all.
+  /// Items are kept when their extent isn't known, inside blur, pixelate and
+  /// neon scopes (whose content spreads), and when they aren't draws at all.
   void cullOutside(int startIndex, Rect viewport) {
     final items = _items;
-    final paddedViewport = viewport.inflate(_cullPad);
+    // In a neon group what is drawn is wider than it is here. The spread is on
+    // both sides, and reaches further at the corners of a rect.
+    final paddedViewport = viewport.inflate(
+      _cullPad + _neonSpread * math.sqrt1_2,
+    );
     final stack = <Matrix4>[];
     final pushStarts = <int>[];
     final pushHasContent = <bool>[];
@@ -5170,14 +5321,11 @@ class Flut5RenderQueue() {
             }
           }
         }
-      } else if (item is PixelateBeginRenderItem ||
-          item is BlurBeginRenderItem) {
-        if (scopeDepth == 0 && pushHasContent.isNotEmpty) {
+      } else if (item is ScopeMarkerRenderItem) {
+        if (item.begins && scopeDepth == 0 && pushHasContent.isNotEmpty) {
           pushHasContent[pushHasContent.length - 1] = true;
         }
-        scopeDepth++;
-      } else if (item is PixelateEndRenderItem || item is BlurEndRenderItem) {
-        scopeDepth--;
+        scopeDepth += item.begins ? 1 : -1;
       } else if (scopeDepth == 0 &&
           item is! ClipRenderItem &&
           item is! BackgroundRenderItem) {
@@ -5621,6 +5769,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    _replaceNeon();
     if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes, isOpaque: isOpaque);
@@ -5697,6 +5846,7 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    _replaceNeon();
     if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes);
@@ -5822,6 +5972,7 @@ class Flut5RenderQueue() {
     final joinsTrail = !lastBackgroundIsOpaqueFullCanvas;
     _blurNumbers.noteFrameEnded(joinsTrail: joinsTrail);
     _figureNumbers.noteFrameEnded(joinsTrail: joinsTrail);
+    _neonInks.noteFrameEnded();
     if (Flut5ShapeMesh.isUsed) _meshReplay.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
       for (final image in _heldImages) {
@@ -5833,6 +5984,7 @@ class Flut5RenderQueue() {
     _pointCount = 0;
     _pointBoxFiledCount = 0;
     _marks.clear();
+    _marksArePoints = false;
     _lastFillArgb = -1;
     _isFrameForMarks = null;
     _clipsSeen = 0;
@@ -5922,8 +6074,17 @@ class Flut5RenderQueue() {
     _lastBackground = null;
     _hasOpaqueFullCanvasBg = false;
     _scopes.clear();
+    _holdsNeon = false;
+    if (_neonGroups > 0) {
+      // An error in draw() kept the groups from being closed.
+      _neonGroups = 1;
+      _neonSpreadsAround.length = 1;
+      _noteNeonEnded();
+      _items.clear();
+    }
     _inkless.clear();
     _scopeRatio = double.infinity;
+    _tubeRatio = double.infinity;
     _pixelateScopes = 0;
     _scopeCount = 0;
     _blurScopeCount = 0;
@@ -5984,13 +6145,20 @@ class Flut5RenderQueue() {
   Paint? _apartFill;
   Paint? _apartStroke;
   bool _apartResult = false;
-  double _bluntPad = 0;
-  double _sharpPad = 0;
+  double _bluntPad = _apartClearance;
+  double _sharpPad = _apartClearance;
   double _tipReach = 0;
 
   /// How far around the box of the shape or line being added others have to
   /// stay clear of it.
   double _shapePad = 0;
+
+  void _forgetClearance() {
+    _apartFill = _apartStroke = null;
+    _apartResult = false;
+    _bluntPad = _sharpPad = _apartClearance;
+    _tipReach = 0;
+  }
 
   /// True when shapes painted with [fill]/[stroke] may only share a batch
   /// with shapes they keep clear of — a translucent paint, which blends
@@ -6008,7 +6176,7 @@ class Flut5RenderQueue() {
           (stroke != null && stroke.color.a != 1.0);
       var blunt = 0.0, sharp = 0.0, width = 0.0;
       if (stroke != null) {
-        width = stroke.strokeWidth;
+        width = stroke.strokeWidth + _neonSpread;
         blunt = flut5StrokeReach(stroke, width);
         sharp = flut5StrokeReach(stroke, width, sharp: true);
       }
@@ -6126,6 +6294,7 @@ class Flut5RenderQueue() {
           stroke,
           bounds,
           plain && reorders,
+          sharp,
         );
         if (olderBatch != null) return olderBatch;
         split = false;
@@ -6147,6 +6316,7 @@ class Flut5RenderQueue() {
       if (split) _flushShapes();
     }
     if (_pendingShapePath == null) {
+      _pendingHasSharpCorners = false;
       _pendingShapeTracked = !plain;
       _pendingMergesExactly = mergesExactly;
       // The first open batch needs no boxes; a later one needs every one.
@@ -6162,6 +6332,7 @@ class Flut5RenderQueue() {
       if (!mergesExactly) _pendingMergesExactly = false;
       if (!reorders) _newestStaysOpen = false;
     }
+    _pendingHasSharpCorners |= sharp;
     if (_pendingShapeTracked) {
       // The tips of this outline may reach further into a later shape than
       // that one's own outline covers them.
@@ -6590,6 +6761,7 @@ class Flut5RenderQueue() {
   /// their order ([_mayReorderShapes]).
   bool get _fillRunMayJoinPointBatches =>
       _circlesAsPoints &&
+      _neonGroups == 0 &&
       _fillRun.holdsOnlyLooseCirclesOfOneRadius &&
       _pendingShapePath == null &&
       !_placesFills &&
@@ -6755,6 +6927,7 @@ class Flut5RenderQueue() {
   /// take: as [_fillRunMayJoinPointBatches] for circles.
   bool get _fillRunMayJoinLineBatches =>
       debugRectsJoinLines != false &&
+      _neonGroups == 0 &&
       _fillRun.holdsOnlyLooseUprightRects &&
       _pendingShapePath == null &&
       !_placesFills &&
@@ -7027,6 +7200,7 @@ class Flut5RenderQueue() {
       stroke,
       shadow: shadow,
       soft: Flut5SoftFill.asIs,
+      hasSharpCorners: false,
     );
   }
 
@@ -7143,6 +7317,7 @@ class Flut5RenderQueue() {
     Paint? stroke,
     Rect? bounds,
     bool reorders,
+    bool sharp,
   ) {
     if (_restingPaintChanges > 0) {
       _restingPaintChanges--;
@@ -7180,6 +7355,7 @@ class Flut5RenderQueue() {
           _laterShapeBoxes.add(left, top, right, bottom, batch: older);
         }
         _fruitlessOpenings = 0;
+        batch.hasSharpCorners |= sharp;
         return batch.path;
       }
     }
@@ -7204,6 +7380,7 @@ class Flut5RenderQueue() {
         _pendingShapePath!,
         _pendingShapeFill,
         _pendingShapeStroke,
+        hasSharpCorners: _pendingHasSharpCorners,
       ),
     );
     _pendingShapePath = null;
@@ -7365,6 +7542,7 @@ class Flut5RenderQueue() {
           _pendingShapeStroke,
           shadow: _pendingShapeShadow,
           soft: _pendingShapeShadow == null ? null : _pendingSoft,
+          hasSharpCorners: _pendingHasSharpCorners,
         ),
       );
     }
@@ -7843,7 +8021,9 @@ class _TransformedImageRenderItem(
 enum _ScopeKind(final String title) {
   pixelate('Pixelate'),
   dithering('Dithering'),
-  blur('Blur');
+  blur('Blur'),
+  neon('Neon');
 
-  bool get isBlur => this == blur;
+  /// Whether the pixels in it are larger.
+  bool get hasBlocks => this == pixelate || this == dithering;
 }

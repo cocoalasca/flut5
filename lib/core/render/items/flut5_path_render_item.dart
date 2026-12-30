@@ -19,6 +19,10 @@ class PathRenderItem(
   /// The corners as `x, y` pairs, if [path] is a single closed polygon and a
   /// [Flut5ShapeMesh] could take it.
   final Float32List? corners,
+
+  /// Whether there may be corners under 90 degrees in it, whose outline reaches
+  /// far out.
+  var bool hasSharpCorners = true,
 }) extends ShapeRenderItem {
   /// Memoized — the path is immutable once queued, and bounds may be read
   /// repeatedly (e.g. overlapping `contentBoundsFrom` walks).
@@ -50,6 +54,7 @@ class PathRenderItem(
     shadow: shadow,
     soft: soft,
     fillBlur: fillBlur,
+    hasSharpCorners: hasSharpCorners,
   );
 
   /// The canvas goes from corner to corner, too.
@@ -60,6 +65,18 @@ class PathRenderItem(
         ? Flut5ShapeMesh.callsFor(path.pointCount)
         : 1;
   }
+
+  @override
+  PathRenderItem repainted(Paint? fill, Paint? stroke) => PathRenderItem(
+    path,
+    fill,
+    stroke,
+    shadow: fill == null ? null : shadow,
+    soft: soft,
+    fillBlur: fillBlur,
+    corners: corners,
+    hasSharpCorners: hasSharpCorners,
+  );
 
   @override
   void draw(Canvas canvas, Paint paint) =>

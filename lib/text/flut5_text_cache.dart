@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'flut5_expiring_cache.dart';
 import 'flut5_glyph_tint.dart';
+import 'flut5_letter_pass.dart';
 import 'flut5_text_shaping.dart';
 
 import '../core/flut5_console.dart';
@@ -112,8 +113,13 @@ class Flut5TextLine._(
 /// subpixel phase. A raster found here still has to be in the cache.
 final class _LineRasters(
   int glyphCount,
+  final int _pass,
   final double _strokeWidth,
   final double _rasterScale,
+
+  /// Those of another outline that the line was drawn with before this one was
+  /// new.
+  final _LineRasters? _older,
 ) {
   final List<Flut5CachedText?> _rasters = List.filled(
     glyphCount * Flut5TextCache.subpixelPhases,
@@ -189,8 +195,8 @@ class Flut5CachedText._(
   required final double _rasterLeft,
   required final double _rasterTop,
 
-  /// Draws the text, until the image is made.
-  required var TextPainter? _painter,
+  /// Draw the text one over the other, until the image is made.
+  required final List<TextPainter> _painters,
 
   /// Whether to cut the text off at the edges of its box.
   required final bool _clipsToBox,
@@ -265,13 +271,17 @@ class Flut5CachedText._(
       _rasterLeft + subpixelPhase / (phases * pixelsPerUnit),
       _rasterTop,
     );
-    _painter!.paint(canvas, pen);
+    for (final painter in _painters) {
+      painter.paint(canvas, pen);
+    }
   }
 
   @override
   void _finishDrawing() {
-    _painter?.dispose();
-    _painter = null;
+    for (final painter in _painters) {
+      painter.dispose();
+    }
+    _painters.clear();
   }
 
   @override
@@ -834,21 +844,38 @@ class Flut5TextCache._() {
     double strokeWidth,
     double rasterScale,
   ) {
-    final isFill = paintingStyle == 0;
-    final kept = isFill ? line._fillRasters : line._strokeRasters;
-    if (kept != null &&
-        kept._rasterScale == rasterScale &&
-        (isFill || kept._strokeWidth == strokeWidth)) {
-      return kept;
+    if (paintingStyle == 0) {
+      final kept = line._fillRasters;
+      if (kept != null && kept._rasterScale == rasterScale) return kept;
+      return line._fillRasters = _LineRasters(
+        line._glyphs.length,
+        0,
+        strokeWidth,
+        rasterScale,
+        null,
+      );
     }
-    final fresh = _LineRasters(line._glyphs.length, strokeWidth, rasterScale);
-    if (isFill) {
-      line._fillRasters = fresh;
-    } else {
-      line._strokeRasters = fresh;
+    var kept = line._strokeRasters, count = 0;
+    for (; kept != null; kept = kept._older) {
+      if (kept._strokeWidth == strokeWidth &&
+          kept._pass == paintingStyle &&
+          kept._rasterScale == rasterScale) {
+        return kept;
+      }
+      count++;
     }
-    return fresh;
+    return line._strokeRasters = _LineRasters(
+      line._glyphs.length,
+      paintingStyle,
+      strokeWidth,
+      rasterScale,
+      count < _mostOutlinesPerLine ? line._strokeRasters : null,
+    );
   }
+
+  /// A line in `beginNeon()` is drawn with three outlines in every frame: its
+  /// light, its tube and the white in that.
+  static const int _mostOutlinesPerLine = 4;
 
   @pragma('vm:prefer-inline')
   void _countUse(Flut5CachedText raster) {
@@ -966,9 +993,13 @@ class Flut5TextCache._() {
     int paintingStyle,
     double strokeWidth,
   ) {
-    final kept = paintingStyle == 0 ? line._fillRasters : line._strokeRasters;
+    var kept = paintingStyle == 0 ? line._fillRasters : line._strokeRasters;
+    while (kept != null &&
+        paintingStyle != 0 &&
+        (kept._strokeWidth != strokeWidth || kept._pass != paintingStyle)) {
+      kept = kept._older;
+    }
     if (kept == null) return null;
-    if (paintingStyle != 0 && kept._strokeWidth != strokeWidth) return null;
     final rasters = <Flut5CachedText>[];
     for (var i = 0; i < line.glyphs.length; i++) {
       Flut5CachedText? last;
@@ -1052,7 +1083,11 @@ class Flut5TextCache._() {
   ) {
     if (requestedScale > rasterScale * 1.001) return true;
     // An answer can't change until the frame ends.
-    final last = paintingStyle == 0 ? font._fillAnswer : font._strokeAnswer;
+    final last = switch (paintingStyle) {
+      Flut5LetterPass.fill => font._fillAnswer,
+      Flut5LetterPass.outline => font._strokeAnswer,
+      _ => font._coreAnswer,
+    };
     if (last._frame == _frame &&
         last._rasterScale == rasterScale &&
         last._strokeWidth == strokeWidth) {
@@ -1397,12 +1432,19 @@ class Flut5TextCache._() {
     final key = _TextCacheKey._from(_lookupKey);
 
     // Generate pure white paint for the texture snapshot
-    final paint = Paint()
-      ..color = const Color(0xFFFFFFFF)
-      ..style = paintingStyle == 0 ? PaintingStyle.fill : PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
+    final pixelsPerUnit = pixelRatio * rasterScale;
+    final paints = Flut5LetterPass.paintsOf(
+      paintingStyle,
+      Paint()
+        ..color = const Color(0xFFFFFFFF)
+        ..style = paintingStyle == 0
+            ? PaintingStyle.fill
+            : PaintingStyle.stroke,
+      strokeWidth,
+      pixelsPerUnit,
+    );
 
-    final painter = TextPainter(
+    TextPainter layOut(Paint paint) => TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(
@@ -1420,6 +1462,7 @@ class Flut5TextCache._() {
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: maxWidth ?? double.infinity);
 
+    final painter = layOut(paints.first);
     final width = maxWidth ?? painter.width;
     final height = maxHeight ?? painter.height;
 
@@ -1459,8 +1502,6 @@ class Flut5TextCache._() {
       leftPad = -inkLeft + overscan;
       drawWidth = inkRight - inkLeft + overscan * 2;
     }
-
-    final pixelsPerUnit = pixelRatio * rasterScale;
 
     // The raster reaches past the layout box for the ink that does: a
     // stroke's miter tips (up to twice its width out), and accents or
@@ -1507,7 +1548,7 @@ class Flut5TextCache._() {
       leftPad: leftPad,
       rasterLeft: rasterLeft,
       rasterTop: rasterTop,
-      painter: painter,
+      painters: [painter, for (final paint in paints.skip(1)) layOut(paint)],
       clipsToBox: clipsToBox,
       subpixelPhase: subpixelPhase,
     );

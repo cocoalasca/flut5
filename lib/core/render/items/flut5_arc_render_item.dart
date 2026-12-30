@@ -47,6 +47,18 @@ class ArcRenderItem(
   static const double _anglesPerRadian = 4096;
 
   @override
+  ArcRenderItem repainted(Paint? fill, Paint? stroke) => ArcRenderItem(
+    rect,
+    start,
+    sweepAngle,
+    useCenter,
+    fill,
+    stroke,
+    shadow: fill == null ? null : shadow,
+    fillBlur: fillBlur,
+  );
+
+  @override
   void draw(Canvas canvas, Paint paint) =>
       canvas.drawArc(rect, start, sweepAngle, useCenter, paint);
 

@@ -129,7 +129,8 @@ extension Flut5MeshContours on Flut5ShapeMesh {
     final wide = 2 * half * _scale + 0.5;
     final high = Flut5ShapeMesh._high(wide);
     final edge = Flut5ShapeMesh._high(-0.5);
-    _reserve(4 * pieces + 4);
+    // Each piece near an end takes four corners more.
+    _reserve(6 * pieces + 4);
     _startStrip();
     var beforeX = 0.0, beforeY = 0.0;
     var wasNearEnd = false;
@@ -277,9 +278,10 @@ extension Flut5MeshContours on Flut5ShapeMesh {
       // A line or a dot has nothing inside.
       return contour.count < 3;
     }
+    // The try alone writes over the shape that was traced last.
+    _traced = null;
     if (contour.count <= Flut5ShapeMesh._mostContourPoints &&
         contour.traceConvex(_contour)) {
-      _traced = null;
       _contourLength = contour.count;
       if (_addArea(_lastFillColor)) return true;
     }

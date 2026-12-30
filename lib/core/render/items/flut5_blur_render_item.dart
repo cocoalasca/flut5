@@ -95,7 +95,13 @@ class BlurRenderItem(
     if (numbers == null || !_isSimple(mode)) return false;
     final figure = this.figure;
     if (figure != null) {
-      return figure.draw(canvas, numbers, sigma: sigma, mode: mode);
+      return figure.draw(
+        canvas,
+        numbers,
+        sigma: sigma,
+        mode: mode,
+        opacity: layerPaint.color.a,
+      );
     }
     final Flut5BlurredShape? shape;
     final Paint? fill, stroke;

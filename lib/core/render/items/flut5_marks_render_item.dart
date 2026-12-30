@@ -4,6 +4,7 @@ import 'dart:ui' show PointMode;
 
 import 'package:flutter/widgets.dart';
 
+import '../flut5_light.dart';
 import '../flut5_mark_list.dart';
 import '../flut5_render_item.dart';
 import '../flut5_shape_mesh.dart';
@@ -16,6 +17,14 @@ class MarksRenderItem(
   required final int firstWord,
   required final int wordEnd,
   required final int firstNumber,
+
+  /// Whether its dots are points, which are drawn with the stroke. Only known in
+  /// a `beginNeon()` group. There an item holds no other marks then.
+  final bool holdsPoints = false,
+
+  /// Whether they only add light, see [Flut5Light]. The [mode] is
+  /// [BlendMode.plus] then.
+  final bool isLight = false,
 }) extends Flut5RenderItem {
   @override
   late final Rect? bounds = _bounds();
@@ -125,7 +134,15 @@ class MarksRenderItem(
     var at = firstNumber;
     for (var word = firstWord; word < wordEnd; word += 2) {
       final kind = words[word];
-      final color = Color(words[word + 1] & 0xFFFFFFFF);
+      var color = Color(words[word + 1] & 0xFFFFFFFF);
+      if (isLight) {
+        final isLit = word > firstWord && words[word - 1] == words[word + 1];
+        if (!isLit) {
+          Flut5Light.shineLike(fill, words[word + 1]);
+          stroke.shader = fill.shader;
+        }
+        color = const Color(0xFF000000);
+      }
       final a = numbers[at], b = numbers[at + 1], c = numbers[at + 2];
       switch (kind) {
         case Flut5MarkList.dot:
@@ -211,6 +228,13 @@ class MarksRenderItem(
   }
 
   @override
-  int addToMesh(Flut5ShapeMesh mesh) =>
-      mesh.addMarks(words, numbers, mode, firstWord, wordEnd, firstNumber);
+  int addToMesh(Flut5ShapeMesh mesh) => mesh.addMarks(
+    words,
+    numbers,
+    mode,
+    firstWord,
+    wordEnd,
+    firstNumber,
+    isLight: isLight,
+  );
 }

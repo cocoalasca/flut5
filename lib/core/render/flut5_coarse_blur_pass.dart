@@ -113,6 +113,7 @@ class Flut5CoarseBlurPass._(
     drawInLayer(
       picture,
       Paint()
+        ..color = _scope.layerPaint.color
         ..blendMode = _scope.layerPaint.blendMode
         ..imageFilter = Flut5ScopePass.filterFor((
           sigma,

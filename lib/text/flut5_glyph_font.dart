@@ -84,6 +84,7 @@ final class Flut5GlyphFont._(
   double _rasterScale = 1;
   final _NativeAnswer _fillAnswer = _NativeAnswer();
   final _NativeAnswer _strokeAnswer = _NativeAnswer();
+  final _NativeAnswer _coreAnswer = _NativeAnswer();
 
   /// The style for a text painter, with what the text adds to the font.
   TextStyle textStyle({
@@ -180,6 +181,7 @@ final class Flut5GlyphFont._(
     _scaledFrame = -1;
     _fillAnswer._frame = -1;
     _strokeAnswer._frame = -1;
+    _coreAnswer._frame = -1;
     _characterLayouts = null;
     _layouts = null;
     _splitLayouts = null;

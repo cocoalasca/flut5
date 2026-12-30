@@ -30,6 +30,9 @@ class Flut5BlurredFigure() {
   static const int _size = 12;
   static const int _first = 4;
 
+  /// Where its light starts among those.
+  static const int _firstOfLight = 8;
+
   int _count = 0;
 
   /// What it covers without the blur.
@@ -60,10 +63,12 @@ class Flut5BlurredFigure() {
     double sigma,
     BlendMode mode,
     double pixels,
+    double opacity,
   ) {
     final shape = only.shape, middle = Offset(shape.x, shape.y);
+    final color = only.fill.color;
     final paint = Paint()
-      ..color = only.fill.color
+      ..color = color.withValues(alpha: color.a * opacity)
       ..blendMode = mode
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma);
     shape.isCircle
@@ -130,7 +135,8 @@ class Flut5BlurredFigure() {
   }
 
   /// Draws it on [canvas], blurred by [sigma] and blended in [mode]. Returns
-  /// whether that is possible: if not, nothing is drawn.
+  /// whether that is possible: if not, nothing is drawn. All of it is faded by
+  /// [opacity], as a layer would do it.
   ///
   /// The numbers for the shader come from [numbers].
   bool draw(
@@ -138,12 +144,13 @@ class Flut5BlurredFigure() {
     Flut5BlurNumbers numbers, {
     required double sigma,
     required BlendMode mode,
+    double opacity = 1,
   }) {
     final pixels = Flut5GlyphGrid.evenPixelsPerUnit(canvas);
     final reach = box.inflate(3 * sigma);
     if (pixels == null || !reach.isFinite) return false;
     if (_easy case final only?) {
-      _drawEasy(canvas, only, sigma, mode, pixels);
+      _drawEasy(canvas, only, sigma, mode, pixels, opacity);
       return true;
     }
     final shader = numbers.take();
@@ -152,7 +159,8 @@ class Flut5BlurredFigure() {
     final solids = _solids;
     shader.setFloat(3, solids.length / _size);
     for (var i = 0; i < solids.length; i++) {
-      shader.setFloat(_first + i, solids[i]);
+      final isLight = i % _size >= _firstOfLight;
+      shader.setFloat(_first + i, isLight ? solids[i] * opacity : solids[i]);
     }
     canvas.drawRect(
       reach,

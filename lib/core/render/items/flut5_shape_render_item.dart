@@ -24,6 +24,9 @@ abstract class ShapeRenderItem(
   /// How much [fillPaint] blurs the fill by itself.
   final double fillBlur = 0,
 }) extends Flut5RenderItem {
+  /// The same shape with other paints. Only what is filled has a shadow then.
+  ShapeRenderItem repainted(Paint? fill, Paint? stroke);
+
   /// Draws the shape with [paint], filled or as an outline.
   void draw(Canvas canvas, Paint paint);
 

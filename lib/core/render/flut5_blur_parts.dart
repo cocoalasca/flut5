@@ -38,13 +38,14 @@ class Flut5BlurParts._(final double _sigma) {
   ///
   /// [layerPaint] is that of the layer, for a canvas where the shader can't draw.
   /// [pixelRatio] is how many pixels there are in a unit of the sketch, and
-  /// [mayBeScaled] whether what comes before [first] may change that.
+  /// [scaleAround] tells how much larger what comes before [first] makes
+  /// everything, `null` if that isn't the same in every direction.
   static List<Flut5RenderItem>? of(
     List<Flut5RenderItem> items,
     int first, {
     required double sigma,
     required double pixelRatio,
-    required bool mayBeScaled,
+    required double? Function() scaleAround,
     required Paint layerPaint,
     required Flut5BlurNumbers numbers,
   }) {
@@ -54,14 +55,14 @@ class Flut5BlurParts._(final double _sigma) {
     for (var at = first; at < items.length; at++) {
       if (!parts._add(items[at])) return null;
     }
-    final scale = mayBeScaled ? _scaleBefore(items, first) : 1.0;
+    final scale = scaleAround();
     if (scale == null) return null;
     return parts._drawnWith(layerPaint, numbers, pixelRatio * scale);
   }
 
   /// How much larger [items] make everything from [first] on, or `null` if that
   /// isn't the same in every direction.
-  static double? _scaleBefore(List<Flut5RenderItem> items, int first) {
+  static double? scaleBefore(List<Flut5RenderItem> items, int first) {
     var now = Flut5Placement.none;
     final saved = <Flut5Placement>[];
     for (var at = 0; at < first; at++) {
@@ -177,8 +178,22 @@ class Flut5BlurParts._(final double _sigma) {
   bool _addShape(ShapeRenderItem item) {
     final shape = item.blurredShape, stroke = item.strokePaint;
     return shape != null &&
-        (stroke == null || Flut5BlurredShape.canOutline(stroke)) &&
+        (stroke == null || _canOutline(item, stroke)) &&
         _addPart(item, shape, fill: item.fillPaint, stroke: stroke);
+  }
+
+  /// The shader has the outline of an ellipse as wide everywhere as it is along
+  /// the flat sides. The ends of a flat one bend too sharply for that.
+  bool _canOutline(ShapeRenderItem item, Paint stroke) {
+    if (!Flut5BlurredShape.canOutline(stroke)) return false;
+    if (item is! EllipseRenderItem) return true;
+    final radiusX = item.rect.width.abs() / 2;
+    final radiusY = item.rect.height.abs() / 2;
+    if (radiusX == radiusY) return true;
+    final short = math.min(radiusX, radiusY), long = math.max(radiusX, radiusY);
+    final scale = _now.evenScale;
+    return scale != null &&
+        short * short / long >= stroke.strokeWidth / 2 + _sigma / scale;
   }
 
   /// All a line has is what its stroke covers.

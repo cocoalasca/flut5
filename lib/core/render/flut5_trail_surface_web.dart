@@ -414,10 +414,14 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
   /// among those of the next.
   int _lastWith(Flut5ShapeMesh frame, int index) {
     var last = index;
-    if (!_mixesModes || !_format.endsAtWhite) return last;
+    if (!_mixesModes || !_format.endsAtWhite || frame.partAt(index).isLight) {
+      return last;
+    }
     while (last + 1 < frame.partCount) {
       final next = frame.partAt(last + 1);
-      if (next.isClosed || !next.images.startsWith(frame.partAt(last).images)) {
+      if (next.isClosed ||
+          next.isLight ||
+          !next.images.startsWith(frame.partAt(last).images)) {
         break;
       }
       last++;
@@ -477,7 +481,7 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
       _gl.blendFunc(_Gl.ONE, _Gl.ONE_MINUS_SRC1_COLOR);
     } else {
       program = hasImages ? _shapesAndSprites : _shapes;
-      _blend(part.mode);
+      _blend(part.mode, isLight: part.isLight);
     }
     _bindImages(part);
     // Made when first used, which binds something else.
@@ -512,7 +516,14 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
     _clampAfter(part.mode);
   }
 
-  void _blend(ui.BlendMode mode) => switch (mode) {
+  void _blend(ui.BlendMode mode, {bool isLight = false}) => switch (mode) {
+    // What is there gets brighter, but covers no more.
+    _ when isLight => _gl.blendFuncSeparate(
+      _Gl.ONE,
+      _Gl.ONE,
+      _Gl.ZERO,
+      _Gl.ONE,
+    ),
     ui.BlendMode.plus => _gl.blendFunc(_Gl.ONE, _Gl.ONE),
     ui.BlendMode.screen => _gl.blendFunc(_Gl.ONE, _Gl.ONE_MINUS_SRC_COLOR),
     // On an opaque trail.
@@ -845,6 +856,7 @@ extension type _Gl(JSObject _) implements JSObject {
   // ignore_for_file: constant_identifier_names
   static const int TRIANGLES = 0x0004;
   static const int TRIANGLE_STRIP = 0x0005;
+  static const int ZERO = 0;
   static const int ONE = 1;
   static const int ONE_MINUS_SRC_COLOR = 0x0301;
   static const int ONE_MINUS_SRC_ALPHA = 0x0303;
@@ -896,6 +908,12 @@ extension type _Gl(JSObject _) implements JSObject {
   external void clearColor(num red, num green, num blue, num alpha);
   external void clear(int what);
   external void blendFunc(int source, int target);
+  external void blendFuncSeparate(
+    int source,
+    int target,
+    int sourceAlpha,
+    int targetAlpha,
+  );
   external void blendEquation(int mode);
 
   external _Texture createTexture();

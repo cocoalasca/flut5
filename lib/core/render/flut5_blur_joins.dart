@@ -54,15 +54,17 @@ class Flut5BlurJoins._(
   static const int _mostBetween = 48;
   static const int _mostMarks = 256;
 
+  /// The same for items that lie where others did already.
+  static const int _mostPassed = 512;
+  int _passed = 0;
+
   /// The scopes that others joined, in order.
   final List<_JoinedScope> _joined = [];
 
-  /// The scope that the next ones may join.
-  _JoinedScope? _open;
-
-  /// What was drawn since then outside of the scopes that joined, each in the
-  /// coordinates of the canvas.
-  final List<Rect> _between = [];
+  /// The scopes that the next ones may join, in order. Neon groups take turns
+  /// between two blurs, so there is one for each.
+  final List<_JoinedScope> _open = [];
+  static const int _mostOpen = 2;
 
   Flut5Placement _now = Flut5Placement.none;
   final List<Flut5Placement> _saved = [];
@@ -78,12 +80,12 @@ class Flut5BlurJoins._(
       } else if (item is BlurBeginRenderItem) {
         at = _passScope(item, at);
       } else if (item is ClipRenderItem) {
-        _open = null;
+        _open.clear();
         _clipDepths.add(_saved.length);
       } else if (item is ScopeMarkerRenderItem) {
-        _open = null;
+        _open.clear();
         at = _endOf(at);
-      } else if (_open != null) {
+      } else if (_open.isNotEmpty) {
         _passItem(item);
       }
     }
@@ -94,32 +96,36 @@ class Flut5BlurJoins._(
     // What is clipped no longer may not join what was, nor the other way round.
     while (_clipDepths.isNotEmpty && _saved.length < _clipDepths.last) {
       _clipDepths.removeLast();
-      _open = null;
+      _open.clear();
     }
   }
 
   void _passItem(Flut5RenderItem item) {
-    final isLong = item is MarksRenderItem && item.count > _mostMarks;
+    final isLong =
+        ++_passed > _mostPassed ||
+        item is MarksRenderItem && item.count > _mostMarks;
     final box = isLong || item is BackgroundRenderItem
         ? null
         : flut5PaintBounds(item, 1);
-    if (box == null || _between.length == _mostBetween) {
-      _open = null;
-    } else {
-      _between.add(_now.boxOf(box));
+    if (box == null) {
+      _open.clear();
+      return;
     }
+    final placed = _now.boxOf(box);
+    _open.removeWhere((open) => !open.notePassed(placed, _mostBetween));
   }
 
   /// Joins the scope of [marker] at [begin] or has the next ones join it.
   /// Returns where it ends.
   int _passScope(BlurBeginRenderItem marker, int begin) {
+    _passed = 0;
     final end = _endOf(begin), content = marker.contentBounds;
     if (marker.emptyScope) return end;
     final halo = content == null
         ? Rect.largest
         : _now.boxOf(content.inflate(_reach * marker.sigma));
     if (!halo.isFinite || content == null || _holdsScope(begin, end)) {
-      _open = null;
+      _open.clear();
       return end;
     }
     final scope = _Scope(
@@ -130,13 +136,19 @@ class Flut5BlurJoins._(
       halo,
       _pixelsIn(halo, marker.sigma),
     );
-    if (_open case final open? when open.takes(scope) && _isClear(halo)) {
+    final at = _open.indexWhere((open) => open.takes(scope));
+    if (at >= 0) {
+      final open = _open[at];
       if (open.others.isEmpty) _joined.add(open);
       open.add(scope);
-    } else {
-      _open = _JoinedScope(scope);
-      _between.clear();
+      // It is drawn where that one is now. What joins an earlier one passes it.
+      _noteScopePassed(halo, at);
+      return end;
     }
+    _open.removeWhere((open) => open.first.marker.sigma == marker.sigma);
+    if (_open.length == _mostOpen) _open.removeAt(0);
+    _noteScopePassed(halo, _open.length);
+    _open.add(_JoinedScope(scope));
     return end;
   }
 
@@ -152,11 +164,11 @@ class Flut5BlurJoins._(
     return box.width * box.height * perUnit * perUnit;
   }
 
-  bool _isClear(Rect halo) {
-    for (final box in _between) {
-      if (box.overlaps(halo)) return false;
+  /// Tells the first [count] open scopes that one was drawn after them.
+  void _noteScopePassed(Rect halo, int count) {
+    for (var at = count - 1; at >= 0; at--) {
+      if (!_open[at].notePassed(halo, _mostBetween)) _open.removeAt(at);
     }
-    return true;
   }
 
   /// The index of the marker that ends the scope which begins at [begin].
@@ -256,6 +268,27 @@ class _Scope(
 /// A scope and those that join it.
 class _JoinedScope(final _Scope first) {
   final List<_Scope> others = [];
+
+  /// What was drawn since the first outside of those that joined it, each in the
+  /// coordinates of the canvas.
+  final List<Rect> _between = [];
+
+  /// Notes that something was drawn in [box]. Returns `false` if that makes more
+  /// than [most].
+  bool notePassed(Rect box, int most) {
+    for (final other in _between) {
+      if (other.left <= box.left &&
+          other.top <= box.top &&
+          other.right >= box.right &&
+          other.bottom >= box.bottom) {
+        return true;
+      }
+    }
+    if (_between.length == most) return false;
+    _between.add(box);
+    return true;
+  }
+
   late Rect _around = first.halo;
   late double _pixels = first.pixels;
 
@@ -266,12 +299,16 @@ class _JoinedScope(final _Scope first) {
     if (marker.sigma != own.sigma ||
         marker.layerPaint.blendMode != BlendMode.srcOver ||
         own.layerPaint.blendMode != BlendMode.srcOver ||
+        marker.layerPaint.color.a != own.layerPaint.color.a ||
         !scope.isMovedOnlyFrom(first) ||
         scope.halo.overlaps(first.halo)) {
       return false;
     }
     for (final other in others) {
       if (scope.halo.overlaps(other.halo)) return false;
+    }
+    for (final box in _between) {
+      if (box.overlaps(scope.halo)) return false;
     }
     final around = _areaOf(_around.expandToInclude(scope.halo));
     final perArea = scope.pixels / _areaOf(scope.halo);

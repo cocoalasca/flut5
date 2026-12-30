@@ -125,7 +125,7 @@ extension Flut5MeshTiny on Flut5ShapeMesh {
     final innerX = half == 0 ? 0.0 : (radiusX - half) * _scale;
     final innerY = half == 0 ? 0.0 : (radiusY - half) * _scale;
     final isHollow = innerX > 0 && innerY > 0;
-    final color = paint.color.toARGB32();
+    final color = Flut5ShapeMesh._colorOf(paint);
     final ratio = pixelRatio, toUnits = 1 / ratio;
     final middleX = (_xx * x + _xy * y + _dx) * ratio;
     final middleY = (_yx * x + _yy * y + _dy) * ratio;
@@ -209,7 +209,7 @@ extension Flut5MeshTiny on Flut5ShapeMesh {
       outerY * side,
       1,
       0,
-      paint.color.toARGB32(),
+      Flut5ShapeMesh._colorOf(paint),
       share,
     );
   }
@@ -364,6 +364,8 @@ extension Flut5MeshTiny on Flut5ShapeMesh {
     if (radius > 0) {
       _traceCard(x, y, halfWidth, halfHeight, radius, reach: radius + half);
       if (_addOutline(half, color)) return true;
+      // Sharp corners would show.
+      if (radius * _scale > 1) return false;
     }
     if (_addFrame(x, y, halfWidth, halfHeight, 1, 0, width, color)) return true;
     final real = paint.strokeWidth / 2;
@@ -377,7 +379,7 @@ extension Flut5MeshTiny on Flut5ShapeMesh {
       outerY,
       1,
       0,
-      paint.color.toARGB32(),
+      Flut5ShapeMesh._colorOf(paint),
       1 - innerX * innerY / (outerX * outerY),
     );
   }
@@ -401,7 +403,7 @@ extension Flut5MeshTiny on Flut5ShapeMesh {
       paint.strokeWidth / 2,
       turns ? alongX / length : 1,
       turns ? alongY / length : 0,
-      paint.color.toARGB32(),
+      Flut5ShapeMesh._colorOf(paint),
     );
   }
 }

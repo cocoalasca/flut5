@@ -34,6 +34,16 @@ class EllipseRenderItem(
   );
 
   @override
+  EllipseRenderItem repainted(Paint? fill, Paint? stroke) => EllipseRenderItem(
+    rect,
+    fill,
+    stroke,
+    shadow: fill == null ? null : shadow,
+    soft: soft,
+    fillBlur: fillBlur,
+  );
+
+  @override
   void draw(Canvas canvas, Paint paint) => canvas.drawOval(rect, paint);
 
   @override

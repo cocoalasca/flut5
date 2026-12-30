@@ -426,7 +426,8 @@ final class Flut5GlyphAtlasBlitter._() {
       final x = entry.startXOf(line);
       if (stroke != null) {
         final width = entry._strokeWidth, color = entry._strokeArgb;
-        _queueLine(canvas, line, x, y, 1, width, color, stroke, null);
+        final pass = entry._strokePass;
+        _queueLine(canvas, line, x, y, pass, width, color, stroke, null);
       }
       if (fill != null) {
         _queueLine(canvas, line, x, y, 0, 0, entry._fillArgb, fill, null);
@@ -945,7 +946,7 @@ final class Flut5GlyphAtlasBlitter._() {
         entry._strokePaint != null &&
         _cache.drawsNatively(
           _font,
-          1,
+          entry._strokePass,
           entry._strokeWidth,
           _rasterScale,
           _requestedScale,
@@ -958,14 +959,15 @@ final class Flut5GlyphAtlasBlitter._() {
   void _paintNatively(Canvas canvas, Flut5TextDynamicEntry entry) {
     if (canvas is Flut5MeshCanvas) return canvas.fail();
     final stroke = entry._strokePaint, fill = entry._fillPaint;
-    if (stroke != null) {
-      _nativeStroke
-        ..color = stroke.color
-        ..strokeWidth = entry._strokeWidth;
-    }
     if (fill != null) _nativeFill.color = fill.color;
     final foregrounds = [
-      if (stroke != null) _nativeStroke,
+      if (stroke != null)
+        ...Flut5LetterPass.paintsOf(
+          entry._strokePass,
+          _nativeStroke..color = stroke.color,
+          entry._strokeWidth,
+          _cache.pixelRatio * _requestedScale,
+        ),
       if (fill != null) _nativeFill,
     ];
     final isFolded = _foldA != 1 || _foldB != 0 || _foldDx != 0 || _foldDy != 0;

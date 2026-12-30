@@ -112,6 +112,36 @@ final List<BenchScenarioSpec> featureScenarioCatalog = [
     captureSteps: _movingCaptureSteps,
     create: () => SoftShapesBenchScenario(),
   ),
+  BenchScenarioSpec(
+    id: 'neon_tubes_640',
+    title: 'Neon: a group of 600 tubes in all colours, 40 groups of one each',
+    category: 'feature',
+    seed: 30,
+    elementCount: 640,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => NeonBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'neon_signs_240',
+    title: 'Neon: 24 signs and 216 see-through tubes in one group',
+    category: 'feature',
+    seed: 31,
+    elementCount: 240,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => NeonSignsBenchScenario(),
+  ),
+  BenchScenarioSpec(
+    id: 'neon_turned_300',
+    title: 'Neon: 300 turning, stretched and mirrored shapes in one group',
+    category: 'feature',
+    seed: 32,
+    elementCount: 300,
+    isTrail: false,
+    captureSteps: _movingCaptureSteps,
+    create: () => NeonTurnedBenchScenario(),
+  ),
 ];
 
 /// Blur by each of its routes: a mask filter for shapes with only a plain
@@ -1077,5 +1107,192 @@ class SoftShapesBenchScenario({super.flut5}) extends BenchScenario {
       ellipse(x, y, size, size * 0.7);
     });
     noShadow();
+  }
+}
+
+/// Tubes of light: lines, rings, frames, arcs and points, each in a colour and
+/// weight of its own. Most share one group, the others have one each.
+class NeonBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _shared = 600;
+  static const int _own = 40;
+
+  late List<Offset> _spots;
+  late List<Color> _colors;
+
+  @override
+  String get id => 'neon_tubes_640';
+
+  @override
+  int get seed => 30;
+
+  @override
+  int get elementCount => _shared + _own;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble(), rng.nextDouble()),
+    );
+    _colors = List.generate(
+      24,
+      (i) => HSVColor.fromAHSV(1, i * 15, .85, 1).toColor(),
+    );
+  }
+
+  void _drawTube(int i, int step) {
+    final x = _spots[i].dx * width + math.sin(step * 0.05 + i) * 6;
+    final y = _spots[i].dy * height;
+    stroke(_colors[i % _colors.length]);
+    strokeWeight(2 + i % 4);
+    switch (i % 5) {
+      case 0:
+        line(x, y, x + 40, y + 16);
+      case 1:
+        circle(x, y, 24 + i % 3 * 8);
+      case 2:
+        rect(x, y, 36, 24, 6);
+      case 3:
+        arc(x, y, 30, 30, 0, 4);
+      default:
+        point(x, y);
+    }
+  }
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF0A0A12));
+    noFill();
+    beginNeon();
+    for (var i = 0; i < _shared; i++) {
+      _drawTube(i, step);
+    }
+    endNeon();
+    for (var i = _shared; i < elementCount; i++) {
+      beginNeon(blur: 6);
+      _drawTube(i, step);
+      endNeon();
+    }
+  }
+}
+
+/// Signs and see-through tubes in one `beginNeon()` group: letters are kept as
+/// images, and what is see-through can't be covered but only lit up.
+class NeonSignsBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _signs = 24;
+  static const int _tubes = 216;
+  static const double _signSize = 56;
+
+  late List<Offset> _spots;
+
+  @override
+  String get id => 'neon_signs_240';
+
+  @override
+  int get seed => 31;
+
+  @override
+  int get elementCount => _signs + _tubes;
+
+  @override
+  Future<void> setupScenario() async {
+    final rng = math.Random(seed);
+    _spots = List.generate(
+      elementCount,
+      (_) => Offset(rng.nextDouble(), rng.nextDouble()),
+    );
+  }
+
+  Color _colorOf(int i, double alpha) =>
+      HSVColor.fromAHSV(alpha, i * 15 % 360, .85, 1).toColor();
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF0A0A12));
+    noFill();
+    textSize(_signSize);
+    beginNeon();
+    for (var i = 0; i < _tubes; i++) {
+      final x = _spots[i].dx * width + math.sin(step * 0.05 + i) * 6;
+      final y = _spots[i].dy * height;
+      stroke(_colorOf(i, .5));
+      strokeWeight(5 + i % 4);
+      i.isEven ? circle(x, y, 40) : line(x, y, x + 50, y + 20);
+    }
+    for (var i = _tubes; i < elementCount; i++) {
+      final x = _spots[i].dx * (width - 200);
+      final y = _spots[i].dy * (height - _signSize);
+      stroke(_colorOf(i, 1));
+      strokeWeight(6);
+      text('Open ${i % 10}', x + math.sin(step * 0.05 + i) * 6, y);
+    }
+    endNeon();
+  }
+}
+
+/// Shapes in one group that each turn and have a size of their own: larger,
+/// smaller, stretched, mirrored or slanted.
+class NeonTurnedBenchScenario({super.flut5}) extends BenchScenario {
+  static const int _columns = 25;
+  static const int _rows = 12;
+
+  @override
+  String get id => 'neon_turned_300';
+
+  @override
+  int get seed => 32;
+
+  @override
+  int get elementCount => _columns * _rows;
+
+  @override
+  Future<void> setupScenario() async {}
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0xFF0A0A12));
+    noFill();
+    textSize(24);
+    final columnWidth = width / _columns, rowHeight = height / _rows;
+    beginNeon(blur: 5, spread: 1);
+    for (var i = 0; i < elementCount; i++) {
+      push();
+      translate(
+        (i % _columns + .5) * columnWidth,
+        (i ~/ _columns + .5) * rowHeight,
+      );
+      rotate(step * .03 + i * .37);
+      switch (i % 5) {
+        case 0:
+          scale(1.3);
+        case 1:
+          scale(.6);
+        case 2:
+          scale(1.4, .6);
+        case 3:
+          scale(-1, 1);
+        case 4:
+          shearX(.4);
+      }
+      stroke(HSVColor.fromAHSV(1, i * 15 % 360, .85, 1).toColor());
+      strokeWeight(2 + i % 3);
+      switch (i % 6) {
+        case 0:
+          rect(-12, -8, 24, 16);
+        case 1:
+          triangle(-12, 9, 12, 9, 0, -11);
+        case 2:
+          ellipse(0, 0, 28, 16);
+        case 3:
+          line(-13, 0, 13, 0);
+        case 4:
+          circle(0, 0, 20);
+        case 5:
+          text('R', -8, -14);
+      }
+      pop();
+    }
+    endNeon();
   }
 }
