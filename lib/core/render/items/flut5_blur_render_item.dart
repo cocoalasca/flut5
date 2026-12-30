@@ -113,9 +113,8 @@ Rect? _unionBounds(List<Flut5RenderItem> items) {
 
 /// Opens a `beginBlur()` scope: everything up to the matching
 /// [BlurEndRenderItem] draws into one layer that [layerPaint] blurs as a
-/// whole when it closes. With a `null` paint (radius `0`) the scope only
-/// saves, so it still balances.
-class BlurBeginRenderItem(final Paint? layerPaint, {final double sigma = 0})
+/// whole when it closes.
+class BlurBeginRenderItem(final Paint layerPaint, {final double sigma = 0})
     extends Flut5RenderItem {
   /// Paint bounds accumulated inside this scope (set on scope close on Skia/Web),
   /// in the coordinate space active at this item. `null` falls back to an
@@ -131,13 +130,10 @@ class BlurBeginRenderItem(final Paint? layerPaint, {final double sigma = 0})
 
   @override
   void execute(Canvas canvas) {
-    final paint = layerPaint;
     Flut5BlurLayer.open(
       canvas,
-      paint != null && BlurRenderItem._boundLayers
-          ? _scopeLayerBounds(canvas)
-          : null,
-      paint,
+      BlurRenderItem._boundLayers ? _scopeLayerBounds(canvas) : null,
+      layerPaint,
     );
     BlurRenderItem._textInLayers?.openLayer();
   }

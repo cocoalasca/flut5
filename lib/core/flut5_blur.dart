@@ -55,7 +55,8 @@ mixin Flut5Blur {
   /// shapes overlap you see the blur of the combined picture. Shapes inside
   /// still batch, and the whole group costs one offscreen layer. A
   /// `background()` inside the group is blurred with it; its edges fade at
-  /// the canvas border. `0` draws the group sharp.
+  /// the canvas border. `0` draws the group sharp and costs no more than
+  /// [push]/[pop].
   ///
   /// The group uses Flutter's built-in layer blur, the same one as the
   /// `ImageFiltered` widget. On Impeller it trims the faint outer edge of

@@ -15,6 +15,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
+import 'flut5_restart_watch.dart';
 import 'render/flut5_screen_fit.dart';
 import 'render/flut5_shape_mesh.dart';
 import 'render/flut5_trail_renderer.dart';
@@ -155,6 +156,8 @@ class _Flut5CanvasState()
   /// The view this canvas is in, whose pixels the painter lines up with.
   ui.FlutterView? _view;
 
+  late final Flut5RestartWatch _restartWatch = Flut5RestartWatch(() => _view);
+
   /// Number of [Flut5Canvas] widgets currently mounted. Incremented in
   /// [initState] and decremented in [dispose] so [_maybeWarnMultipleCanvases]
   /// can detect the global-mode multi-canvas hazard.
@@ -177,6 +180,7 @@ class _Flut5CanvasState()
     // lands before the first frame; see Flut5Shaders.
     Flut5Shaders.load();
     _ticker = createTicker(_onTick);
+    _restartWatch.start();
     widget.sketch.flut5.updateEnvironmentProps(widget.props ?? const {});
     _attachLoopControls(widget.sketch.flut5);
     if (widget.sketch.flut5.isLooping) {
@@ -216,7 +220,7 @@ class _Flut5CanvasState()
   }
 
   void _handleLoopingChanged(bool looping) {
-    if (!mounted) return;
+    if (!mounted || _restartWatch.isBeingRestarted) return;
     if (looping) {
       _painter.drawNextFrame();
       _pacer.reset();
@@ -235,7 +239,7 @@ class _Flut5CanvasState()
   }
 
   void _handleRedrawRequested() {
-    if (!mounted) return;
+    if (!mounted || _restartWatch.isBeingRestarted) return;
     _painter.drawNextFrame();
     _refresh();
   }
@@ -344,6 +348,7 @@ class _Flut5CanvasState()
     widget.sketch.flut5.detachLoopControls();
     _painter.dispose();
     _wakeTimer?.cancel();
+    _restartWatch.dispose();
     _ticker.dispose();
     _keyboardFocusNode.dispose();
     _repaint.dispose();
@@ -402,7 +407,7 @@ class _Flut5CanvasState()
     _wakeTimer?.cancel();
     _wakeTimer = null;
     _waitsForTrail = false;
-    if (!mounted) return;
+    if (!mounted || _restartWatch.isBeingRestarted) return;
     final trailWait = _painter.trailWait(afterNext: false);
     if (trailWait > Duration.zero) {
       _waitForTrail(trailWait);

@@ -2103,16 +2103,21 @@ class Flut5RenderQueue() {
   // inside a layer or onto the low-resolution canvas, so a transform
   // materialized in there is undone when the scope closes and must not
   // outlive it in the fold either. Scopes nest but cannot cross.
+  //
+  // A scope that changes nothing, with a blur of 0 or blocks below a pixel,
+  // is only a push() and a pop(): it has no markers, so the shapes in it
+  // batch with those around it and the frame keeps its fast replay.
 
   /// Each open scope, innermost last: the fold-stack depth just above its
-  /// own entry, its kind, and its opening index in [_items].
-  final List<({int depth, bool pixelate, int beginIndex})> _scopes = [];
+  /// own entry, its kind, and the index of its opening marker in [_items],
+  /// `null` for a scope without markers.
+  final List<({int depth, bool pixelate, int? beginIndex})> _scopes = [];
 
-  /// How many of [_scopes] are pixelate scopes.
+  /// How many of [_scopes] are pixelate scopes with markers.
   int _pixelateScopes = 0;
 
-  /// Whether this frame holds a pixelate scope, so other frames keep the
-  /// plain replay. Blur scopes need nothing from the replay.
+  /// Whether this frame holds a pixelate scope with markers, so other frames
+  /// keep the plain replay. Blur scopes need nothing from the replay.
   bool _hasPixelate = false;
   final _PaletteImages _palettes = _PaletteImages();
   bool _warnedOpenScope = false;
@@ -2126,12 +2131,19 @@ class Flut5RenderQueue() {
   ///
   /// A non-empty [palette] snaps every block to its nearest colour. It is
   /// copied, so changing the list afterwards leaves this frame alone.
+  ///
+  /// A [blockSize] below `1`, or one that isn't finite, pixelates nothing but
+  /// still scopes transforms.
   void beginPixelate(
     double blockSize,
     double width,
     double height, {
     List<Color>? palette,
   }) {
+    if (!(blockSize >= 1 && blockSize.isFinite)) {
+      _beginScope(null, pixelate: true);
+      return;
+    }
     final colors = palette == null || palette.isEmpty
         ? null
         : List<Color>.unmodifiable(palette);
@@ -2146,7 +2158,7 @@ class Flut5RenderQueue() {
 
   /// Closes the innermost pixelate scope, restoring the transform active at
   /// [beginPixelate]. A push() left open inside the scope is popped here.
-  void endPixelate() => _endScope(PixelateEndRenderItem(), pixelate: true);
+  void endPixelate() => _endScope(pixelate: true);
 
   /// Opens a blur scope: everything until [endBlur] draws into one layer,
   /// blurred as a whole by a Gaussian of [sigma] when it closes. A [sigma]
@@ -2155,23 +2167,27 @@ class Flut5RenderQueue() {
   void beginBlur(double sigma) {
     final blurs = sigma.isFinite && sigma > 0;
     _beginScope(
-      BlurBeginRenderItem(
-        blurs ? _layerPaintFor(sigma) : null,
-        sigma: blurs ? sigma : 0,
-      ),
+      blurs ? BlurBeginRenderItem(_layerPaintFor(sigma), sigma: sigma) : null,
       pixelate: false,
     );
   }
 
   /// Closes the innermost blur scope, restoring the transform active at
   /// [beginBlur]. A push() left open inside the scope is popped here.
-  void endBlur() => _endScope(BlurEndRenderItem(), pixelate: false);
+  void endBlur() => _endScope(pixelate: false);
 
-  void _beginScope(Flut5RenderItem marker, {required bool pixelate}) {
+  /// Opens a scope at [marker], or one that only scopes transforms if that is
+  /// `null`.
+  void _beginScope(Flut5RenderItem? marker, {required bool pixelate}) {
     if (_clipRecordingPath != null) {
       throw StateError(
         'begin${_scopeName(pixelate)}() cannot be used inside a clip().',
       );
+    }
+    if (marker == null) {
+      pushTransform();
+      _scopes.add((depth: _foldDepth, pixelate: pixelate, beginIndex: null));
+      return;
     }
     // Put the transforms folded so far on the frame canvas. Left folded, the
     // first materialization inside the scope would emit them between the
@@ -2186,7 +2202,7 @@ class Flut5RenderQueue() {
     _items.add(marker);
   }
 
-  void _endScope(Flut5RenderItem marker, {required bool pixelate}) {
+  void _endScope({required bool pixelate}) {
     final name = _scopeName(pixelate);
     if (_scopes.isEmpty) {
       throw FlutterError('end$name() called without begin$name()');
@@ -2213,18 +2229,20 @@ class Flut5RenderQueue() {
       popTransform();
     }
     _scopes.removeLast();
-    if (pixelate) _pixelateScopes--;
+    final beginIndex = scope.beginIndex;
+    if (pixelate && beginIndex != null) _pixelateScopes--;
     popTransform();
+    if (beginIndex == null) return;
     flushPending();
     if (!pixelate && BlurRenderItem.boundLayers) {
-      final beginItem = _items[scope.beginIndex];
-      if (beginItem is BlurBeginRenderItem && beginItem.layerPaint != null) {
-        final result = _blurScopeContentBounds(scope.beginIndex);
+      final beginItem = _items[beginIndex];
+      if (beginItem is BlurBeginRenderItem) {
+        final result = _blurScopeContentBounds(beginIndex);
         beginItem.emptyScope = result.empty;
         beginItem.contentBounds = result.bounds;
       }
     }
-    _items.add(marker);
+    _items.add(pixelate ? PixelateEndRenderItem() : BlurEndRenderItem());
   }
 
   /// Paint bounds of everything inside the blur scope at [beginIndex], in the
@@ -2279,11 +2297,7 @@ class Flut5RenderQueue() {
       );
     }
     while (_scopes.isNotEmpty) {
-      final pixelate = _scopes.last.pixelate;
-      _endScope(
-        pixelate ? PixelateEndRenderItem() : BlurEndRenderItem(),
-        pixelate: pixelate,
-      );
+      _endScope(pixelate: _scopes.last.pixelate);
     }
   }
 
@@ -7601,9 +7615,8 @@ class _TransformedImageRenderItem(
 /// active. [end] rasterizes that and draws it back over the logical canvas
 /// rect with nearest-neighbour sampling, so each block stays one flat colour.
 ///
-/// A degenerate scope (block below one logical pixel, empty canvas, or a
-/// transform that collapses the plane) passes its items straight through to
-/// the parent canvas.
+/// A degenerate scope (empty canvas, or a transform that collapses the plane)
+/// passes its items straight through to the parent canvas.
 class _PixelatePass(
   PixelateBeginRenderItem scope,
   final Canvas parent,
@@ -7619,7 +7632,6 @@ class _PixelatePass(
 }) {
   this : _palette = scope.palette, canvas = parent {
     final size = scope.blockSize;
-    if (!(size >= 1) || !size.isFinite) return;
     final cols = (scope.width / size).ceil();
     final rows = (scope.height / size).ceil();
     if (cols < 1 || rows < 1) return;

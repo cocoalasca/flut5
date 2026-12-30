@@ -23,7 +23,8 @@ mixin Flut5Pixelate {
   /// The scope is pixelated as one picture, so shapes inside it still batch
   /// and overlapping shapes share their blocks. Blocks line up with the
   /// canvas origin whatever transform is active, so separate scopes share
-  /// one grid. A [blockSize] below `1` draws the scope unpixelated.
+  /// one grid. A [blockSize] below `1` draws the scope unpixelated, without
+  /// its [palette], and costs no more than [push]/[pop].
   ///
   /// Pass a [palette] to limit the blocks to its colours: each block takes
   /// the palette colour nearest its average, judged by eye (in the OKLab

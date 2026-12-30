@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flut5/core/render/flut5_shape_mesh.dart';
 import 'package:flut5/flut5.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -285,17 +286,70 @@ void main() {
       expect(items(e).last.bounds, const Rect.fromLTWH(0, 0, 10, 10));
     });
 
-    test('repeating a radius reuses the layer paint; 0 only saves', () {
+    test('repeating a radius reuses the layer paint', () {
       final e = filled();
       e.beginBlur(4);
       e.endBlur();
       e.beginBlur(4);
       e.endBlur();
-      e.beginBlur(0);
-      e.endBlur();
       final begins = items(e).whereType<BlurBeginRenderItem>().toList();
       expect(identical(begins[0].layerPaint, begins[1].layerPaint), isTrue);
-      expect(begins[2].layerPaint, isNull);
+    });
+
+    test('a group without a blur queues what push() and pop() do', () {
+      void draw(Flut5Engine e, void Function() begin, void Function() end) {
+        e.rect(0, 0, 10, 10);
+        begin();
+        e.translate(20, 0);
+        e.rect(0, 0, 10, 10);
+        end();
+        e.rect(40, 0, 10, 10);
+      }
+
+      final plain = filled();
+      draw(plain, plain.push, plain.pop);
+      List<Object?> queued(Flut5Engine e) => [
+        for (final item in items(e)) (item.runtimeType, item.bounds),
+      ];
+      for (final radius in [0.0, -2.0, double.nan, double.infinity]) {
+        final e = filled();
+        draw(e, () => e.beginBlur(radius), e.endBlur);
+        expect(queued(e), queued(plain), reason: '$radius');
+      }
+    });
+
+    test('a group without a blur leaves the frame to the mesh', () {
+      Flut5ShapeMesh.debugIsUsed = true;
+      addTearDown(() => Flut5ShapeMesh.debugIsUsed = null);
+      bool isTaken(double radius) {
+        final e = filled();
+        e.rect(0, 0, 10, 10);
+        e.beginBlur(radius);
+        e.circle(40, 40, 20);
+        e.endBlur();
+        return e.renderQueue.collectInto(Flut5ShapeMesh(isFrame: true));
+      }
+
+      expect(isTaken(0), isTrue);
+      expect(isTaken(4), isFalse);
+    });
+
+    test('a group without a blur is still a group', () {
+      final e = filled()
+        ..environment = const SketchEnvironment().withSize(const Size(200, 200))
+        ..push()
+        ..translate(30, 0)
+        ..beginBlur(0);
+      expect(e.endPixelate, throwsFlutterError);
+      e
+        ..pop() // belongs to the outer push, so it is ignored
+        ..push() // left open, so endBlur() closes it
+        ..translate(50, 0)
+        ..endBlur()
+        ..rect(0, 0, 10, 10);
+      expect(items(e).last.bounds, const Rect.fromLTWH(30, 0, 10, 10));
+      e.pop();
+      expect(e.endBlur, throwsFlutterError);
     });
 
     test('misuse throws, and scopes cannot cross', () {

@@ -68,7 +68,13 @@
 * Fix sharp corners of outlined shapes in native apps. Their tips went under a
   shape or text drawn before them and were cut off in `beginPixelate()`
   groups, and a shape with only its tip in a scroll area was missing there.
+* `beginPixelate()` with blocks below 1 and `beginBlur()` with a radius of 0
+  cost no more than `push()` and `pop()`. In the browser one such group slowed
+  the whole frame down, in a sketch of 3,000 shapes to a fifth of its speed.
 * Fix glyphs that begin left of the canvas missing in the browser.
+* Fix a hot restart in the browser now and then filling the console with "Trying
+  to render a disposed EngineFlutterView". It came with frame rates below the
+  one of the display, like the default 60 on a 120 Hz display, and with trails.
 * Fix invalid hex colours like `'#gggggg'` being drawn in white in the browser
   instead of being reported.
 * Fix thick outlines of text over several lines: the outline of one line went

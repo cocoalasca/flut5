@@ -929,8 +929,8 @@ void main() {
     });
 
     test('text in a scope too fine to pixelate reads the canvas', () async {
-      // Such a scope draws on its parent's canvas but isn't snapped to it,
-      // so what was read for the text before it can't be reused inside it.
+      // Such a scope is only a push() and a pop(): text inside it has to come
+      // out as if it stood alone, whatever text was drawn before it.
       final together = _textEngine(11);
       final outside = _textEngine(11);
       final inside = _textEngine(11);

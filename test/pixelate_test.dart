@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flut5/core/render/flut5_picture_images.dart';
+import 'package:flut5/core/render/flut5_shape_mesh.dart';
 import 'package:flut5/flut5.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,6 +78,79 @@ void main() {
       e.endPixelate();
       e.rect(0, 0, 10, 10);
       expect(items(e).last.bounds, const Rect.fromLTWH(0, 0, 10, 10));
+    });
+
+    test('a scope that pixelates nothing queues what push() and pop() do', () {
+      void draw(Flut5Engine e, void Function() begin, void Function() end) {
+        e.rect(0, 0, 10, 10);
+        begin();
+        e.translate(20, 0);
+        e.rect(0, 0, 10, 10);
+        end();
+        e.rect(40, 0, 10, 10);
+      }
+
+      final plain = filled();
+      draw(plain, plain.push, plain.pop);
+      List<Object?> queued(Flut5Engine e) => [
+        for (final item in items(e)) (item.runtimeType, item.bounds),
+      ];
+      for (final size in [0.0, 0.5, -8.0, double.nan, double.infinity]) {
+        final e = filled();
+        draw(e, () => e.beginPixelate(size, [Colors.red]), e.endPixelate);
+        expect(queued(e), queued(plain), reason: '$size');
+      }
+    });
+
+    test('a scope that pixelates nothing leaves the frame to the mesh', () {
+      Flut5ShapeMesh.debugIsUsed = true;
+      addTearDown(() => Flut5ShapeMesh.debugIsUsed = null);
+      bool isTaken(double size) {
+        final e = filled();
+        e.rect(0, 0, 10, 10);
+        e.beginPixelate(size);
+        e.circle(40, 40, 20);
+        e.endPixelate();
+        return e.renderQueue.collectInto(Flut5ShapeMesh(isFrame: true));
+      }
+
+      expect(isTaken(0), isTrue);
+      expect(isTaken(8), isFalse);
+    });
+
+    test('a scope that pixelates nothing is still a scope', () {
+      final e = filled()
+        ..push()
+        ..translate(30, 0)
+        ..beginPixelate(0);
+      expect(e.endBlur, throwsFlutterError);
+      e
+        ..pop() // belongs to the outer push, so it is ignored
+        ..push() // left open, so endPixelate() closes it
+        ..translate(50, 0)
+        ..endPixelate()
+        ..rect(0, 0, 10, 10);
+      expect(items(e).last.bounds, const Rect.fromLTWH(30, 0, 10, 10));
+      e.pop();
+      expect(e.endPixelate, throwsFlutterError);
+    });
+
+    test('blocks inside and around a scope that pixelates nothing', () async {
+      Future<Uint8List> drawn({required bool nested}) {
+        final e = filled();
+        if (nested) e.beginPixelate(0);
+        e.beginPixelate(10);
+        if (nested) e.beginPixelate(0);
+        e.circle(100, 100, 90);
+        if (nested) e.endPixelate();
+        e.rect(20, 20, 33, 17);
+        e.endPixelate();
+        if (nested) e.endPixelate();
+        e.circle(170, 170, 20);
+        return _pixels(e.renderQueue.execute);
+      }
+
+      expect(await drawn(nested: true), await drawn(nested: false));
     });
 
     test('misuse throws', () {

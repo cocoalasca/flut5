@@ -185,7 +185,7 @@ void main() {
     // The same picture as blurring the whole canvas.
     final sized = await _draw(e.renderQueue.execute);
     final whole = await _draw((canvas) {
-      canvas.saveLayer(null, group.layerPaint!);
+      canvas.saveLayer(null, group.layerPaint);
       items.whereType<CircleRunRenderItem>().single.execute(canvas);
       canvas.restore();
     });
@@ -211,7 +211,7 @@ void main() {
         // A scope inside makes the extent unknown.
         if (wholeCanvas) {
           e
-            ..beginBlur(0)
+            ..beginBlur(4)
             ..endBlur();
         }
         draw(e);
