@@ -29,6 +29,57 @@ class MarksRenderItem(
 
   int get count => (wordEnd - firstWord) ~/ 2;
 
+  /// How wide the smallest of them is where it is narrowest, inside its outline
+  /// if it has one.
+  double get smallestSize {
+    var smallest = double.infinity, at = firstNumber;
+    for (var word = firstWord; word < wordEnd; word += 2) {
+      final kind = words[word], size = Flut5MarkList.sizes[kind];
+      double from(int first, int second) =>
+          numbers[at + second] - numbers[at + first];
+      final isRound = kind == Flut5MarkList.dot || kind == Flut5MarkList.ring;
+      double narrowest;
+      if (isRound) {
+        narrowest = 2 * numbers[at + 2];
+      } else if (kind < Flut5MarkList.box) {
+        narrowest = _lengthOf(from(0, 2), from(1, 3));
+      } else if (kind < Flut5MarkList.turnedBox) {
+        narrowest = math.min(from(0, 2), from(1, 3));
+      } else if (kind < Flut5MarkList.triangle) {
+        narrowest =
+            2 *
+            math.min(
+              _lengthOf(numbers[at + 2], numbers[at + 3]),
+              numbers[at + 4],
+            );
+      } else {
+        final alongX = from(0, 2), alongY = from(1, 3);
+        final downX = from(0, 4), downY = from(1, 5);
+        final around =
+            _lengthOf(alongX, alongY) +
+            _lengthOf(downX, downY) +
+            _lengthOf(downX - alongX, downY - alongY);
+        narrowest = 2 * (alongX * downY - alongY * downX).abs() / around;
+      }
+      if (_isOutline(kind)) narrowest -= numbers[at + size - 1];
+      smallest = math.min(smallest, narrowest);
+      at += size;
+    }
+    return smallest;
+  }
+
+  static double _lengthOf(double x, double y) => math.sqrt(x * x + y * y);
+
+  static bool _isOutline(int kind) => switch (kind) {
+    Flut5MarkList.ring ||
+    Flut5MarkList.frame ||
+    Flut5MarkList.hoop ||
+    Flut5MarkList.cardFrame ||
+    Flut5MarkList.turnedFrame ||
+    Flut5MarkList.triangleFrame => true,
+    _ => false,
+  };
+
   Rect? _bounds() {
     double left = double.infinity, top = double.infinity;
     double right = double.negativeInfinity, bottom = double.negativeInfinity;

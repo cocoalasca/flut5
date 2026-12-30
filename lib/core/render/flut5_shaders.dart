@@ -15,6 +15,7 @@ abstract final class Flut5Shaders() {
   static Future<void>? _loading;
   static bool _loaded = false;
   static ui.FragmentProgram? _palette;
+  static ui.FragmentProgram? _blurredShape;
   static ui.FragmentProgram? _shapes;
   static ui.FragmentProgram? _sprites;
 
@@ -25,6 +26,10 @@ abstract final class Flut5Shaders() {
   /// `shaders/flut5_palette.frag`. `null` until [load] completes, or when
   /// the shader could not be loaded.
   static ui.FragmentProgram? get palette => _palette;
+
+  /// Draws shapes under `blur()` — see `shaders/flut5_blurred_shape.frag`.
+  /// `null` until [load] completes: layers do it until then.
+  static ui.FragmentProgram? get blurredShape => _blurredShape;
 
   /// Draws the meshes of `Flut5ShapeMesh` — see `shaders/flut5_shapes.frag`.
   /// Only loaded in browsers, and `null` until [load] completes.
@@ -47,7 +52,9 @@ abstract final class Flut5Shaders() {
     final drawsMeshes = debugLoadsShapes ?? kIsWeb;
     final shapes = drawsMeshes ? _program('flut5_shapes.frag') : null;
     final sprites = drawsMeshes ? _program('flut5_sprites.frag') : null;
+    final blurredShape = _program('flut5_blurred_shape.frag');
     _palette = await _program('flut5_palette.frag');
+    _blurredShape = await blurredShape;
     _shapes = await shapes;
     _sprites = await sprites;
     _loaded = true;

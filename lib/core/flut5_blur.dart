@@ -27,13 +27,14 @@ mixin Flut5Blur {
   ///
   /// Each draw is blurred on its own, together with its stroke and shadow,
   /// and then blends onto the canvas in the active `blendMode()`. Blurred
-  /// draws therefore never auto-batch. A line, a point or a shape with a plain
-  /// fill and no stroke is cheap to blur; anything else (outlines, gradients,
-  /// shadows, text, images) costs an offscreen layer per draw — to blur many
-  /// such shapes as one, use [beginBlur]/[endBlur]. Like stroke
-  /// weight, the radius scales with `scale()`. `background()` is never
-  /// blurred. The layer is Flutter's own blur, with its Impeller limits —
-  /// see [beginBlur].
+  /// draws therefore never auto-batch. In plain colours, a line, a point, a
+  /// shape without a stroke and an outlined rect, circle or ellipse are cheap to
+  /// blur, and so are other outlined shapes and text that look the same from
+  /// frame to frame. Anything else (gradients, shadows, images, text that
+  /// changes) costs an offscreen layer per draw — to blur many such shapes as
+  /// one, use [beginBlur]/[endBlur]. Like stroke weight, the radius scales with
+  /// `scale()`. `background()` is never blurred. The layer is Flutter's own
+  /// blur, with its Impeller limits — see [beginBlur].
   ///
   /// ```dart
   /// blur(4);
@@ -53,7 +54,8 @@ mixin Flut5Blur {
   /// Unlike [blur], which blurs each draw on its own, the group is drawn
   /// first and blurred once — like CSS `filter` on a container — so where
   /// shapes overlap you see the blur of the combined picture. Shapes inside
-  /// still batch, and the whole group costs one offscreen layer. A
+  /// still batch, and the whole group costs one offscreen layer. In browsers,
+  /// groups of the same radius that lie side by side can share one. A
   /// `background()` inside the group is blurred with it; its edges fade at
   /// the canvas border. `0` draws the group sharp and costs no more than
   /// [push]/[pop].

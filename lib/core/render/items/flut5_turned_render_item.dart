@@ -35,6 +35,9 @@ class TurnedRenderItem(
   @override
   bool get keepsCanvasTransform => true;
 
+  @override
+  bool get isFromSharpImage => shape.isFromSharpImage;
+
   Rect? _turned(Rect? box) {
     if (box == null) return null;
     final center = box.center;

@@ -37,6 +37,20 @@
   again while they move, turn and slowly change their size, on every platform.
   Small ones are now as soft as `blur()` and `shadow()` ask for. In the browser
   they came out about 15 % too soft and jumped when they grew past 64 pixels.
+* `beginPixelate()` is much faster in the browser, with and without a palette:
+  the group is drawn small right away instead of being read back as an image. In
+  a sketch of 3,000 shapes a frame takes a sixth to a quarter of the time. Blocks
+  at the edge of a shape can come out a shade different, and with a palette a few
+  of those between two colours pick the other one.
+* `beginBlur()` groups with a wide blur are drawn at a lower resolution in the
+  browser, where the blur hides it. Groups of the same radius that lie side by
+  side are blurred together there. Ten groups in a frame mostly add less than
+  half of what they did (with `--wasm` the gain is smaller), and sketches of long
+  lines no longer slow down with several groups.
+* `blur()` on many outlined shapes is much faster on every platform. Rects,
+  cards, circles and ellipses with an outline are drawn by a shader instead of a
+  layer each, and other outlined shapes and labels that look the same from frame
+  to frame are kept as small images.
 * `visibilityPolygon()` looks at every corner of a ray scene once and no longer
   makes an object for each.
 * Less memory for sketches with many letters and for trails, at the same speed.

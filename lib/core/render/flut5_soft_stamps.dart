@@ -87,6 +87,32 @@ class Flut5SoftLook(
     details: [...details, stroke.strokeWidth],
   );
 
+  /// The look of what [fill] and [stroke] draw of it together, blurred as one
+  /// picture. If there is only one of them, any colour will do.
+  Flut5SoftLook painted(Paint? fill, Paint? stroke) {
+    final outline = stroke == null ? this : outlined(stroke);
+    return Flut5SoftLook(
+      x,
+      y,
+      cos,
+      sin,
+      width,
+      height,
+      [
+        ...outline.signs,
+        _painted,
+        if (fill != null && stroke != null) ...[
+          fill.color.toARGB32(),
+          stroke.color.toARGB32(),
+        ],
+      ],
+      lengths: lengths,
+      details: outline.details,
+    );
+  }
+
+  static const int _painted = -1000;
+
   /// How much of its axes a pixel of its stamp covers. Known once there has
   /// been a stamp for it.
   double unitX = 0;
@@ -94,7 +120,7 @@ class Flut5SoftLook(
 }
 
 /// A soft shape that is kept as an image: white, as opaque as the shape covers
-/// each pixel.
+/// each pixel. Or one with an outline of another colour, in its own colours.
 class Flut5SoftStamp._(
   /// Its pixels, from where the shape's own coordinates start.
   final Rect box,
@@ -220,8 +246,10 @@ class _StampEntry() {
   /// Whether it is to have a stamp, or has one.
   bool isChosen = false;
 
-  /// Draws the shape in its own coordinates with the paint it is given.
+  /// Draws the shape in its own coordinates with the paint it is given, which
+  /// blurs it unless it is drawn [inLayer]: then that is blurred.
   late void Function(Canvas canvas, Paint paint) draw;
+  bool inLayer = false;
   late double sigma;
 
   /// Device pixels per unit of the shape's own axes.
@@ -350,15 +378,17 @@ abstract final class Flut5SoftStamps() {
   ///
   /// [box] is where the shape is on the canvas, and [worth] what it saves to
   /// have a stamp. If one is to be made, [drawing] is asked for what draws the
-  /// shape there, now or later.
+  /// shape there, now or later. It draws more than a fill if that is to be
+  /// blurred [inLayer].
   static Flut5SoftStamp? of(
     Flut5SoftLook look,
     double sigma,
     double scale,
     Rect box,
     double worth,
-    void Function(Canvas canvas, Paint paint) Function() drawing,
-  ) {
+    void Function(Canvas canvas, Paint paint) Function() drawing, {
+    bool inLayer = false,
+  }) {
     final blur = sigma * scale;
     if (!(blur >= _leastSigma) ||
         _frame < _restsUntil ||
@@ -392,6 +422,7 @@ abstract final class Flut5SoftStamps() {
         entry
           ..isChosen = true
           ..draw = _inOwnCoordinates(look, draw)
+          ..inLayer = inLayer
           ..sigma = math.exp(blurStep / _blursPerFold)
           ..scaleX = 1 / look.unitX
           ..scaleY = 1 / look.unitY
@@ -608,18 +639,31 @@ abstract final class Flut5SoftStamps() {
         ..clipRect(stamp.source)
         ..translate(stamp.source.left - box.left, stamp.source.top - box.top)
         ..scale(entry.scaleX, entry.scaleY);
-      entry.draw(
-        canvas,
-        Paint()
-          ..color = const Color(0xFFFFFFFF)
-          ..maskFilter = MaskFilter.blur(
-            BlurStyle.normal,
-            math.sqrt(
-              (entry.sigma * entry.sigma - _blurOfPlacing) /
-                  (entry.scaleX * entry.scaleY),
-            ),
+      final sigma = math.sqrt(entry.sigma * entry.sigma - _blurOfPlacing);
+      final white = Paint()..color = const Color(0xFFFFFFFF);
+      if (entry.inLayer) {
+        final sigmaX = sigma / entry.scaleX, sigmaY = sigma / entry.scaleY;
+        canvas.saveLayer(
+          Rect.fromLTRB(
+            box.left / entry.scaleX,
+            box.top / entry.scaleY,
+            box.right / entry.scaleX,
+            box.bottom / entry.scaleY,
           ),
-      );
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: sigmaX,
+              sigmaY: sigmaY,
+              tileMode: TileMode.decal,
+            ),
+        );
+        entry.draw(canvas, white);
+        canvas.restore();
+      } else {
+        final scale = math.sqrt(entry.scaleX * entry.scaleY);
+        white.maskFilter = MaskFilter.blur(BlurStyle.normal, sigma / scale);
+        entry.draw(canvas, white);
+      }
       canvas.restore();
     }
     final picture = recorder.endRecording();

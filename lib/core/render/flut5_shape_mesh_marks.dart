@@ -62,16 +62,22 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
         if (isRing) {
           isAdded = _addRing(x, y, size, width, faded);
         } else if (takes == 5) {
-          final d = numbers[at + 3];
-          isAdded = _addWideMark(kind, x, y, size, d, width, faded);
+          final d = numbers[at + 3], real = numbers[at + 4];
+          isAdded = kind < Flut5MarkList.box && _hasThinSides(real)
+              ? _addThinSide(x, y, size, d, faded, _capOf(kind, real))
+              : _addWideMark(kind, x, y, size, d, width, faded);
         } else if (takes == 7) {
           final by = numbers[at + 3];
           final cx = numbers[at + 4], cy = numbers[at + 5];
-          isAdded = _addTriangleFrame(x, y, size, by, cx, cy, width, faded);
+          isAdded = _hasThinSides(numbers[at + takes - 1])
+              ? _addThinTriangle(x, y, size, by, cx, cy, faded)
+              : _addTriangleFrame(x, y, size, by, cx, cy, width, faded);
         } else {
           final c = numbers[at + 3], d = numbers[at + 4];
           isAdded = kind == Flut5MarkList.cardFrame
               ? _addCardMark(x, y, size, c, d, width, faded)
+              : _hasThinSides(numbers[at + takes - 1])
+              ? _addThinTurnedMark(x, y, size, c, d, faded)
               : _addTurnedMark(x, y, size, c, d, width, faded);
         }
         at += takes;
@@ -439,6 +445,9 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
         ? _writeBox(x, y, halfWidth, halfHeight, cos, sin, color)
         : _addFrame(x, y, halfWidth, halfHeight, cos, sin, width, color);
   }
+
+  static double _capOf(int kind, double width) =>
+      kind == Flut5MarkList.line ? 0 : width / 2;
 
   /// Adds a mark of one of the kinds with four numbers and a [width].
   bool _addWideMark(

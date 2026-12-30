@@ -307,6 +307,10 @@ class ImageAtlasRenderItem({
   bool get keepsCanvasTransform => true;
 
   @override
+  bool get isFromSharpImage =>
+      filterQuality == FilterQuality.none || filterQuality == FilterQuality.low;
+
+  @override
   int addToMesh(Flut5ShapeMesh mesh) {
     if (!mesh.takesMode(blendMode)) return 0;
     if (!mesh.isWorthAdding(rects.length >> 2)) return 0;

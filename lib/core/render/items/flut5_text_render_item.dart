@@ -11,6 +11,7 @@ import '../flut5_mesh_canvas.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
 import '../flut5_shape_mesh.dart';
+import '../flut5_soft_subject.dart';
 import '../flut5_wide_gamut.dart';
 
 class TextRenderItem({
@@ -227,7 +228,52 @@ class TextRenderItem({
   }
 
   @override
+  Flut5SoftSubject? get softSubject {
+    if (!_mayDrawNatively || text.isEmpty || flut5HasColorEmoji(text)) {
+      return null;
+    }
+    final look = Flut5SoftText.lookOf(
+      text,
+      _font,
+      bounds!,
+      align: textAlign,
+      maxWidth: maxWidth,
+      leading: textLeading,
+      letterSpacing: letterSpacing,
+      isStatic: true,
+    );
+    return Flut5SoftSubject.of(look, inkBounds!, fillPaint, strokePaint, (
+      fill,
+      stroke,
+    ) {
+      final text = _painted(fill, stroke);
+      return (canvas) => Flut5SoftText.drawOnSheet(() => text.execute(canvas));
+    });
+  }
+
+  TextRenderItem _painted(Paint? fill, Paint? stroke) => TextRenderItem(
+    text: text,
+    x: x,
+    y: y,
+    maxWidth: maxWidth,
+    fontFamily: fontFamily,
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    fontStyle: fontStyle,
+    textAlign: textAlign,
+    textLeading: textLeading,
+    letterSpacing: letterSpacing,
+    fillPaint: fill,
+    strokePaint: stroke,
+    fontVariations: fontVariations,
+    fontVariationKey: fontVariationKey,
+  );
+
+  @override
   bool get keepsCanvasTransform => true;
+
+  @override
+  bool get isFromSharpImage => true;
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) =>

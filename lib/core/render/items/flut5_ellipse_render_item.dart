@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_blurred_shape.dart';
 import '../flut5_shape_mesh.dart';
 import '../flut5_soft_stamps.dart';
 import 'flut5_shape_render_item.dart';
@@ -14,6 +15,9 @@ class EllipseRenderItem(
 }) extends ShapeRenderItem {
   @override
   Rect? get bounds => rect;
+
+  @override
+  Flut5BlurredShape get blurredShape => Flut5BlurredShape.ellipse(rect);
 
   @override
   Path get outline => Path()..addOval(rect);

@@ -91,6 +91,34 @@ final class Flut5GlyphGrid._() {
     return (scale * 64).roundToDouble() / 64;
   }
 
+  /// Device pixels per unit of [canvas] as it stands now, or `null` if it is
+  /// scaled more one way than another, or sheared.
+  ///
+  /// In a scope with larger pixels it goes by those: they are the units of its
+  /// canvas.
+  static double? evenPixelsPerUnit(Canvas canvas) {
+    final scale = evenScaleOf(canvas);
+    if (scale == null || pixelating) return scale;
+    final base = _replayScale > 0 ? _replayScale : 1.0;
+    return scale / base * Flut5TextCache.instance.pixelRatio;
+  }
+
+  /// How much [canvas] enlarges what is drawn on it, or `null` if that isn't the
+  /// same both ways or it is sheared.
+  static double? evenScaleOf(Canvas canvas) {
+    final m = canvas.getTransform();
+    final a = m[0], b = m[1], c = m[4], d = m[5];
+    if (m[3] != 0 || m[7] != 0 || m[15] != 1) return null;
+    final along = a * a + b * b, down = c * c + d * d;
+    final tolerance = 1e-4 * math.max(along, down);
+    if (!(along > 0 && along.isFinite) ||
+        !((along - down).abs() <= tolerance) ||
+        !((a * c + b * d).abs() <= tolerance)) {
+      return null;
+    }
+    return math.sqrt(along);
+  }
+
   /// Squared uniform scale added onto [canvas] on top of the current replay
   /// base, or `-1` when the canvas transform is non-uniform or skewed.
   static double canvasLinearScaleSq(Canvas canvas) {

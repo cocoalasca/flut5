@@ -6,9 +6,12 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'flut5_blend_canvas.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_mesh_balance.dart';
+import 'flut5_placement.dart';
 import 'flut5_render_item.dart';
+import 'flut5_scope_passes.dart';
 import 'flut5_shape_mesh.dart';
 import 'items/flut5_background_render_item.dart';
+import 'items/flut5_scope_marker_render_item.dart';
 import 'items/flut5_transform_render_item.dart';
 
 /// Draws the items of a frame in order, neighbours that a [Flut5ShapeMesh] can
@@ -16,7 +19,9 @@ import 'items/flut5_transform_render_item.dart';
 ///
 /// The transforms between them don't get in the way: the mesh takes the shapes
 /// where those put them.
-class Flut5MeshReplay() {
+class Flut5MeshReplay([Flut5ScopePasses? passes]) {
+  final Flut5ScopePasses _passes = passes ?? Flut5ScopePasses((_) => null);
+
   Flut5ShapeMesh _mesh = Flut5ShapeMesh();
 
   /// As much as preparing text in vain.
@@ -24,14 +29,16 @@ class Flut5MeshReplay() {
 
   /// The canvas's transform as the items have changed it, and what `push()`
   /// saved of it.
-  _Placement _now = _Placement.none;
-  final List<_Placement> _saved = [];
+  Flut5Placement _now = Flut5Placement.none;
+  final List<Flut5Placement> _saved = [];
 
-  /// Device pixels in a unit of the canvas before the first item.
+  /// Pixels in a unit of the canvas before the first item: those of the screen,
+  /// or in a pixelate or blur scope, the larger ones it may have.
   double _pixelRatio = 1;
+  double _canvasRatio = 1;
 
   /// The canvas's own transform before the first item.
-  _Placement _host = _Placement.none;
+  Flut5Placement _host = Flut5Placement.none;
 
   // Edges come out a little different in meshes. What stands still must not
   // flicker, so how a shape is drawn can't depend on what is next to it: all
@@ -97,13 +104,11 @@ class Flut5MeshReplay() {
     required double pixelRatio,
     bool Function(Flut5RenderItem item)? skips,
   }) {
+    _canvasRatio = pixelRatio;
     if (_isUndecided) {
       // This frame counts before it is drawn.
       _isResting = true;
-      _drawHidden(
-        canvas,
-        (hidden) => _drawMeshes(hidden, items, pixelRatio, skips),
-      );
+      _drawHidden(canvas, (hidden) => _drawMeshes(hidden, items, skips));
       _isUndecided = _savedCalls + _wastedCalls + _refusals == 0;
       _isResting = false;
       _decide();
@@ -115,7 +120,7 @@ class Flut5MeshReplay() {
     }
     final balance = _balance;
     if (balance == null || _isResting) {
-      _drawMeshes(canvas, items, pixelRatio, skips);
+      _drawMeshes(canvas, items, skips);
       _usesMeshes = balance == null && !_isResting;
       _multiplies = _canMultiply(canvas);
       return;
@@ -124,7 +129,7 @@ class Flut5MeshReplay() {
       ..reset()
       ..start();
     if (balance.usesMeshes) {
-      _drawMeshes(canvas, items, pixelRatio, skips);
+      _drawMeshes(canvas, items, skips);
     } else {
       _drawEach(canvas, items, skips);
     }
@@ -178,39 +183,95 @@ class Flut5MeshReplay() {
     List<Flut5RenderItem> items,
     bool Function(Flut5RenderItem item)? skips,
   ) {
-    for (final item in items) {
+    _startPasses(canvas, drawsMeshes: false);
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
       if (skips != null && skips(item)) continue;
+      if (item is ScopeMarkerRenderItem) {
+        canvas = _passes.follow(canvas, item, i);
+        continue;
+      }
       Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
       item.execute(canvas);
     }
   }
 
+  void _startPasses(Canvas canvas, {required bool drawsMeshes}) =>
+      _passes.start(
+        canvas,
+        pixelRatio: _canvasRatio,
+        liesOnPixels: true,
+        drawsMeshes: drawsMeshes,
+      );
+
   void _drawMeshes(
     Canvas canvas,
     List<Flut5RenderItem> items,
-    double pixelRatio,
     bool Function(Flut5RenderItem item)? skips,
   ) {
     _savedCalls = 0;
     _wastedCalls = 0;
     _refusals = 0;
     _takesImages = true;
-    _pixelRatio = pixelRatio;
-    final host = canvas.getTransform();
-    _host = _Placement(host[0], host[1], host[4], host[5], host[12], host[13]);
-    _now = _Placement.none;
+    _pixelRatio = _canvasRatio;
+    _host = Flut5Placement.of(canvas);
+    _now = Flut5Placement.none;
     _saved.clear();
+    _scopes.clear();
+    _startPasses(canvas, drawsMeshes: !_isResting);
     var at = 0;
     while (at < items.length) {
       final item = items[at];
-      if (skips != null && skips(item)) {
+      if (item is ScopeMarkerRenderItem) {
+        canvas = _followScope(canvas, item, at);
+        at++;
+      } else if (skips != null && skips(item)) {
         at++;
       } else {
         at = _drawStretch(canvas, items, at, skips);
       }
     }
-    _mesh.clear();
+    _mesh
+      ..clear()
+      ..addsTiny = false
+      ..showsPixels = false
+      ..pixelRatio = 0;
     if (!_isUndecided) _decide();
+  }
+
+  /// The scopes that are open, with what they go back to.
+  final List<_Outside> _scopes = [];
+
+  /// Goes into or out of the scope that [marker] stands for, and returns the
+  /// canvas to draw on from there.
+  Canvas _followScope(Canvas canvas, ScopeMarkerRenderItem marker, int index) {
+    final depth = _passes.depth;
+    canvas = _passes.follow(canvas, marker, index);
+    if (_passes.depth > depth) {
+      _scopes.add(
+        _Outside(_now, _saved.length, _host, _pixelRatio, _mesh.pixelRatio),
+      );
+      if (_passes.latest != null) _enterPixels(canvas);
+    } else if (_passes.depth < depth) {
+      final outside = _scopes.removeLast();
+      _now = outside.now;
+      _host = outside.host;
+      _pixelRatio = outside.pixelRatio;
+      _mesh.pixelRatio = outside.meshRatio;
+      if (_saved.length > outside.depth) _saved.length = outside.depth;
+    }
+    _mesh
+      ..addsTiny = _passes.isCoarse
+      ..showsPixels = _passes.isPixelated;
+    return canvas;
+  }
+
+  /// Goes by the pixels of the scope that has just been opened. [canvas] is its.
+  void _enterPixels(Canvas canvas) {
+    _pixelRatio = _passes.pixelRatio;
+    final toItems = _now.inverse ?? Flut5Placement.unknown;
+    _host = toItems.after(Flut5Placement.of(canvas));
+    _mesh.pixelRatio = _pixelRatio;
   }
 
   /// Decides by what the frame saved and wasted how the next ones are drawn.
@@ -242,8 +303,8 @@ class Flut5MeshReplay() {
       ..canMultiply = true
       ..pixelRatio = pixelRatio;
     _pixelRatio = pixelRatio;
-    _host = _Placement.none;
-    _now = _Placement.none;
+    _host = Flut5Placement.none;
+    _now = Flut5Placement.none;
     _saved.clear();
     final isComplete = _collectAll(items);
     _usesMeshes = _multiplies = isComplete;
@@ -290,6 +351,9 @@ class Flut5MeshReplay() {
     var restEnd = start;
     var restCalls = 0;
     var isPlaced = false;
+    // Whole pixels are only known in the units of the canvas before the first
+    // item, so then the shapes are placed in those.
+    final toMesh = _mesh.pixelRatio > 0 ? Flut5Placement.none : toStart;
     // The first item, if only a part of it goes into the mesh.
     Flut5RenderItem? split;
     _mesh
@@ -304,8 +368,9 @@ class Flut5MeshReplay() {
         _follow(item);
         isPlaced = false;
       } else {
+        if (item is ScopeMarkerRenderItem) break;
         if (skips != null && skips(item)) break;
-        if (!isPlaced && !_place(_now.after(toStart))) break;
+        if (!isPlaced && !_place(_now.after(toMesh!))) break;
         isPlaced = true;
         var saves = _addItem(item);
         if (saves == 0 && at == start && !_isResting) {
@@ -346,13 +411,13 @@ class Flut5MeshReplay() {
       _mesh.goBackTo(_atRest);
       end = restEnd;
       _noteGain(restGain);
-      _drawMesh(canvas, split);
+      _drawMesh(canvas, split, toStart);
       _goBack(before, depth);
       return end;
     } else if (isDrawn) {
       // It ends in the middle of a push().
       _noteGain(gain!);
-      _drawMesh(canvas, split);
+      _drawMesh(canvas, split, toStart);
       _goBack(before, depth);
       Flut5GlyphGrid.beforeItem(false);
       for (var i = start; i < end; i++) {
@@ -396,10 +461,24 @@ class Flut5MeshReplay() {
     }
   }
 
-  void _drawMesh(Canvas canvas, Flut5RenderItem? split) {
+  /// Draws the mesh and what is left of [split] below it. [toStart] takes back
+  /// what the items before it did to the [canvas].
+  void _drawMesh(
+    Canvas canvas,
+    Flut5RenderItem? split,
+    Flut5Placement? toStart,
+  ) {
     Flut5GlyphGrid.beforeItem(true);
     split?.executeUnderRest(canvas);
+    if (_mesh.pixelRatio == 0 || toStart!.isSameAs(Flut5Placement.none)) {
+      _mesh.draw(canvas);
+      return;
+    }
+    canvas
+      ..save()
+      ..transform(toStart.storage);
     _mesh.draw(canvas);
+    canvas.restore();
   }
 
   void noteFrameEnded() => _mesh.noteFrameEnded();
@@ -417,45 +496,18 @@ class Flut5MeshReplay() {
 
   // ── Following the transforms ──────────────────────────────────────────
 
-  void _follow(TransformRenderItem item) {
-    switch (item.type) {
-      case TransformType.push:
-        _saved.add(_now);
-      case TransformType.pop:
-        if (_saved.isNotEmpty) _now = _saved.removeLast();
-      case TransformType.translate:
-        _now = _Placement(1, 0, 0, 1, item.dx!, item.dy!).after(_now);
-      case TransformType.scale:
-        final x = item.scaleX!, y = item.scaleY ?? item.scaleX!;
-        _now = _Placement(x, 0, 0, y, 0, 0).after(_now);
-      case TransformType.rotate:
-        final cos = math.cos(item.rotation!), sin = math.sin(item.rotation!);
-        _now = _Placement(cos, sin, -sin, cos, 0, 0).after(_now);
-      case TransformType.matrix:
-        final m = item.matrix!;
-        final isFlat =
-            m[2] == 0 &&
-            m[3] == 0 &&
-            m[6] == 0 &&
-            m[7] == 0 &&
-            m[14] == 0 &&
-            m[15] == 1;
-        _now = isFlat
-            ? _Placement(m[0], m[1], m[4], m[5], m[12], m[13]).after(_now)
-            : _Placement.unknown;
-    }
-  }
+  void _follow(TransformRenderItem item) => _now = _now.changedBy(item, _saved);
 
   /// Undoes what [_follow] did since the canvas was placed as [before], with
   /// [depth] saved placements. None of those is gone.
-  void _goBack(_Placement before, int depth) {
+  void _goBack(Flut5Placement before, int depth) {
     _now = before;
     _saved.length = depth;
   }
 
   /// Has the mesh place shapes as [placement] says. Returns whether it keeps
   /// circles round and rects rectangular.
-  bool _place(_Placement placement) {
+  bool _place(Flut5Placement placement) {
     final scale = _now.evenScale;
     if (scale == null) return false;
     _mesh.place(
@@ -480,70 +532,11 @@ class Flut5MeshReplay() {
   }
 }
 
-/// Where a point goes: `(xx * x + xy * y + dx, yx * x + yy * y + dy)`.
-class const _Placement(
-  final double xx,
-  final double yx,
-  final double xy,
-  final double yy,
-  final double dx,
-  final double dy,
-) {
-  static const _Placement none = _Placement(1, 0, 0, 1, 0, 0);
-
-  /// Stands for one that isn't known, or not flat.
-  static const _Placement unknown = _Placement(
-    double.nan,
-    double.nan,
-    double.nan,
-    double.nan,
-    double.nan,
-    double.nan,
-  );
-
-  /// This one first, and then [outer].
-  _Placement after(_Placement outer) => _Placement(
-    outer.xx * xx + outer.xy * yx,
-    outer.yx * xx + outer.yy * yx,
-    outer.xx * xy + outer.xy * yy,
-    outer.yx * xy + outer.yy * yy,
-    outer.xx * dx + outer.xy * dy + outer.dx,
-    outer.yx * dx + outer.yy * dy + outer.dy,
-  );
-
-  /// The one that takes points back, or `null` if there is none.
-  _Placement? get inverse {
-    if (identical(this, none)) return none;
-    final area = xx * yy - xy * yx;
-    if (!area.isFinite || area == 0) return null;
-    return _Placement(
-      yy / area,
-      -yx / area,
-      -xy / area,
-      xx / area,
-      (xy * dy - yy * dx) / area,
-      (yx * dx - xx * dy) / area,
-    );
-  }
-
-  /// How much larger it makes everything, if that is the same in every
-  /// direction and right angles stay right angles.
-  double? get evenScale {
-    if (identical(this, none)) return 1;
-    final x = xx * xx + yx * yx, y = xy * xy + yy * yy;
-    final skew = xx * xy + yx * yy;
-    final tolerance = 1e-6 * x;
-    if (!(x > 0 && x.isFinite)) return null;
-    if ((x - y).abs() > tolerance || skew.abs() > tolerance) return null;
-    return math.sqrt(x);
-  }
-
-  bool isSameAs(_Placement other) =>
-      identical(this, other) ||
-      (xx == other.xx &&
-          yx == other.yx &&
-          xy == other.xy &&
-          yy == other.yy &&
-          dx == other.dx &&
-          dy == other.dy);
-}
+/// What a scope goes back to when it ends.
+class const _Outside(
+  final Flut5Placement now,
+  final int depth,
+  final Flut5Placement host,
+  final double pixelRatio,
+  final double meshRatio,
+);

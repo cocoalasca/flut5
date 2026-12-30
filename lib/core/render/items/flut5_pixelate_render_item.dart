@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-import '../flut5_render_item.dart';
+import 'flut5_scope_marker_render_item.dart';
 
 /// Opens a `beginPixelate()` scope in the render queue.
 ///
@@ -22,13 +22,16 @@ class PixelateBeginRenderItem(
   final double width,
   final double height, {
   final List<Color>? palette,
-}) extends Flut5RenderItem {
+}) extends ScopeMarkerRenderItem {
   @override
   void execute(Canvas canvas) {}
 }
 
 /// Closes the innermost open [PixelateBeginRenderItem] scope.
-class PixelateEndRenderItem() extends Flut5RenderItem {
+class PixelateEndRenderItem() extends ScopeMarkerRenderItem {
+  @override
+  bool get begins => false;
+
   @override
   void execute(Canvas canvas) {}
 }

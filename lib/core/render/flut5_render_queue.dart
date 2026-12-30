@@ -12,18 +12,21 @@ import '../../text/flut5_font.dart';
 import '../../text/flut5_text_cache.dart';
 import '../flut5_shadow.dart';
 import 'flut5_blend_canvas.dart';
+import 'flut5_blur_joins.dart';
+import 'flut5_blurred_shape.dart';
 import 'flut5_blend_modes.dart';
+import 'flut5_coarse_blur_pass.dart';
 import 'flut5_dash.dart';
 import 'flut5_fill_run.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
-import 'flut5_picture_images.dart';
 import 'flut5_join_tally.dart';
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_replay.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
+import 'flut5_scope_passes.dart';
 import 'flut5_shaders.dart';
 import 'flut5_shape_mesh.dart';
 import 'flut5_soft_fill.dart';
@@ -43,9 +46,13 @@ import 'items/flut5_ellipse_render_item.dart';
 import 'items/flut5_image_atlas_render_item.dart';
 import 'items/flut5_image_render_item.dart';
 import 'items/flut5_line_render_item.dart';
+import 'items/flut5_marks_render_item.dart';
 import 'items/flut5_arc_render_item.dart';
 import 'items/flut5_background_render_item.dart';
 import 'items/flut5_blur_render_item.dart';
+import 'items/flut5_point_render_item.dart';
+import 'items/flut5_scope_marker_render_item.dart';
+import 'items/flut5_shape_render_item.dart';
 import 'items/flut5_soft_stroke_render_item.dart';
 import 'items/flut5_text_dynamic_batch_render_item.dart';
 import 'items/flut5_text_dynamic_render_item.dart';
@@ -518,7 +525,7 @@ class Flut5RenderQueue() {
   // So when the queue is drawn there, neighbouring items that are simple
   // shapes go out as one mesh, still in their order — see [Flut5ShapeMesh].
 
-  late final Flut5MeshReplay _meshReplay = Flut5MeshReplay();
+  late final Flut5MeshReplay _meshReplay = Flut5MeshReplay(_passes);
 
   /// The first [n] poly scratch points, moved by the fold, for a mesh.
   Float32List? _polyForMesh(int n) {
@@ -691,13 +698,18 @@ class Flut5RenderQueue() {
       _dashPattern == null &&
       _clipRecordingPath == null &&
       !_canvasLinear &&
-      _pixelateScopes == 0 &&
       _chunkWidth == 0 &&
       _pendingTextEntries.isEmpty &&
       (_blendMode == BlendMode.srcOver ||
           _blendMode == BlendMode.plus ||
           _blendMode == BlendMode.screen ||
           _blendMode == BlendMode.multiply && _meshReplay.multiplies);
+
+  /// The fewest pixels in a logical one that a scope around what is drawn next
+  /// may have. The replay decides if it does, so what is left to the marks must
+  /// fit the pixels of the screen as well.
+  double _scopeRatio = double.infinity;
+  double get _leastRatio => _scopeRatio < pixelRatio ? _scopeRatio : pixelRatio;
 
   // Larger shapes, in device pixels, have triangles of another kind, and
   // smaller ones are worked out pixel by pixel. They stay items.
@@ -746,8 +758,11 @@ class Flut5RenderQueue() {
   // none. Only to be called if [takesMarks].
 
   bool markPoint(double x, double y, int color, double weight) {
-    final radius = weight / 2 * _foldScale, pixels = radius * pixelRatio;
-    if (!(pixels >= _smallestMark && pixels <= _largestMark)) return false;
+    final radius = weight / 2 * _foldScale;
+    if (!(radius * _leastRatio >= _smallestMark &&
+        radius * pixelRatio <= _largestMark)) {
+      return false;
+    }
     final px = _foldX(x, y), py = _foldY(x, y);
     if ((px + py) * 0 != 0) return false;
     _startMark();
@@ -768,9 +783,10 @@ class Flut5RenderQueue() {
     final width = weight * _foldScale;
     final ax = _foldX(x1, y1), ay = _foldY(x1, y1);
     final bx = _foldX(x2, y2), by = _foldY(x2, y2);
-    final alongX = (bx - ax) * pixelRatio, alongY = (by - ay) * pixelRatio;
-    final pixels = alongX * alongX + alongY * alongY;
-    if (!(pixels > 1 && pixels < _longestLine * _longestLine) ||
+    final alongX = bx - ax, alongY = by - ay, least = _leastRatio;
+    final length = alongX * alongX + alongY * alongY;
+    if (!(length * least * least > 1 &&
+            length * pixelRatio * pixelRatio < _longestLine * _longestLine) ||
         !(width > 0 && width * pixelRatio <= 2 * _largestMark)) {
       return false;
     }
@@ -801,7 +817,8 @@ class Flut5RenderQueue() {
     if (!_isMark(fill, stroke)) return false;
     radius *= _foldScale;
     final width = stroke == 0 ? 0.0 : weight * _foldScale;
-    if (!((radius - width / 2) * pixelRatio >= (stroke == 0 ? _smallestMark : 1) &&
+    final least = stroke == 0 ? _smallestMark : 1.0;
+    if (!((radius - width / 2) * _leastRatio >= least &&
         (radius + width / 2) * pixelRatio <= _largestMark)) {
       return false;
     }
@@ -829,7 +846,7 @@ class Flut5RenderQueue() {
       return _markTurnedRect(x, y, width, height, fill, stroke, weight);
     }
     // What is left inside the outline.
-    final pixel = 1 / pixelRatio;
+    final pixel = 1 / _leastRatio;
     final least = stroke == 0 ? pixel : pixel * 1.001 + math.max(weight, pixel);
     if (!(width >= least && height >= least) ||
         !((width + height) * pixelRatio <= _longestLine) ||
@@ -867,7 +884,7 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
-    final scale = _foldScale, pixel = 1 / pixelRatio, outline = weight * scale;
+    final scale = _foldScale, pixel = 1 / _leastRatio, outline = weight * scale;
     final least = stroke == 0
         ? pixel
         : pixel * 1.001 + math.max(outline, pixel);
@@ -918,7 +935,7 @@ class Flut5RenderQueue() {
         acX * bcX + acY * bcY <= most * sideA * sideB)) {
       return false;
     }
-    final around = sideA + sideB + sideC, pixel = 1 / pixelRatio;
+    final around = sideA + sideB + sideC, pixel = 1 / _leastRatio;
     final radius = (abX * acY - abY * acX).abs() / around;
     final outline = stroke == 0 ? 0.0 : weight * _foldScale;
     final reach =
@@ -951,10 +968,10 @@ class Flut5RenderQueue() {
   ) {
     if (_foldHasLinear || !_isMark(fill, stroke)) return false;
     radius = math.min(radius, math.min(width, height) / 2);
-    final pixel = 1 / pixelRatio;
+    final pixel = 1 / _leastRatio;
     // How round the outline still is on its inner side.
     final inner = stroke == 0 ? radius : radius - math.max(weight, pixel) / 2;
-    if (!(inner >= pixel * 1.001 && radius <= _largestMark * pixel) ||
+    if (!(inner >= pixel * 1.001 && radius * pixelRatio <= _largestMark) ||
         !((width + height) * pixelRatio <= _longestLine) ||
         stroke != 0 && !(weight > 0)) {
       return false;
@@ -991,9 +1008,9 @@ class Flut5RenderQueue() {
     final long = math.max(width, height) / 2, short = math.min(width, height) / 2;
     // The ends of a thin one bend too sharply for a single band.
     final room = stroke == 0 ? 1.0 : 0.5;
-    if (!((short * short / long - outline / 2) * pixelRatio >= room) ||
+    if (!((short * short / long - outline / 2) * _leastRatio >= room) ||
         !((long + outline) * pixelRatio <= _largestMark) ||
-        stroke != 0 && !(weight * pixelRatio >= 1)) {
+        stroke != 0 && !(weight * _leastRatio >= 1)) {
       return false;
     }
     final left = x - width / 2 + _foldDx, top = y - height / 2 + _foldDy;
@@ -1078,7 +1095,7 @@ class Flut5RenderQueue() {
         !_fillRun.holdsOnlyLooseCirclesAndUprightRects ||
         _fillRun.count > _mostMarksFromRun ||
         !_fillRun.isBetween(
-          _smallestMark / pixelRatio,
+          _smallestMark / _leastRatio,
           _largestMark / pixelRatio,
         )) {
       return false;
@@ -1891,6 +1908,8 @@ class Flut5RenderQueue() {
   static bool _isBoundless(BlendMode mode) =>
       Flut5BlendModes.boundless & Flut5BlendModes.bitOf(mode) != 0;
 
+  final Flut5BlurNumbers _blurNumbers = Flut5BlurNumbers();
+
   // One-entry memo for [_layerPaintFor], shared by blur() and beginBlur().
   Paint? _layerPaint;
   double _layerPaintSigma = 0;
@@ -2093,10 +2112,10 @@ class Flut5RenderQueue() {
 
   // ── Pixelate and blur scopes ──────────────────────────────────────────
   //
-  // A scope is a pair of marker items. A blur scope's markers open and close
-  // one blurred layer; a pixelate scope's are read by the replay, which
-  // renders what lies between them at block resolution (see
-  // [_PixelatePass]). Markers, not a wrapper item, because containers patch
+  // A scope is a pair of marker items, which the replay follows. It draws what
+  // lies between those of a blur scope into one layer that is blurred as it
+  // closes, and between those of a pixelate scope at block resolution (see
+  // [Flut5ScopePasses]). Markers, not a wrapper item, because containers patch
   // queued items by index and a wrapper would have to move the scope's items.
   //
   // Both kinds act as push()/pop(): what lies between the markers replays
@@ -2109,17 +2128,24 @@ class Flut5RenderQueue() {
   // batch with those around it and the frame keeps its fast replay.
 
   /// Each open scope, innermost last: the fold-stack depth just above its
-  /// own entry, its kind, and the index of its opening marker in [_items],
-  /// `null` for a scope without markers.
-  final List<({int depth, bool pixelate, int? beginIndex})> _scopes = [];
+  /// own entry, its kind, the index of its opening marker in [_items], `null`
+  /// for a scope without markers, and what [_scopeRatio] was around it.
+  final List<({int depth, bool pixelate, int? beginIndex, double ratioAround})>
+  _scopes = [];
 
   /// How many of [_scopes] are pixelate scopes with markers.
   int _pixelateScopes = 0;
 
-  /// Whether this frame holds a pixelate scope with markers, so other frames
-  /// keep the plain replay. Blur scopes need nothing from the replay.
-  bool _hasPixelate = false;
-  final _PaletteImages _palettes = _PaletteImages();
+  /// Whether this frame holds a scope with markers, so other frames keep the
+  /// plain replay.
+  bool _hasScopes = false;
+
+  /// How many blur scopes with markers there are.
+  int _blurScopeCount = 0;
+
+  /// Only where layers are expensive, and blur the same whatever their size.
+  bool get _mayJoinBlurs => _blurScopeCount > 1 && Flut5ScopePasses.usesLayers;
+  late final Flut5ScopePasses _passes = Flut5ScopePasses(_scopeContentBounds);
   bool _warnedOpenScope = false;
   bool _warnedScopeLeak = false;
 
@@ -2152,8 +2178,13 @@ class Flut5RenderQueue() {
     _beginScope(
       PixelateBeginRenderItem(blockSize, width, height, palette: colors),
       pixelate: true,
+      pixelRatio: 1 / blockSize,
     );
-    _hasPixelate = true;
+    for (final scope in _scopes) {
+      final index = scope.beginIndex;
+      final marker = index == null ? null : _items[index];
+      if (marker is BlurBeginRenderItem) marker.holdsPixelate = true;
+    }
   }
 
   /// Closes the innermost pixelate scope, restoring the transform active at
@@ -2169,6 +2200,13 @@ class Flut5RenderQueue() {
     _beginScope(
       blurs ? BlurBeginRenderItem(_layerPaintFor(sigma), sigma: sigma) : null,
       pixelate: false,
+      pixelRatio: blurs
+          ? pixelRatio /
+                Flut5CoarseBlurPass.coarsenessOf(
+                  sigma * pixelRatio,
+                  most: Flut5CoarseBlurPass.mostIfFull,
+                )
+          : null,
     );
   }
 
@@ -2177,8 +2215,13 @@ class Flut5RenderQueue() {
   void endBlur() => _endScope(pixelate: false);
 
   /// Opens a scope at [marker], or one that only scopes transforms if that is
-  /// `null`.
-  void _beginScope(Flut5RenderItem? marker, {required bool pixelate}) {
+  /// `null`. There may be as few as [pixelRatio] pixels in a logical one inside
+  /// of it.
+  void _beginScope(
+    ScopeMarkerRenderItem? marker, {
+    required bool pixelate,
+    double? pixelRatio,
+  }) {
     if (_clipRecordingPath != null) {
       throw StateError(
         'begin${_scopeName(pixelate)}() cannot be used inside a clip().',
@@ -2186,7 +2229,12 @@ class Flut5RenderQueue() {
     }
     if (marker == null) {
       pushTransform();
-      _scopes.add((depth: _foldDepth, pixelate: pixelate, beginIndex: null));
+      _scopes.add((
+        depth: _foldDepth,
+        pixelate: pixelate,
+        beginIndex: null,
+        ratioAround: _scopeRatio,
+      ));
       return;
     }
     // Put the transforms folded so far on the frame canvas. Left folded, the
@@ -2197,9 +2245,16 @@ class Flut5RenderQueue() {
     flushPending();
     pushTransform();
     final beginIndex = _items.length;
-    _scopes.add((depth: _foldDepth, pixelate: pixelate, beginIndex: beginIndex));
-    if (pixelate) _pixelateScopes++;
+    _scopes.add((
+      depth: _foldDepth,
+      pixelate: pixelate,
+      beginIndex: beginIndex,
+      ratioAround: _scopeRatio,
+    ));
+    _scopeRatio = math.min(_scopeRatio, pixelRatio!);
+    pixelate ? _pixelateScopes++ : _blurScopeCount++;
     _items.add(marker);
+    _hasScopes = true;
   }
 
   void _endScope({required bool pixelate}) {
@@ -2240,10 +2295,59 @@ class Flut5RenderQueue() {
         final result = _blurScopeContentBounds(beginIndex);
         beginItem.emptyScope = result.empty;
         beginItem.contentBounds = result.bounds;
+        beginItem.holdsSharpImage = _holdsSharpImage(beginIndex);
+        beginItem.smallestOfFew = _smallestOfFew(beginIndex);
       }
     }
     _items.add(pixelate ? PixelateEndRenderItem() : BlurEndRenderItem());
+    _scopeRatio = scope.ratioAround;
   }
+
+  /// Whether the scope at [beginIndex] holds one of
+  /// [Flut5RenderItem.isFromSharpImage].
+  bool _holdsSharpImage(int beginIndex) {
+    for (var i = beginIndex + 1; i < _items.length; i++) {
+      if (_items[i].isFromSharpImage) return true;
+    }
+    return false;
+  }
+
+  /// How small the smallest mark is in the scope at [beginIndex] if there are
+  /// only a few shapes in it. `0` if there are more.
+  double _smallestOfFew(int beginIndex) {
+    var count = 0, smallest = double.infinity;
+    for (var i = beginIndex + 1; i < _items.length; i++) {
+      final item = _items[i];
+      switch (item) {
+        case MarksRenderItem():
+          count += item.count;
+          if (count > _fewShapes) return 0;
+          smallest = math.min(smallest, item.smallestSize);
+        case CircleRunRenderItem():
+          count += item.centres.length >> 1;
+        case RectRunRenderItem():
+          count += item.points.length >> 1;
+        case MultiPointRenderItem():
+          count += item.coords.length >> 1;
+        case MultiLineRenderItem():
+          count += item.coords.length >> 2;
+        case ShapeRenderItem() ||
+            RectOutlineRenderItem() ||
+            TurnedRenderItem() ||
+            LineRenderItem() ||
+            PointRenderItem():
+          count++;
+        case ClipRenderItem():
+          break;
+        default:
+          return 0;
+      }
+      if (count > _fewShapes) return 0;
+    }
+    return smallest;
+  }
+
+  static const int _fewShapes = 64;
 
   /// Paint bounds of everything inside the blur scope at [beginIndex], in the
   /// scope's entry coordinates, or `(bounds: null, empty: false)` if any child
@@ -5286,7 +5390,12 @@ class Flut5RenderQueue() {
         item is! TransformRenderItem &&
         item is! ClipRenderItem) {
       _items.add(
-        BlurRenderItem([item], _blurLayerIn(_blendMode), sigma: _blurSigma),
+        BlurRenderItem(
+          [item],
+          _blurLayerIn(_blendMode),
+          sigma: _blurSigma,
+          numbers: _blurNumbers,
+        ),
       );
     } else {
       _items.add(item);
@@ -5408,13 +5517,14 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes, isOpaque: isOpaque);
     Flut5GlyphGrid.beginReplay(canvas);
-    if (_hasPixelate) {
-      _replayPixelated(canvas, skipBackgrounds: false);
-    } else if (_drawsMeshes) {
+    if (_drawsMeshes) {
       _meshReplay.draw(canvas, _items, pixelRatio: pixelRatio);
+    } else if (_hasScopes) {
+      _replayScopes(canvas, skipBackgrounds: false);
     } else {
       for (final item in _items) {
         Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
@@ -5429,7 +5539,7 @@ class Flut5RenderQueue() {
   /// Returns whether that takes everything in it. If not, the frame can still
   /// be drawn with [execute].
   bool collectInto(Flut5ShapeMesh mesh) {
-    if (_hasPixelate) return false;
+    if (_hasScopes) return false;
     _closeOpenScopes();
     flushPending();
     return _meshReplay.collect(_items, mesh, pixelRatio: pixelRatio);
@@ -5463,18 +5573,19 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _flushText();
+    if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes);
     Flut5GlyphGrid.beginReplay(canvas);
-    if (_hasPixelate) {
-      _replayPixelated(canvas, skipBackgrounds: true);
-    } else if (_drawsMeshes) {
+    if (_drawsMeshes) {
       _meshReplay.draw(
         canvas,
         _items,
         pixelRatio: pixelRatio,
         skips: (item) => item is BackgroundRenderItem,
       );
+    } else if (_hasScopes) {
+      _replayScopes(canvas, skipBackgrounds: true);
     } else {
       for (final item in _items) {
         if (item is BackgroundRenderItem) continue;
@@ -5486,33 +5597,25 @@ class Flut5RenderQueue() {
     _balanceSaveStack(canvas, baseline);
   }
 
-  /// The replay for a frame holding pixelate scopes: items between a pair of
-  /// markers draw onto that scope's low-resolution canvas, which is drawn
-  /// back onto its parent when the scope closes.
+  /// The replay for a frame holding scopes: items between a pair of markers draw
+  /// onto what [Flut5ScopePasses] says.
   ///
   /// A background inside a scope is pixelated like any other draw here. The
   /// split replay never sees that case: the opening marker counts as content
   /// for [backgroundsPrecedeContent], so the painter falls back to [execute].
-  void _replayPixelated(Canvas canvas, {required bool skipBackgrounds}) {
-    final base = Matrix4.fromFloat64List(canvas.getTransform());
-    final passes = <_PixelatePass>[];
+  void _replayScopes(Canvas canvas, {required bool skipBackgrounds}) {
+    _passes.start(
+      canvas,
+      pixelRatio: pixelRatio,
+      liesOnPixels: _showsOnScreenPixelsOnly,
+      drawsMeshes: false,
+    );
     var target = canvas;
     for (var index = 0; index < _items.length; index++) {
       final item = _items[index];
-      if (item is PixelateBeginRenderItem) {
-        final pass = _PixelatePass(
-          item,
-          target,
-          passes.isEmpty ? base : passes.last.logical,
-          _palettes,
-          contentBounds: _scopeContentBounds(index),
-        );
-        passes.add(pass);
-        target = pass.canvas;
-      } else if (item is PixelateEndRenderItem) {
-        if (passes.isNotEmpty) target = passes.removeLast().end();
+      if (item is ScopeMarkerRenderItem) {
+        target = _passes.follow(target, item, index);
       } else if (!skipBackgrounds || item is! BackgroundRenderItem) {
-        Flut5GlyphGrid.pixelating = passes.isNotEmpty;
         Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
         item.execute(target);
       }
@@ -5592,6 +5695,7 @@ class Flut5RenderQueue() {
     ImageAtlasRenderItem.noteFrameEnded();
     Flut5ImageShadows.noteFrameEnded();
     Flut5SoftStamps.noteFrameEnded();
+    _blurNumbers.noteFrameEnded(joinsTrail: !lastBackgroundIsOpaqueFullCanvas);
     if (Flut5ShapeMesh.isUsed) _meshReplay.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
       for (final image in _heldImages) {
@@ -5692,9 +5796,11 @@ class Flut5RenderQueue() {
     _lastBackground = null;
     _hasOpaqueFullCanvasBg = false;
     _scopes.clear();
+    _scopeRatio = double.infinity;
     _pixelateScopes = 0;
-    _hasPixelate = false;
-    _palettes.endFrame();
+    _hasScopes = false;
+    _blurScopeCount = 0;
+    _passes.noteFrameEnded();
   }
 
   // ── Internals ─────────────────────────────────────────────────────────
@@ -7603,281 +7709,5 @@ class _TransformedImageRenderItem(
     final saves = item.addToMesh(mesh);
     mesh.leave();
     return saves == 0 ? 0 : saves + 1;
-  }
-}
-
-/// One open pixelate scope during a replay.
-///
-/// [canvas] records the scope at one pixel per block: its transform maps the
-/// scope's local coordinates to logical pixels, then divides by the block
-/// size, so block (i, j) covers logical
-/// `[i·size, (i+1)·size) × [j·size, (j+1)·size)` whatever transform is
-/// active. [end] rasterizes that and draws it back over the logical canvas
-/// rect with nearest-neighbour sampling, so each block stays one flat colour.
-///
-/// A degenerate scope (empty canvas, or a transform that collapses the plane)
-/// passes its items straight through to the parent canvas.
-class _PixelatePass(
-  PixelateBeginRenderItem scope,
-  final Canvas parent,
-
-  /// Logical pixels → [canvas] pixels, before any transform inside the
-  /// scope. The base a nested scope builds its grid on.
-  var Matrix4 logical,
-  final _PaletteImages _palettes, {
-
-  /// What the scope paints, in its own coordinates: the pass then covers only
-  /// the blocks under it. `null` covers the whole canvas.
-  Rect? contentBounds,
-}) {
-  this : _palette = scope.palette, canvas = parent {
-    final size = scope.blockSize;
-    final cols = (scope.width / size).ceil();
-    final rows = (scope.height / size).ceil();
-    if (cols < 1 || rows < 1) return;
-    final current = Matrix4.fromFloat64List(parent.getTransform());
-    final fromLogical = Matrix4.zero();
-    final fromCurrent = Matrix4.zero();
-    if (fromLogical.copyInverse(logical) == 0 ||
-        fromCurrent.copyInverse(current) == 0) {
-      return;
-    }
-    // The grid stays anchored to the canvas origin: a cropped pass is the
-    // same blocks, with fewer of them, moved by a whole number of pixels.
-    var firstCol = 0, firstRow = 0, lastCol = cols, lastRow = rows;
-    if (contentBounds != null) {
-      final painted = MatrixUtils.transformRect(
-        fromLogical.multiplied(current),
-        contentBounds,
-      );
-      if (painted.isFinite) {
-        firstCol = math.max(0, (painted.left / size).floor() - 1);
-        firstRow = math.max(0, (painted.top / size).floor() - 1);
-        lastCol = math.min(cols, (painted.right / size).ceil() + 1);
-        lastRow = math.min(rows, (painted.bottom / size).ceil() + 1);
-        if (firstCol >= lastCol || firstRow >= lastRow) {
-          // Nothing lands on the canvas: one empty block will do.
-          firstCol = firstRow = 0;
-          lastCol = lastRow = 1;
-        }
-      }
-    }
-    _firstCol = firstCol;
-    _firstRow = firstRow;
-    _cols = lastCol - firstCol;
-    _rows = lastRow - firstRow;
-    final (width, height) = Flut5PictureImages.roomySize(_cols, _rows);
-    _imageCols = width;
-    _imageRows = height;
-    _size = size;
-    final blocks = Matrix4.translationValues(
-      -firstCol.toDouble(),
-      -firstRow.toDouble(),
-      0,
-    )..scaleByDouble(1 / size, 1 / size, 1, 1);
-    // Scope-local → logical (logical⁻¹ · current) → blocks.
-    final toBlocks = blocks.multiplied(fromLogical)..multiply(current);
-    // From the parent's transform back to logical: current⁻¹ · logical.
-    _back = fromCurrent..multiply(logical);
-    final recorder = _recorder = ui.PictureRecorder();
-    canvas = Flut5BlendCanvas.like(parent, Canvas(recorder))
-      ..transform(toBlocks.storage);
-    logical = blocks;
-  }
-
-  static final Paint _blockPaint = Paint()..filterQuality = FilterQuality.none;
-
-  /// Where the scope's items draw.
-  Canvas canvas;
-
-  ui.PictureRecorder? _recorder;
-  final List<Color>? _palette;
-  late final Matrix4 _back;
-  late final int _firstCol;
-  late final int _firstRow;
-  late final int _cols;
-  late final int _rows;
-
-  /// Size of the image of the blocks: there may be empty ones after the last
-  /// column and row.
-  late final int _imageCols;
-  late final int _imageRows;
-  late final double _size;
-
-  /// Draws the pixelated scope onto [parent] and returns it.
-  Canvas end() {
-    final recorder = _recorder;
-    if (recorder == null) return parent;
-    // Items balance their own saves; a push() left open in the scope must
-    // not leak into the recording.
-    while (canvas.getSaveCount() > 1) {
-      canvas.restore();
-    }
-    final picture = recorder.endRecording();
-    var image = Flut5PictureImages.make(picture, _imageCols, _imageRows);
-    picture.dispose();
-    final palette = _palette;
-    if (palette != null) {
-      if (Flut5Shaders.palette == null && Flut5Shaders.isLoading) {
-        // Not ready yet: draw nothing rather than the unmatched colours.
-        // The canvas draws every frame, so the scope appears once it lands.
-        image.dispose();
-        return parent;
-      }
-      final snapped = _snap(image, palette);
-      if (snapped != null) {
-        image.dispose();
-        image = snapped;
-      }
-    }
-    parent
-      ..save()
-      ..transform(_back.storage)
-      ..drawImageRect(
-        image,
-        Rect.fromLTWH(0, 0, _cols.toDouble(), _rows.toDouble()),
-        Rect.fromLTWH(
-          _firstCol * _size,
-          _firstRow * _size,
-          _cols * _size,
-          _rows * _size,
-        ),
-        _blockPaint,
-      )
-      ..restore();
-    // The recorded frame keeps its own reference to the pixels.
-    image.dispose();
-    return parent;
-  }
-
-  static bool _warnedNoShader = false;
-
-  /// [blocks] with every pixel — every block — snapped to the nearest
-  /// colour of [palette], or `null` when the palette shader failed to load.
-  /// Runs at one pixel per block, so it costs a few thousand shader runs,
-  /// not a screenful.
-  ui.Image? _snap(ui.Image blocks, List<Color> palette) {
-    final program = Flut5Shaders.palette;
-    if (program == null) {
-      if (!_warnedNoShader) {
-        _warnedNoShader = true;
-        Flut5Console.printLater(
-          'beginPixelate(): the palette shader is unavailable, so the scope '
-          'was drawn without its palette.',
-        );
-      }
-      return null;
-    }
-    final shader = program.fragmentShader()
-      ..setFloat(0, _imageCols.toDouble())
-      ..setFloat(1, _imageRows.toDouble())
-      ..setFloat(2, palette.length.toDouble())
-      ..setImageSampler(0, blocks)
-      ..setImageSampler(1, _palettes.lookup(palette));
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder).drawRect(
-      Rect.fromLTWH(0, 0, _cols.toDouble(), _rows.toDouble()),
-      Paint()..shader = shader,
-    );
-    final picture = recorder.endRecording();
-    final snapped = Flut5PictureImages.make(picture, _imageCols, _imageRows);
-    picture.dispose();
-    shader.dispose();
-    return snapped;
-  }
-}
-
-/// Palette textures for [_PixelatePass._snap], one pixel per colour, keyed
-/// by the colours themselves — a sketch passing a fresh list literal every
-/// frame still reuses one texture.
-///
-/// Kept for the frames that use them: [endFrame] drops every palette the
-/// frame just ended did not draw with, so the cache grows to what a frame
-/// needs and an animated palette never piles up textures.
-class _PaletteImages() {
-  Map<_PaletteKey, ui.Image> _current = {};
-  Map<_PaletteKey, ui.Image> _previous = {};
-
-  static double _srgbToLinear(double v) =>
-      v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
-
-  static double _cbrt(double v) =>
-      v <= 0.0 ? 0.0 : math.pow(v, 1.0 / 3.0).toDouble();
-
-  static int _encode16(double normalized) =>
-      (normalized.clamp(0.0, 1.0) * 65535.0).round();
-
-  ui.Image lookup(List<Color> palette) {
-    final key = _PaletteKey(palette);
-    final hit = _current[key] ?? _previous.remove(key);
-    if (hit != null) return _current[key] = hit;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    // `src` without AA stores each texel verbatim:
-    //   row 0: exact palette colour (premultiplied by Skia/Impeller)
-    //   row 1: opaque high 8 bits of 16-bit OKLab (L, a + 0.5, b + 0.5)
-    //   row 2: opaque low  8 bits of 16-bit OKLab (L, a + 0.5, b + 0.5)
-    final paint = Paint()
-      ..blendMode = BlendMode.src
-      ..isAntiAlias = false;
-    for (var i = 0; i < palette.length; i++) {
-      final c = palette[i];
-      final x = i.toDouble();
-      canvas.drawRect(Rect.fromLTWH(x, 0, 1, 1), paint..color = c);
-
-      final hasAlpha = c.a > 0.0;
-      final r = hasAlpha ? _srgbToLinear(c.r) : 0.0;
-      final g = hasAlpha ? _srgbToLinear(c.g) : 0.0;
-      final b = hasAlpha ? _srgbToLinear(c.b) : 0.0;
-      final l = _cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-      final m = _cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-      final s = _cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-      final labL = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
-      final labA = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-      final labB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-
-      final qL = _encode16(labL);
-      final qA = _encode16(labA + 0.5);
-      final qB = _encode16(labB + 0.5);
-      canvas.drawRect(
-        Rect.fromLTWH(x, 1, 1, 1),
-        paint..color = Color.fromARGB(255, qL >> 8, qA >> 8, qB >> 8),
-      );
-      canvas.drawRect(
-        Rect.fromLTWH(x, 2, 1, 1),
-        paint..color = Color.fromARGB(255, qL & 0xFF, qA & 0xFF, qB & 0xFF),
-      );
-    }
-    final picture = recorder.endRecording();
-    final image = Flut5PictureImages.make(picture, palette.length, 3);
-    picture.dispose();
-    return _current[key] = image;
-  }
-
-  void endFrame() {
-    // Recorded frames hold their own references, so disposing is safe.
-    for (final image in _previous.values) {
-      image.dispose();
-    }
-    _previous = _current;
-    _current = {};
-  }
-}
-
-class _PaletteKey(final List<Color> colors) {
-  this : hashCode = Object.hashAll(colors);
-
-  @override
-  final int hashCode;
-
-  @override
-  bool operator ==(Object other) {
-    if (other is! _PaletteKey || other.hashCode != hashCode) return false;
-    final a = colors, b = other.colors;
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 }

@@ -2,12 +2,14 @@ import 'package:flutter/widgets.dart';
 
 import '../../../text/flut5_text_cache.dart';
 import '../../flut5_shadow.dart';
+import '../flut5_blurred_shape.dart';
 import '../flut5_glyph_grid.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
 import '../flut5_shape_mesh.dart';
 import '../flut5_soft_fill.dart';
 import '../flut5_soft_stamps.dart';
+import '../flut5_soft_subject.dart';
 
 /// A shape with a fill, an outline and a shadow, each of them optional.
 abstract class ShapeRenderItem(
@@ -31,6 +33,32 @@ abstract class ShapeRenderItem(
   /// Adds the shape to [mesh] the way [draw] draws it, and returns whether it
   /// could.
   bool addShapeTo(Flut5ShapeMesh mesh, Paint paint) => false;
+
+  /// The shape for the shader that blurs it, or `null` if it isn't one that
+  /// has a formula.
+  Flut5BlurredShape? get blurredShape => null;
+
+  /// Only shapes with an outline need it: `blur()` gives others a [fillBlur].
+  @override
+  Flut5SoftSubject? get softSubject {
+    final stroke = strokePaint, box = bounds;
+    if (stroke == null || box == null || shadow != null || fillBlur > 0) {
+      return null;
+    }
+    final look = this.look;
+    if (look == null) return null;
+    final reach = flut5StrokeReach(stroke, stroke.strokeWidth, sharp: true);
+    return Flut5SoftSubject.of(look, box.inflate(reach), fillPaint, stroke, (
+      fill,
+      stroke,
+    ) {
+      final kept = this.kept;
+      return (canvas) {
+        if (fill != null) kept.draw(canvas, fill);
+        kept.draw(canvas, stroke!);
+      };
+    });
+  }
 
   /// What the shape looks like, for [Flut5SoftStamps]. `null` if it takes too
   /// long to tell.
@@ -182,8 +210,12 @@ abstract class ShapeRenderItem(
     final fill = fillPaint, stroke = strokePaint;
     if (fill != null && !addShapeTo(mesh, fill)) return 0;
     if (stroke != null && !addShapeTo(mesh, stroke)) return 0;
-    return (fill == null ? 0 : 1) + (stroke == null ? 0 : 1);
+    return calls * ((fill == null ? 0 : 1) + (stroke == null ? 0 : 1));
   }
+
+  /// How many canvas calls of plain shapes it takes as long as to fill it, or to
+  /// draw its outline.
+  int get calls => 1;
 
   @override
   bool get keepsCanvasTransform => true;

@@ -28,6 +28,9 @@ class TextDynamicBatchRenderItem(final List<Flut5TextDynamicEntry> entries)
   bool get keepsCanvasTransform => true;
 
   @override
+  bool get isFromSharpImage => true;
+
+  @override
   int addToMesh(Flut5ShapeMesh mesh) =>
       mesh.isWorthAdding(_letterCount) ? mesh.canvas.record(this) : 0;
 

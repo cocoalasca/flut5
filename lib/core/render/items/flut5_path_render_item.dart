@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import '../flut5_blurred_shape.dart';
 import '../flut5_shape_mesh.dart';
 import '../flut5_soft_stamps.dart';
 import '../flut5_traced_path.dart';
@@ -28,6 +29,12 @@ class PathRenderItem(
   Path get outline => Flut5TracedPath.realOf(path);
 
   @override
+  Flut5BlurredShape? get blurredShape {
+    final corners = this.corners;
+    return corners == null ? null : Flut5BlurredShape.ofCorners(corners);
+  }
+
+  @override
   Flut5SoftLook? get look {
     final corners = this.corners, path = this.path;
     if (corners != null) return Flut5SoftLook.polygon(7, corners);
@@ -44,6 +51,15 @@ class PathRenderItem(
     soft: soft,
     fillBlur: fillBlur,
   );
+
+  /// The canvas goes from corner to corner, too.
+  @override
+  int get calls {
+    final path = this.path;
+    return path is Flut5TracedPath
+        ? Flut5ShapeMesh.callsFor(path.pointCount)
+        : 1;
+  }
 
   @override
   void draw(Canvas canvas, Paint paint) =>

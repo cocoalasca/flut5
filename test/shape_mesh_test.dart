@@ -1333,6 +1333,26 @@ void main() {
       }
     });
 
+    test('in a sketch of a few long lines: they are worth many calls', () {
+      void lines(Flut5Engine e) {
+        e.noFill();
+        for (var line = 0; line < 6; line++) {
+          e.stroke(_colorOf(line));
+          e.beginShape();
+          for (var i = 0; i < 300; i++) {
+            e.vertex(i * 0.6, 20.0 + 12 * line + 6 * math.sin(i * 0.2));
+          }
+          e.endShape();
+        }
+        circles(e, 60, apart: 2);
+      }
+
+      for (var frame = 0; frame < 100; frame++) {
+        final calls = callsOf(lines);
+        expect(calls, contains(#drawVertices), reason: 'frame $frame');
+      }
+    });
+
     test('and only the first frame is drawn twice to find out', () {
       final item = _CountingItem();
       final replay = Flut5MeshReplay();

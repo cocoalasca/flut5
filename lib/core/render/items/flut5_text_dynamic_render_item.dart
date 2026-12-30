@@ -3,11 +3,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flut5/text/flut5_text_cache.dart';
+import 'package:flut5/text/flut5_text_shaping.dart';
 
 import '../../flut5_shadow.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
 import '../flut5_shape_mesh.dart';
+import '../flut5_soft_subject.dart';
 import '../flut5_wide_gamut.dart';
 
 /// Dynamic text in an item of its own: a label with no other text around it,
@@ -140,7 +142,37 @@ class TextDynamicRenderItem.of(
   );
 
   @override
+  Flut5SoftSubject? get softSubject {
+    if (!_isPlain ||
+        shadow != null ||
+        text.isEmpty ||
+        flut5HasColorEmoji(text)) {
+      return null;
+    }
+    final look = Flut5SoftText.lookOf(
+      text,
+      _entry.font,
+      bounds!,
+      align: textAlign,
+      maxWidth: maxWidth,
+      leading: textLeading,
+      letterSpacing: letterSpacing,
+      isStatic: false,
+    );
+    return Flut5SoftSubject.of(look, inkBounds!, fillPaint, strokePaint, (
+      fill,
+      stroke,
+    ) {
+      final text = TextDynamicRenderItem.of(_entry.painted(fill, stroke));
+      return (canvas) => Flut5SoftText.drawOnSheet(() => text.execute(canvas));
+    });
+  }
+
+  @override
   bool get keepsCanvasTransform => true;
+
+  @override
+  bool get isFromSharpImage => true;
 
   @override
   int addToMesh(Flut5ShapeMesh mesh) =>

@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show kIsWasm, kIsWeb, visibleForTesting;
 
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_canvas.dart';
@@ -10,12 +11,14 @@ import 'flut5_mesh_contour.dart';
 import 'flut5_mesh_paints.dart';
 import 'flut5_pixel_coverage.dart';
 import 'flut5_shaders.dart';
+import 'flut5_soft_fill.dart';
 import 'flut5_soft_stamps.dart';
 import 'flut5_traced_path.dart';
 
 part 'flut5_shape_mesh_contours.dart';
 part 'flut5_shape_mesh_marks.dart';
 part 'flut5_shape_mesh_pixels.dart';
+part 'flut5_shape_mesh_tiny.dart';
 
 /// Simple shapes of any colours, in the order they are drawn, as one mesh of
 /// triangles that takes a single canvas call.
@@ -84,6 +87,16 @@ class Flut5ShapeMesh({
   /// lies exactly on them. Then a shape that has no triangles can be added pixel
   /// by pixel, see [Flut5MeshPixels]. `0` if not.
   double pixelRatio = 0;
+
+  /// Whether shapes smaller than a pixel only have to give off the right light,
+  /// see [Flut5MeshTiny].
+  bool addsTiny = false;
+
+  /// Whether each pixel is seen by itself, as in a pixelate scope. A circle that
+  /// is smaller than one, and an outline that is thinner, then have to be as
+  /// bright as on a canvas: see [Flut5MeshTiny._addTinyDot] and
+  /// [Flut5MeshTiny._addThinSides].
+  bool showsPixels = false;
 
   /// How many pixels were looked at for that.
   int _pixelWork = 0;
@@ -273,6 +286,8 @@ class Flut5ShapeMesh({
   /// Adds a circle, filled or outlined as [paint] says.
   bool addCircle(double x, double y, double radius, Paint paint) =>
       _addCircle(x, y, radius, paint) ||
+      _addTinyDot(x, y, radius, radius, paint) ||
+      _addTinyOval(x, y, radius, radius, paint) ||
       _addPixels(paint, (path) => path.addOval(_around(x, y, radius)));
 
   static Rect _around(double x, double y, double radius) =>
@@ -302,6 +317,8 @@ class Flut5ShapeMesh({
     for (var i = start; i + 1 < end; i += 2) {
       final x = centers[i], y = centers[i + 1];
       if (!_addDisc(x, y, radius, _lastFillColor) &&
+          !_addTinyDot(x, y, radius, radius, paint) &&
+          !_addTinyOval(x, y, radius, radius, paint) &&
           !_addPixels(paint, (path) => path.addOval(_around(x, y, radius)))) {
         return false;
       }
@@ -324,6 +341,7 @@ class Flut5ShapeMesh({
     for (var i = start; i + 1 < end; i += 2) {
       final x = centers[i], y = centers[i + 1];
       if (!_addBox(x, y, half, half, 1, 0, _lastFillColor) &&
+          !_addTinyBox(x, y, half, half, 1, 0, _lastFillColor) &&
           !_addPixels(paint, (path) => path.addRect(_around(x, y, half)))) {
         return false;
       }
@@ -348,7 +366,9 @@ class Flut5ShapeMesh({
     _ownEdges++;
     if (!_takesStroke(paint)) return false;
     final half = _lastStrokeWidth / 2, cap = paint.strokeCap;
-    return _addLine(x1, y1, x2, y2, half, cap, _lastStrokeColor) ||
+    return _addThinLine(x1, y1, x2, y2, paint) ||
+        _addLine(x1, y1, x2, y2, half, cap, _lastStrokeColor) ||
+        _addTinyLine(x1, y1, x2, y2, paint) ||
         _addPixels(paint, (path) {
           path
             ..moveTo(x1, y1)
@@ -358,7 +378,9 @@ class Flut5ShapeMesh({
 
   /// Adds a rect, filled or outlined as [paint] says.
   bool addRect(Rect rect, Paint paint) =>
-      _addRect(rect, paint) || _addPixels(paint, (path) => path.addRect(rect));
+      _addRect(rect, paint) ||
+      _addTinyRect(rect, 0, paint) ||
+      _addPixels(paint, (path) => path.addRect(rect));
 
   bool _addRect(Rect rect, Paint paint) {
     final x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
@@ -368,8 +390,11 @@ class Flut5ShapeMesh({
       return _takesFill(paint) &&
           _addBox(x, y, halfWidth, halfHeight, 1, 0, _lastFillColor);
     }
+    if (!_takesStroke(paint)) return false;
+    if (_isTurned && _hasThinSides(paint.strokeWidth)) {
+      return _addThinFrame(x, y, halfWidth, halfHeight, 1, 0, _lastStrokeColor);
+    }
     return paint.strokeJoin == StrokeJoin.miter &&
-        _takesStroke(paint) &&
         _addFrame(
           x,
           y,
@@ -385,7 +410,9 @@ class Flut5ShapeMesh({
   /// Adds a rounded rect whose corners are all quarters of one circle, filled
   /// or outlined as [paint] says.
   bool addCard(RRect card, Paint paint) =>
-      _addCard(card, paint) || _addPixels(paint, (path) => path.addRRect(card));
+      _addCard(card, paint) ||
+      _addTinyCard(card, paint) ||
+      _addPixels(paint, (path) => path.addRRect(card));
 
   bool _addCard(RRect card, Paint paint) {
     _ownEdges++;
@@ -473,6 +500,7 @@ class Flut5ShapeMesh({
   bool addEllipse(Rect rect, Paint paint) =>
       _addEllipse(rect, paint) ||
       _addNarrowEllipse(rect, paint) ||
+      _addTinyEllipse(rect, paint) ||
       _addPixels(paint, (path) => path.addOval(rect));
 
   bool _addEllipse(Rect rect, Paint paint) {
@@ -513,6 +541,10 @@ class Flut5ShapeMesh({
       if (_tracePolygon(corners) && _addArea(_lastFillColor)) return true;
     } else {
       if (!_takesStroke(paint)) return false;
+      final count = corners.length >> 1;
+      if (_isOfThinSides(paint.strokeWidth, corners, count, isClosed: true)) {
+        return _addThinSides(corners, count, isClosed: true);
+      }
       if (paint.strokeJoin == StrokeJoin.miter &&
           _tracePolygon(corners) &&
           _addOutline(_lastStrokeWidth / 2, _lastStrokeColor)) {

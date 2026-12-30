@@ -61,6 +61,18 @@ class Flut5TracedPath() implements Path {
 
   bool get isEmpty => _stepCount == 0;
 
+  /// About how many points it goes through.
+  int get pointCount => _numberCount >> 1;
+
+  /// Whether it goes from point to point in straight lines.
+  bool get isStraight {
+    for (var i = 0; i < _stepCount; i++) {
+      final step = _steps[i];
+      if (step > _line && step != _close && step != _polygon) return false;
+    }
+    return _isTraceable;
+  }
+
   /// How many contours it has, or more than one if that isn't clear.
   int _contourCount = 0;
 

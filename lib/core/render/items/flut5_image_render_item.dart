@@ -62,6 +62,10 @@ class ImageRenderItem({
   bool get keepsCanvasTransform => true;
 
   @override
+  bool get isFromSharpImage =>
+      filterQuality == FilterQuality.none || filterQuality == FilterQuality.low;
+
+  @override
   int addToMesh(Flut5ShapeMesh mesh) {
     if (shadow != null || !mesh.takesMode(blendMode)) return 0;
     final color = tint?.toARGB32() ?? 0xFFFFFFFF;

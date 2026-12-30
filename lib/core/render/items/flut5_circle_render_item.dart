@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_blurred_shape.dart';
 import '../flut5_shape_mesh.dart';
 import '../flut5_soft_stamps.dart';
 import 'flut5_shape_render_item.dart';
@@ -14,6 +15,16 @@ class CircleRenderItem(
 }) extends ShapeRenderItem {
   @override
   Rect? get bounds => Rect.fromCircle(center: center, radius: radius);
+
+  @override
+  Flut5BlurredShape get blurredShape => Flut5BlurredShape(
+    center.dx,
+    center.dy,
+    radius,
+    radius,
+    radiusX: radius,
+    radiusY: radius,
+  );
 
   @override
   bool get hasOwnBlur => true;

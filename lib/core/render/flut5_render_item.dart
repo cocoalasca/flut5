@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'flut5_shape_mesh.dart';
+import 'flut5_soft_subject.dart';
 
 /// Base class for all drawing commands stored in the Flut5 render queue.
 ///
@@ -31,6 +32,10 @@ abstract class Flut5RenderItem() {
   /// Off by default: an item that says nothing is assumed to move it.
   bool get keepsCanvasTransform => false;
 
+  /// Whether it is drawn from an image that has no smaller copies of itself.
+  /// Drawn at less than half its size, some of the pixels would be left out.
+  bool get isFromSharpImage => false;
+
   /// Adds everything this item draws to [mesh], where the browser draws it
   /// together with its neighbours, and returns how many canvas calls that
   /// saves. `0` if [mesh] can't take all of it; it is then put back to what
@@ -44,4 +49,8 @@ abstract class Flut5RenderItem() {
 
   /// Draws what [addRestToMesh] leaves out.
   void executeUnderRest(Canvas canvas) {}
+
+  /// What is drawn, for an image of it blurred. `null` if it can't be kept as
+  /// one, or has another way to be drawn.
+  Flut5SoftSubject? get softSubject => null;
 }

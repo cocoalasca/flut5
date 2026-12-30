@@ -40,6 +40,30 @@ final class Flut5TextDynamicEntry(
   /// a rotation can't change the density glyphs are rasterized at.
   final double _foldScale,
 ) {
+  /// The same text with other paints that hold nothing but colours.
+  Flut5TextDynamicEntry painted(Paint? fill, Paint? stroke) =>
+      Flut5TextDynamicEntry(
+        _text,
+        _x,
+        _y,
+        _font,
+        _align,
+        _maxWidth,
+        _leading,
+        _letterSpacing,
+        fill,
+        stroke,
+        fill?.color.toARGB32() ?? 0,
+        stroke?.color.toARGB32() ?? 0,
+        _strokeWidth,
+        _shadow,
+        _foldA,
+        _foldB,
+        _foldDx,
+        _foldDy,
+        _foldScale,
+      );
+
   String get text => _text;
   double get x => _x;
   double get y => _y;

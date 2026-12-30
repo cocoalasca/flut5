@@ -91,6 +91,61 @@ void main() {
     }
   }
 
+  // What `blur()` would otherwise need a layer for.
+  final layered = <String, void Function(Flut5Engine e)>{
+    'text': (e) => e
+      ..textSize(18)
+      ..text('Soft', -20, -10),
+    'outlined text': (e) => e
+      ..textSize(24)
+      ..stroke(const Color(0xFFFF2000))
+      ..strokeWeight(2)
+      ..text('Soft', -26, -14),
+    'static text': (e) => e
+      ..textSize(18)
+      ..textStatic('Soft', -20, -10),
+    'an outlined star': (e) => e
+      ..stroke(const Color(0xFFFF2000))
+      ..strokeWeight(3)
+      ..star(0, 0, 10, 24, 5),
+    'the outline of a triangle': (e) => e
+      ..noFill()
+      ..stroke(const Color(0x80FF2000))
+      ..strokeWeight(4)
+      ..triangle(-20, 16, 22, 10, 2, -22),
+  };
+  for (final MapEntry(key: name, value: shape) in layered.entries) {
+    test('$name, blurred: a stamp looks like the layer', () async {
+      void draw(Flut5Engine e) {
+        e
+          ..blur(5)
+          ..translate(60, 60);
+        shape(e);
+      }
+
+      final sketch = _Sketch();
+      final before = await sketch.pixels(draw);
+      for (var frame = 0; frame < 6; frame++) {
+        await sketch.pixels(draw);
+      }
+      expect(Flut5SoftStamps.debugCount, 1);
+      expect(_worst(await sketch.pixels(draw), before), isAsGoodAs(9));
+    });
+  }
+
+  test('text that changes in every frame gets no stamps', () async {
+    final sketch = _Sketch();
+    for (var frame = 0; frame < 30; frame++) {
+      await sketch.pixels(
+        (e) => e
+          ..blur(5)
+          ..textSize(18)
+          ..text('$frame frames', 10, 40),
+      );
+    }
+    expect(Flut5SoftStamps.debugCount, 0);
+  });
+
   test('a shape that moves and turns needs one stamp', () async {
     for (final isMesh in [false, true]) {
       Flut5SoftStamps.clear();

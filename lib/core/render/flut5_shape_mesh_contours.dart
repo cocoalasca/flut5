@@ -205,8 +205,13 @@ extension Flut5MeshContours on Flut5ShapeMesh {
     return isFilled ? _fillContour() : _outlineContour(paint);
   }
 
+  /// With skwasm the canvas is quicker with paths that go through more points
+  /// than this if they cover few pixels, as they do in a pixelate scope.
+  static const int _mostPointsForBlocks = 64;
+
   /// Adds the contours of [path], filled or outlined as [paint] says.
   bool addPath(Flut5TracedPath path, Paint paint) {
+    if (kIsWasm && showsPixels && path.pointCount > _mostPointsForBlocks) return false;
     final vertexCount = _vertexCount, partCount = _partCount;
     if (_addPath(path, paint)) return true;
     if (!_canAddPixels) return false;
@@ -231,13 +236,20 @@ extension Flut5MeshContours on Flut5ShapeMesh {
             path.crossesClearly)) {
       return false;
     }
+    final width = paint.strokeWidth;
+    final isStraight = !isFilled && _hasThinSides(width) && path.isStraight;
     var isBetterAsPixels = false;
     return path.trace(
       _startContour(half),
       (contour, isClosed) {
         if (isBetterAsPixels) return false;
         contour.isClosed = isFilled || isClosed;
-        return isFilled ? _fillContour() : _outlineContour(paint);
+        if (isFilled) return _fillContour();
+        final points = contour.points, count = contour.count;
+        return isStraight &&
+                _isOfThinSides(width, points, count, isClosed: isClosed)
+            ? _addThinSides(points, count, isClosed: isClosed)
+            : _outlineContour(paint);
       },
       takeOval: (oval, a, b, dx, dy) {
         // The width of an outline doesn't scale along.

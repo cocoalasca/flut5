@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../flut5_blurred_shape.dart';
 import '../flut5_shape_mesh.dart';
 import '../flut5_soft_fill.dart';
 import '../flut5_soft_stamps.dart';
@@ -23,6 +24,20 @@ class RectRenderItem(
     return card == null || Flut5SoftFill.hasEvenCorners(card)
         ? null
         : (Path()..addRRect(card));
+  }
+
+  @override
+  Flut5BlurredShape? get blurredShape {
+    final card = rrect;
+    if (card == null) return Flut5BlurredShape.box(rect);
+    final radius = card.tlRadiusX;
+    return Flut5SoftFill.hasEvenCorners(card)
+        ? Flut5BlurredShape.box(
+            card.outerRect,
+            radiusX: radius,
+            radiusY: radius,
+          )
+        : null;
   }
 
   /// Rounded ones only if there is something between their corners that all
