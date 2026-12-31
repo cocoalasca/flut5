@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:flut5/core/render/flut5_snapshot_size.dart';
 import 'package:flut5/flut5.dart';
 
 const bool _isJsWeb = kIsWeb && !kIsWasm;
@@ -128,6 +129,33 @@ void main() {
       e.frameSnapshotResolutionFactor = 0.6;
       expect(e.effectiveFrameSnapshotResolutionFactor, closeTo(0.6, 1e-9));
       expect(e.frameSnapshotCapBinding, isNull);
+    });
+
+    test('a canvas on a 4K screen has all of its pixels by default', () {
+      for (final (size, pixelRatio) in [
+        (const Size(1920, 1080), 2.0),
+        (const Size(1280, 800), 3.0),
+        (const Size(4096, 2304), 1.0),
+      ]) {
+        final e = sized(size, pixelRatio);
+        expect(e.effectiveFrameSnapshotResolutionFactor, closeTo(1, 1e-9));
+        expect(e.frameSnapshotCapBinding, isNull);
+        final pixels = Flut5SnapshotSize.best(e, size);
+        expect(pixels.isInPixelsOf(pixelRatio), isTrue);
+      }
+    });
+
+    test('a limit that a sketch sets holds on a 4K screen too', () {
+      const size = Size(1920, 1080);
+      final e = sized(size, 2)..frameSnapshotMaxPixels = 7000000;
+      expect(e.effectiveFrameSnapshotResolutionFactor, lessThan(0.93));
+      expect(e.frameSnapshotCapBinding, 'px');
+      final pixels = Flut5SnapshotSize.best(e, size);
+      expect(pixels.width * pixels.height, closeTo(7000000, 4000));
+
+      final other = sized(size, 2)..frameSnapshotMaxResolution = 3000;
+      expect(Flut5SnapshotSize.best(other, size).width, 3000);
+      expect(other.frameSnapshotCapBinding, 'edge');
     });
 
     test('the edge cap binds first on a wide canvas', () {

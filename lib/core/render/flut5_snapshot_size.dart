@@ -60,13 +60,13 @@ class const Flut5SnapshotSize._({
   /// The size [engine]'s settings, its calibration and its throttle ask for
   /// right now.
   factory Flut5SnapshotSize.current(Flut5Engine engine, Size canvas) {
-    final largest = _scaleFor(
+    final largest = scaleFor(
       engine,
       canvas,
       engine.frameSnapshotResolutionFactorMax,
     );
-    var floor = _scaleFor(engine, canvas, engine.frameSnapshotResolutionFactor);
-    var scale = _scaleFor(engine, canvas, engine.frameSnapshotCalibratedFactor);
+    var floor = scaleFor(engine, canvas, engine.frameSnapshotResolutionFactor);
+    var scale = scaleFor(engine, canvas, engine.frameSnapshotCalibratedFactor);
     // The throttle may go below what calibration settled on, but not below the
     // resolution the sketch is guaranteed.
     if (engine.adaptiveSnapshotThrottle) {
@@ -91,7 +91,7 @@ class const Flut5SnapshotSize._({
       engine.frameSnapshotResolutionFactor,
     );
     return Flut5SnapshotSize._at(
-      _scaleFor(engine, canvas, factor),
+      scaleFor(engine, canvas, factor),
       canvas,
       pixelRatio: engine.devicePixelRatio,
     );
@@ -102,23 +102,42 @@ class const Flut5SnapshotSize._({
   bool isInPixelsOf(double pixelRatio) =>
       scaleX == pixelRatio && scaleY == pixelRatio;
 
+  /// What [Flut5Engine.frameSnapshotMaxResolution] and
+  /// [Flut5Engine.frameSnapshotMaxPixels] are by default.
+  static const int defaultLongestSide = 3600;
+  static const int defaultMostPixels = 8000000;
+
+  /// The largest canvas that is stored in every pixel of the screen although
+  /// that is more than the default limits: one that fills a 4K screen.
+  static const int _longestFullSide = 4096;
+  static const int _mostFullPixels = 9500000;
+
   /// Stored pixels per logical pixel at [factor] of the screen's resolution,
   /// within [Flut5Engine.frameSnapshotMaxResolution] (the longest side, which
   /// bounds how soft the trail gets) and [Flut5Engine.frameSnapshotMaxPixels]
   /// (the area, which bounds its memory).
-  static double _scaleFor(Flut5Engine engine, Size canvas, double factor) {
+  static double scaleFor(Flut5Engine engine, Size canvas, double factor) {
     final pixelRatio = engine.devicePixelRatio > 0
         ? engine.devicePixelRatio
         : 1.0;
+    final longestSide = math.max(canvas.width, canvas.height);
+    final area = canvas.width * canvas.height;
     var scale = pixelRatio * factor;
     final maxSide = engine.frameSnapshotMaxResolution;
+    final maxPixels = engine.frameSnapshotMaxPixels;
+    // A trail in the pixels of the screen is by far the fastest, which is worth
+    // the memory. Larger screens can't have that within any sensible limit, and
+    // on the slower way each pixel more takes time.
+    if (maxSide == defaultLongestSide &&
+        maxPixels == defaultMostPixels &&
+        longestSide * pixelRatio <= _longestFullSide &&
+        area * pixelRatio * pixelRatio <= _mostFullPixels) {
+      return scale;
+    }
     if (maxSide != null && maxSide > 0) {
-      final longestSide = math.max(canvas.width, canvas.height);
       scale = math.min(scale, maxSide / longestSide);
     }
-    final maxPixels = engine.frameSnapshotMaxPixels;
     if (maxPixels != null) {
-      final area = canvas.width * canvas.height;
       scale = math.min(scale, math.sqrt(maxPixels / area));
     }
     return scale;

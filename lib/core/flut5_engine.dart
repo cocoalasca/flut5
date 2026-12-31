@@ -41,6 +41,7 @@ import 'flut5_wheel.dart';
 import 'flut5_transform.dart';
 import 'render/flut5_dash.dart';
 import 'render/flut5_render_queue.dart';
+import 'render/flut5_snapshot_size.dart';
 import 'sketch_environment.dart';
 
 /// The core engine behind Flut5.
@@ -686,7 +687,7 @@ final class Flut5Engine()
   /// than flash it away.
   bool preserveSnapshotOnResize = false;
 
-  int? _frameSnapshotMaxResolution = 3600;
+  int? _frameSnapshotMaxResolution = Flut5SnapshotSize.defaultLongestSide;
 
   /// Optional cap on the snapshot's longest physical-pixel edge.
   ///
@@ -695,12 +696,11 @@ final class Flut5Engine()
   /// can get. [frameSnapshotMaxPixels] is the memory limit. Both apply and
   /// the tighter one wins, along with [frameSnapshotResolutionFactor].
   ///
-  /// Defaults to `3600` — full native resolution for canvases up to 1800
-  /// logical pixels on the longest edge of a 2× display, which covers a
-  /// maximized window on current desktop hardware. The previous default of
-  /// `2760` was sized for a 1380-logical world and had quietly begun capping
-  /// ordinary desktop canvases: a fullscreen sketch on a 5K display captured
-  /// at ~0.54 of native without anything saying so.
+  /// Defaults to `3600`. As long as both limits are the default ones, a canvas
+  /// of up to 4096 pixels and 9.5 MP, as on a 4K screen, has its trail stored
+  /// in all of them all the same. A trail that is as sharp as its screen is
+  /// also the fastest one: it stays in WebGL in browsers, and elsewhere a frame
+  /// is stored and shown in one drawing instead of two.
   ///
   /// Displayed frame rate is guarded independently by the async capture
   /// and, when [adaptiveSnapshotThrottle] is enabled, by the throttle: an
@@ -724,7 +724,7 @@ final class Flut5Engine()
     clearFrameSnapshot();
   }
 
-  int? _frameSnapshotMaxPixels = 8000000;
+  int? _frameSnapshotMaxPixels = Flut5SnapshotSize.defaultMostPixels;
 
   /// Optional cap on the snapshot's total physical pixel count — the memory
   /// limit of the pair, and the one that holds at any aspect ratio.
@@ -741,7 +741,8 @@ final class Flut5Engine()
   /// working set. It sits just above the 16:9 shape of the default edge cap,
   /// which is deliberate: on wide canvases the edge cap binds first and
   /// governs sharpness, and this only takes over on square-ish ones where the
-  /// edge cap would otherwise let memory run.
+  /// edge cap would otherwise let memory run. Up to 4K the defaults make an
+  /// exception, see [frameSnapshotMaxResolution].
   ///
   /// Set to `null` to remove the budget. Changing it drops the existing
   /// snapshot so the next frame recaptures at the new resolution.
@@ -1346,24 +1347,9 @@ final class Flut5Engine()
   ///
   /// See [frameSnapshotCapBinding] for *which* limit is responsible.
   double get effectiveFrameSnapshotResolutionFactor {
-    final dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
-    final size = _env.size;
-    var factor = frameSnapshotCalibratedFactor;
-    final longestLogical = size.width > size.height ? size.width : size.height;
-    final edgeCap = _frameSnapshotMaxResolution;
-    if (edgeCap != null && edgeCap > 0 && longestLogical > 0) {
-      final capFactor = edgeCap / (longestLogical * dpr);
-      if (capFactor < factor) factor = capFactor;
-    }
-    final logicalArea = size.width * size.height;
-    final pixelCap = _frameSnapshotMaxPixels;
-    if (pixelCap != null && pixelCap > 0 && logicalArea > 0) {
-      // Physical pixels scale with the square of the capture scale, so the
-      // factor a pixel budget permits is the square root of the ratio.
-      final capFactor = math.sqrt(pixelCap / logicalArea) / dpr;
-      if (capFactor < factor) factor = capFactor;
-    }
-    return factor;
+    final factor = frameSnapshotCalibratedFactor;
+    final scale = Flut5SnapshotSize.scaleFor(this, _env.size, factor);
+    return devicePixelRatio > 0 ? scale / devicePixelRatio : scale;
   }
 
   /// Which limit is holding [effectiveFrameSnapshotResolutionFactor] below
