@@ -58,6 +58,58 @@ double _turnOf(List<Offset> contour) {
   return sum;
 }
 
+/// A path that only takes down the corners it is given.
+class _CornerList() implements Path {
+  final List<Offset> corners = [];
+
+  @override
+  void moveTo(double x, double y) => corners.add(Offset(x, y));
+  @override
+  void lineTo(double x, double y) => corners.add(Offset(x, y));
+  @override
+  void close() {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Every place where the outline of [field] crosses the side of a block, from
+/// the strengths of all corners, each measured on its own.
+List<Offset> _plainCrossingsOf(Flut5MetaballsField field) {
+  final size = field.resolution;
+  // One over the root of the strength: 1 on the outline, less inside.
+  double distanceAt(int column, int row) {
+    if (column < 0 || column > field.columns) return double.infinity;
+    if (row < 0 || row > field.rows) return double.infinity;
+    var strength = 0.0;
+    for (final Flut5MetaballMixin(:position, :radius) in field.balls) {
+      final x = column * size - position.x, y = row * size - position.y;
+      strength += radius * radius / (x * x + y * y);
+    }
+    return 1 / math.sqrt(strength);
+  }
+
+  final crossings = <Offset>[];
+  for (var row = -1; row <= field.rows; row++) {
+    for (var column = -1; column <= field.columns; column++) {
+      final here = distanceAt(column, row);
+      for (final (right, down) in [(1, 0), (0, 1)]) {
+        final there = distanceAt(column + right, row + down);
+        if ((here <= 1) == (there <= 1)) continue;
+        // Around the field the outline is closed right at its edge.
+        final share = here.isInfinite
+            ? 1.0
+            : there.isInfinite
+            ? 0.0
+            : (1 - here) / (there - here);
+        crossings.add(
+          Offset((column + right * share) * size, (row + down * share) * size),
+        );
+      }
+    }
+  }
+  return crossings;
+}
+
 Future<Uint8List> _pixelsOf(
   Flut5Engine engine, {
   int width = 200,
@@ -316,6 +368,44 @@ void main() {
         );
       }
       expect(saddles, greaterThan(5));
+    });
+
+    test('it crosses the blocks where every corner measured alone says', () {
+      final random = math.Random(9);
+      double upTo(double size) => random.nextDouble() * size;
+      final fields = {
+        'none near another': [_ball(60, 60, 30), _ball(230, 150, 45)],
+        'one in another': [_ball(150, 100, 80), _ball(160, 100, 20)],
+        'past the edges': [_ball(-40, 90, 70), _ball(290, 210, 60)],
+        'far away': [_ball(-900, 100, 850), _ball(200, 100, 15)],
+        'on corners': [_ball(100, 100, 30), _ball(150, 100, 25)],
+        'as good as on a corner': [_ball(1e-160, 1e-160, 50)],
+        'next to nothing': [_ball(100, 100, 1e-3), _ball(130, 80, 30)],
+        for (var i = 0; i < 60; i++)
+          'random $i': [
+            for (var ball = 0; ball < 2 + i % 20; ball++)
+              _ball(upTo(300), upTo(200), 2 + upTo(i.isEven ? 15 : 50)),
+          ],
+      };
+      for (final MapEntry(key: name, value: balls) in fields.entries) {
+        final engine = Flut5Engine();
+        final field = Flut5MetaballsField(40, 60, flut5: engine);
+        balls.forEach(field.addBall);
+        final outline = _CornerList();
+        engine.batchPath = outline;
+        field.draw(0, 0);
+
+        final expected = _plainCrossingsOf(field);
+        expect(expected, isNotEmpty, reason: name);
+        bool isIn(List<Offset> points, Offset point) =>
+            points.any((other) => (other - point).distance < 1e-9);
+        for (final crossing in expected) {
+          expect(isIn(outline.corners, crossing), isTrue, reason: name);
+        }
+        for (final corner in outline.corners) {
+          expect(isIn(expected, corner), isTrue, reason: name);
+        }
+      }
     });
 
     test('a blob that reaches past the field is closed at its edge', () {

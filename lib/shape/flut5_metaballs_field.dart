@@ -158,6 +158,7 @@ final class Flut5MetaballsField(
   /// field, so it stays in place while the balls move.
   void draw(double x, double y) {
     final engine = _engine;
+    _readBalls();
     _measureStrengths();
     _linkCrossings();
     _traceContours(x, y);
@@ -222,51 +223,102 @@ final class Flut5MetaballsField(
   late final int _cornerCount = _cornersPerRow * _cornerRows;
   late final Float64List _strengths = Float64List(_cornerCount);
 
-  /// The square of the radius of [ball], or 0 if it has to be left out: one
-  /// ball without a size or a place must not take all the others with it.
-  static double _reachOf(Flut5MetaballMixin ball) {
-    final Flut5MetaballMixin(:position, :radius) = ball;
-    final reach = radius * radius;
-    return radius > 0 && (position.x + position.y + reach).isFinite ? reach : 0;
+  /// The balls that count, for one draw. Objects and not lists of numbers: every
+  /// look into one of those is a function call in debug mode on the web.
+  List<_PlainBall> _plainBalls = const [];
+
+  /// Leaves out balls without a size or a place: one of them must not take all
+  /// the others with it.
+  void _readBalls() {
+    _plainBalls = [
+      for (final Flut5MetaballMixin(:position, :radius) in balls)
+        if (radius > 0 &&
+            radius * radius > 0 &&
+            (position.x + position.y + radius * radius).isFinite)
+          _PlainBall(position.x, position.y, radius * radius),
+    ];
   }
 
+  double _strengthAt(double x, double y) {
+    var strength = 0.0;
+    for (final ball in _plainBalls) {
+      final distanceX = x - ball.x, distanceY = y - ball.y;
+      strength += ball.reach / (distanceX * distanceX + distanceY * distanceY);
+    }
+    return strength;
+  }
+
+  double _distanceToNearestBall(double x, double y) {
+    var nearestSquared = double.infinity;
+    for (final ball in _plainBalls) {
+      final distanceX = x - ball.x, distanceY = y - ball.y;
+      final squared = distanceX * distanceX + distanceY * distanceY;
+      if (squared < nearestSquared) nearestSquared = squared;
+    }
+    return math.sqrt(nearestSquared);
+  }
+
+  /// How many corners a tile has to either side: enough to skip many at once,
+  /// and few enough that most tiles have no outline near them.
+  static const int _tileSize = 4;
+
+  /// How far from the middle of a tile the corners right beside it are, in
+  /// blocks.
+  static final double _tileReach =
+      math.sqrt(
+        (_tileSize + 1) * (_tileSize + 1) + (_tileSize - 1) * (_tileSize - 1),
+      ) /
+      2;
+
+  /// Measures the corners near the outline, tile by tile, and gives those of
+  /// all other tiles the strength in the middle of their tile. Which side of the
+  /// outline they are on is all that has to be known of them.
   void _measureStrengths() {
-    final strengths = _strengths;
-    final size = resolution;
-    final columnCorners = columns + 1, rowCorners = rows + 1;
-    strengths.fillRange(0, strengths.length, 0);
-    for (final ball in balls) {
-      final reach = _reachOf(ball);
-      if (reach == 0) continue;
-      final ballX = ball.position.x, ballY = ball.position.y;
-      for (var row = 0; row < rowCorners; row++) {
-        final distanceY = row * size - ballY;
-        final squareY = distanceY * distanceY;
-        final first = (row + 1) * _cornersPerRow + 1;
-        for (var column = 0; column < columnCorners; column++) {
-          final distanceX = column * size - ballX;
-          strengths[first + column] +=
-              reach / (distanceX * distanceX + squareY);
+    const toMiddle = (_tileSize - 1) / 2;
+    final strengths = _strengths, size = resolution;
+    for (var top = 0; top <= rows; top += _tileSize) {
+      final bottom = math.min(top + _tileSize, rows + 1);
+      for (var left = 0; left <= columns; left += _tileSize) {
+        final right = math.min(left + _tileSize, columns + 1);
+        final middleX = (left + toMiddle) * size;
+        final middleY = (top + toMiddle) * size;
+        final strength = _strengthAt(middleX, middleY);
+        final isFar = _isFarFromOutline(middleX, middleY, strength);
+        for (var row = top; row < bottom; row++) {
+          final first = (row + 1) * _cornersPerRow + 1, y = row * size;
+          for (var column = left; column < right; column++) {
+            strengths[first + column] = isFar
+                ? strength
+                : _strengthAt(column * size, y);
+          }
         }
       }
     }
   }
 
+  /// Whether a tile with its middle at ([x], [y]), where the balls have this
+  /// [strength], lies on one side of the outline, and the corners right beside
+  /// it too. One with the outline next to it says where that runs, so it has to
+  /// be exact.
+  ///
+  /// A step as long as a share `s` of the way to the nearest ball changes the
+  /// distance to no ball by more than that share. The strength then stays
+  /// between `1 / (1 + s)²` and `1 / (1 - s)²` of what it was, so it can't get
+  /// to 1 before `s` is `|1 - √strength|`.
+  bool _isFarFromOutline(double x, double y, double strength) =>
+      // Endless on a ball, or as good as on it.
+      strength.isFinite &&
+      (1 - math.sqrt(strength)).abs() * _distanceToNearestBall(x, y) >
+          _tileReach * resolution;
+
   /// Whether the middle of the block whose top-left corner is [corner] lies in
   /// a blob.
-  bool _coversMiddleOf(int corner) {
-    final middleX = _xOf(corner) + resolution / 2;
-    final middleY = _yOf(corner) + resolution / 2;
-    var strength = 0.0;
-    for (final ball in balls) {
-      final reach = _reachOf(ball);
-      if (reach == 0) continue;
-      final distanceX = middleX - ball.position.x;
-      final distanceY = middleY - ball.position.y;
-      strength += reach / (distanceX * distanceX + distanceY * distanceY);
-    }
-    return strength >= _threshold;
-  }
+  bool _coversMiddleOf(int corner) =>
+      _strengthAt(
+        _xOf(corner) + resolution / 2,
+        _yOf(corner) + resolution / 2,
+      ) >=
+      _threshold;
 
   double _xOf(int corner) => (corner % _cornersPerRow - 1) * resolution;
   double _yOf(int corner) => (corner ~/ _cornersPerRow - 1) * resolution;
@@ -469,3 +521,7 @@ final class Flut5MetaballsField(
     }
   }
 }
+
+/// A ball of a [Flut5MetaballsField] where it is right now. [reach] is the
+/// square of its radius.
+class _PlainBall(final double x, final double y, final double reach);
