@@ -11,9 +11,14 @@ class Flut5MeshContour() {
   /// More points than this take longer than a canvas call for the shape.
   static const int mostPoints = 1024;
 
-  /// The most points of a contour that has to be cut into triangles one by one,
+  /// The most corners of a polygon that has to be cut into triangles one by one,
   /// which takes ever longer the more there are.
   static const int _mostToClip = 128;
+
+  /// The same for one that covers at least [_largeArea] device pixels: a browser
+  /// takes many times as long for those as for small ones, and longer than this.
+  static const int _mostToClipIfLarge = 256;
+  static const double _largeArea = 32768;
 
   /// Where the points are, `x, y` pairs.
   Float64List points = Float64List(2 * 64);
@@ -818,8 +823,9 @@ class Flut5MeshContour() {
     polygonLength++;
   }
 
-  /// Cuts [polygon] into [triangles]. Returns whether it could.
-  bool cut() {
+  /// Cuts [polygon] into [triangles], unless that would take too long for its
+  /// size at [scale] device pixels per unit. Returns whether it could.
+  bool cut(double scale) {
     final polygon = this.polygon;
     while (polygonLength > 1 &&
         polygon[0] == polygon[2 * polygonLength - 2] &&
@@ -841,7 +847,21 @@ class Flut5MeshContour() {
       }
       return true;
     }
-    return _cutAlong(0) || _cutAlong(1) || (length <= _mostToClip && _clip());
+    if (_cutAlong(0) || _cutAlong(1)) return true;
+    if (length > _mostToClip) {
+      if (length > _mostToClipIfLarge) return false;
+      if (_polygonArea() * scale * scale < _largeArea) return false;
+    }
+    return _clip();
+  }
+
+  /// How much [polygon] encloses, the same whichever way it is turned.
+  double _polygonArea() {
+    var twice = 0.0;
+    for (var i = 2; i < polygonLength; i++) {
+      twice += _area(0, i - 1, i);
+    }
+    return twice / 2;
   }
 
   void _addTriangle(int a, int b, int c) {

@@ -429,7 +429,7 @@ extension Flut5MeshContours on Flut5ShapeMesh {
         contour.addCorner(x, y);
       }
     }
-    if (!contour.cut()) return false;
+    if (!contour.cut(_scale)) return false;
     _turn(0, 0, 1, 0);
     _reserve(2 * count + 4 * sharpCorners + 4 + 5 * contour.triangleCount);
     _addEdge(sharpCorners > 0);

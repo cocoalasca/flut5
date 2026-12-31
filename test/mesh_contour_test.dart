@@ -68,6 +68,26 @@ bool _comesBackByAll(Flut5MeshContour contour, double apart) {
   return false;
 }
 
+/// A flower about [size] units to every side, ready to be cut. Lines across it
+/// have several pieces inside, whichever way.
+Flut5MeshContour _flower(int pointCount, {double size = 100, double turn = 0}) {
+  final contour = Flut5MeshContour()
+    ..start()
+    ..isClosed = true;
+  for (var i = 0; i < pointCount; i++) {
+    final angle = i * 2 * math.pi / pointCount;
+    final reach = size * (1 + 0.6 * math.sin(5 * angle));
+    contour.add(reach * math.cos(angle + turn), reach * math.sin(angle + turn));
+  }
+  expect(contour.measure(0.01), isTrue);
+  expect(contour.windsOnce(), isTrue);
+  contour.startPolygon();
+  for (var i = 0; i < pointCount; i++) {
+    contour.addCorner(contour.points[2 * i], contour.points[2 * i + 1]);
+  }
+  return contour;
+}
+
 void main() {
   test('A line comes back where any two of its edges are near', () {
     final random = math.Random(11);
@@ -98,5 +118,46 @@ void main() {
     }
     expect(near, greaterThan(500));
     expect(compared - near, greaterThan(500));
+  });
+
+  test('A bent shape with many points is cut into triangles that fill it', () {
+    const pointCount = 240;
+    final contour = _flower(pointCount);
+    var area = 0.0;
+    final points = contour.points;
+    for (var i = 0, before = pointCount - 1; i < pointCount; before = i++) {
+      final x = points[2 * i], y = points[2 * i + 1];
+      area += (points[2 * before] * y - points[2 * before + 1] * x) / 2;
+    }
+    expect(contour.cut(1), isTrue);
+
+    expect(contour.triangleCount, pointCount - 2);
+    var filled = 0.0;
+    for (var i = 0; i < contour.triangleCount; i++) {
+      final [a, b, c] = [
+        for (final corner in contour.triangles.sublist(3 * i, 3 * i + 3))
+          math.Point(
+            contour.polygon[2 * corner],
+            contour.polygon[2 * corner + 1],
+          ),
+      ];
+      final size = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
+      // None is turned over, so none lies outside of the shape.
+      expect(size, greaterThan(-1e-9));
+      filled += size;
+    }
+    expect(filled, closeTo(area, 1e-6));
+  });
+
+  test('A small bent shape with many points is left to the canvas', () {
+    // The canvas is quick with small ones, and many of them may be in a frame.
+    expect(_flower(240).cut(0.5), isFalse);
+    expect(_flower(120).cut(0.5), isTrue);
+    // How large it is on the screen counts, not in which units it is drawn, and
+    // not which way it is turned.
+    for (var turn = 0.0; turn < 1.3; turn += 0.1) {
+      expect(_flower(240, size: 50, turn: turn).cut(2), isTrue);
+      expect(_flower(240, size: 200, turn: turn).cut(0.25), isFalse);
+    }
   });
 }
