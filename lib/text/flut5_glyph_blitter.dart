@@ -940,12 +940,13 @@ final class Flut5GlyphAtlasBlitter._() {
     canvas.restore();
   }
 
-  /// The fold's rotation and scale, moving to ([x], [y]), as a matrix.
-  Float64List _foldMatrix(double x, double y) => _matrix
-    ..[0] = _foldA
-    ..[1] = _foldB
-    ..[4] = -_foldB
-    ..[5] = _foldA
+  /// The fold's rotation and scale, [scale] times as large and moving to
+  /// ([x], [y]), as a matrix.
+  Float64List _foldMatrix(double x, double y, [double scale = 1]) => _matrix
+    ..[0] = _foldA * scale
+    ..[1] = _foldB * scale
+    ..[4] = -_foldB * scale
+    ..[5] = _foldA * scale
     ..[12] = x
     ..[13] = y;
 
@@ -992,17 +993,11 @@ final class Flut5GlyphAtlasBlitter._() {
         ),
       if (fill != null) _nativeFill,
     ];
-    final isFolded = _foldA != 1 || _foldB != 0 || _foldDx != 0 || _foldDy != 0;
-    if (isFolded) {
-      canvas.save();
-      canvas.transform(_foldMatrix(_foldDx, _foldDy));
-    }
     if (entry._maxWidth == null) {
       _paintAsWritten(canvas, entry, foregrounds);
     } else {
       _paintWrapped(canvas, entry, foregrounds);
     }
-    if (isFolded) canvas.restore();
   }
 
   /// Draws a paragraph for each line of text that has no wrapping. Works
@@ -1024,11 +1019,11 @@ final class Flut5GlyphAtlasBlitter._() {
       if (line.isEmpty) continue;
       var startX = entry._x;
       for (var p = 0; p < foregrounds.length; p++) {
-        final painter = _layOutNatively(line, foregrounds[p], spacing);
+        final sized = _sizedLineOf(line, foregrounds[p], spacing);
         if (p == 0) {
           // The paragraph counts spacing after the last glyph too; the
           // line's width, which alignment goes by, doesn't.
-          final width = painter.width - spacing;
+          final width = sized._width * _scaleOf(sized) - spacing;
           if (align == TextAlign.center) {
             startX -= width / 2;
           } else if (align == TextAlign.right || align == TextAlign.end) {
@@ -1037,8 +1032,7 @@ final class Flut5GlyphAtlasBlitter._() {
         }
         // A paragraph puts half the spacing before each glyph; the glyph
         // route starts its first glyph on the pen.
-        painter.paint(canvas, Offset(startX - spacing / 2, y));
-        painter.dispose();
+        _drawSized(canvas, sized, startX - spacing / 2, y);
       }
     }
   }
@@ -1057,22 +1051,46 @@ final class Flut5GlyphAtlasBlitter._() {
       if (line._glyphs.isEmpty) continue;
       final startX = entry.startXOf(line);
       for (final foreground in foregrounds) {
-        _layOutNatively(line.sourceText, foreground, spacing)
-          ..paint(canvas, Offset(startX - spacing / 2, y))
-          ..dispose();
+        final sized = _sizedLineOf(line.sourceText, foreground, spacing);
+        _drawSized(canvas, sized, startX - spacing / 2, y);
       }
     }
   }
 
-  TextPainter _layOutNatively(String text, Paint foreground, double spacing) =>
-      TextPainter(
-        text: TextSpan(
-          text: text,
-          style: _font.textStyle(
-            foreground: foreground,
-            letterSpacing: spacing == 0 ? null : spacing,
-          ),
+  /// [text] laid out as a line, in the size it is drawn in or one that does for
+  /// many. Outlines and spacing don't grow with the letters, so with them it is
+  /// the size it is drawn in.
+  _SizedLine _sizedLineOf(String text, Paint foreground, double spacing) {
+    final isScalable = spacing == 0 && foreground.style == PaintingStyle.fill;
+    final pixels = _font.size * _requestedScale * _cache.pixelRatio;
+    final font = isScalable
+        ? _font._typeface._lineFontFor(text, _font, pixels)
+        : _font;
+    return _cache._sizedLineOf(font, text, foreground, spacing);
+  }
+
+  /// How much larger than it was laid out [line] is drawn, before the fold.
+  double _scaleOf(_SizedLine line) => _font.size / line._font.size;
+
+  /// Draws [line] in the size of the text, with its corner at ([x], [y]) before
+  /// the fold.
+  void _drawSized(Canvas canvas, _SizedLine line, double x, double y) {
+    final scale = _scaleOf(line);
+    if (scale == 1 && _foldA == 1 && _foldB == 0) {
+      canvas.drawParagraph(line._paragraph, Offset(x + _foldDx, y + _foldDy));
+      return;
+    }
+    final top = y + line._shiftAt(scale);
+    canvas
+      ..save()
+      ..transform(
+        _foldMatrix(
+          _foldA * x - _foldB * top + _foldDx,
+          _foldB * x + _foldA * top + _foldDy,
+          scale,
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      )
+      ..drawParagraph(line._paragraph, Offset.zero)
+      ..restore();
+  }
 }

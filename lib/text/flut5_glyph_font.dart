@@ -55,6 +55,13 @@ final class Flut5GlyphFont._(
   HashMap<int, Flut5ExpiringEntry<_PairKey, _PairMetrics>>? _pairs;
   Flut5ExpiringEntry<Flut5GlyphFont, double>? _lineHeight;
 
+  /// This font in all sizes.
+  late final _Typeface _typeface = Flut5TextCache.instance._typefaceOf(this);
+
+  late final ui.ParagraphStyle _paragraphStyle = textStyle().getParagraphStyle(
+    textDirection: TextDirection.ltr,
+  );
+
   /// The filled raster last used for each character and subpixel phase.
   List<Flut5CachedText?>? _characterRasters;
   int _rastersAskedFor = 0;

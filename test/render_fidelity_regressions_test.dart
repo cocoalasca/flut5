@@ -426,7 +426,9 @@ void main() {
 
       animate();
       final width = (200 * _ratio).round(), height = (60 * _ratio).round();
-      final engine = _textEngine(19.7)
+      // A size that natively drawn letters are made in exactly. In between they
+      // may be too large or small by what nobody sees (text_sizes_test.dart).
+      final engine = _textEngine(19.75)
         ..fill(const Color(0xCC40C0FF))
         ..text('Native first', 6.3, 7.8);
       final drawn = await _render(
@@ -441,7 +443,7 @@ void main() {
             text: 'Native first',
             style: TextStyle(
               fontFamily: _family,
-              fontSize: 19.7,
+              fontSize: 19.75,
               color: Color(0xCC40C0FF),
             ),
           ),

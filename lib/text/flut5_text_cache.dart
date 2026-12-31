@@ -24,6 +24,7 @@ import '../core/render/flut5_skia_cache.dart';
 part 'flut5_glyph_atlas.dart';
 part 'flut5_glyph_blitter.dart';
 part 'flut5_glyph_font.dart';
+part 'flut5_sized_text.dart';
 part 'flut5_text_dynamic_entry.dart';
 
 // The fields read for every glyph of every frame are private, with a public
@@ -580,6 +581,9 @@ class Flut5TextCache._() {
   int _textFrame = 0;
   bool _usesTextThisFrame = false;
 
+  /// The last frame with text.
+  int _lastFrameWithText = 0;
+
   /// Sliding lifetime in completed, unused Flutter frames. Shared by sketches.
   int get timeoutFrames => _timeoutFrames;
   set timeoutFrames(int frames) {
@@ -595,6 +599,8 @@ class Flut5TextCache._() {
     SchedulerBinding.instance.addPersistentFrameCallback((_) {
       SchedulerBinding.instance.addPostFrameCallback((_) => finishFrame());
     });
+    // Text drawn before its font was loaded is measured and kept in another one.
+    PaintingBinding.instance.systemFonts.addListener(clear);
   }
 
   void _syncCacheFrames(int frame) {
@@ -613,7 +619,11 @@ class Flut5TextCache._() {
   /// Expire after all canvases have used their textures, then start a new age.
   void finishFrame() {
     _followPixelRatio();
-    if (_usesTextThisFrame) _finishTextFrame();
+    if (_usesTextThisFrame) {
+      _finishTextFrame();
+    } else if (_frame - _lastFrameWithText == _timeoutFrames) {
+      _dropSizedLines();
+    }
     _cache.expire(_timeoutFrames);
     _layoutCache.expire(_timeoutFrames);
     _tokenCache.expire(_timeoutFrames);
@@ -638,12 +648,15 @@ class Flut5TextCache._() {
   void _finishTextFrame() {
     _dropLayoutsNeverUsedAgain();
     _dropTokensNeverUsedAgain();
+    _sizedLines.expire(1);
     _recentStyles.expire(_styleMemoryFrames);
     _framesWithNewStyles = _newStyleThisFrame ? _framesWithNewStyles + 1 : 0;
     _newStyleThisFrame = false;
     _usesTextThisFrame = false;
+    _lastFrameWithText = _frame;
     _textFrame++;
     _recentStyles.syncFrame(_textFrame);
+    _sizedLines.syncFrame(_textFrame);
   }
 
   /// Counts all entry categories without refreshing their lifetime.
@@ -657,6 +670,10 @@ class Flut5TextCache._() {
     'ascentDescent': _ascentDescentCache.length,
     'characters': _charStrings.length,
   };
+
+  /// How many lines are kept to be drawn without glyph rasters.
+  @visibleForTesting
+  int get debugSizedLineCount => _sizedLines.length;
 
   int _maxCacheSize = 1024;
 
@@ -1061,8 +1078,14 @@ class Flut5TextCache._() {
   int _framesWithNewStyles = 0;
   bool _newStyleThisFrame = false;
 
-  /// The first frame with text that drew each style: a font, pass, stroke
-  /// width and density.
+  /// So many styles in a few frames are too many to keep all their glyphs. By
+  /// chance some of them come back all the time. So then a style is only cached
+  /// once it has been drawn in every one of the last frames.
+  static const int _mostStylesToKeep = 128;
+  static const int _framesToKeepStyle = 4;
+
+  /// The frame since which each style is drawn: a font, pass, stroke width and
+  /// density. While there are many of them, a frame without it starts anew.
   final Flut5ExpiringCache<(Flut5GlyphFont, int, double, double), int>
   _recentStyles = Flut5ExpiringCache(null);
 
@@ -1095,14 +1118,21 @@ class Flut5TextCache._() {
     }
     final style = (font, paintingStyle, strokeWidth, rasterScale);
     final animated = stylesAreAnimating;
-    final firstFrame = _recentStyles[style];
+    final known = _recentStyles.entryOf(style);
     final bool isNative;
-    if (firstFrame == null) {
+    if (known == null) {
       _recentStyles[style] = _textFrame;
       _newStyleThisFrame = true;
       isNative = animated;
     } else {
-      isNative = animated && firstFrame == _textFrame;
+      final areMany = _recentStyles.length > _mostStylesToKeep;
+      if (areMany && known.lastUsedFrame < _textFrame - 1) {
+        known.value = _textFrame;
+        _newStyleThisFrame = true;
+      }
+      _recentStyles.touch(known);
+      final frames = _textFrame - known.value;
+      isNative = animated && frames < (areMany ? _framesToKeepStyle : 1);
     }
     last
       .._frame = _frame
@@ -1164,6 +1194,59 @@ class Flut5TextCache._() {
         (_fontChainCount - 1);
   }
 
+  /// Has the fonts of a test look as if their letters were this much wider in
+  /// some sizes than in others.
+  @visibleForTesting
+  static double Function(double size)? debugWidthFactor;
+
+  final List<_Typeface> _typefaces = [];
+  static const int _mostTypefaces = 32;
+
+  _Typeface _typefaceOf(Flut5GlyphFont font) {
+    for (final typeface in _typefaces) {
+      if (typeface._isOf(font)) return typeface;
+    }
+    if (_typefaces.length == _mostTypefaces) _typefaces.removeAt(0);
+    final typeface = _Typeface(
+      font.family,
+      font.weight,
+      font.style,
+      font.variations,
+      font.variationKey,
+      font.size,
+    );
+    _typefaces.add(typeface);
+    return typeface;
+  }
+
+  /// The lines drawn without glyph rasters. A line stays for as long as every
+  /// frame with text draws it.
+  final Flut5ExpiringCache<_SizedLineKey, _SizedLine> _sizedLines =
+      Flut5ExpiringCache(null, onExpire: (line) => line._paragraph.dispose());
+
+  /// [text] laid out in [font] and painted with [foreground], which has nothing
+  /// but a colour and perhaps the width of an outline.
+  _SizedLine _sizedLineOf(
+    Flut5GlyphFont font,
+    String text,
+    Paint foreground,
+    double spacing,
+  ) {
+    final key = (
+      font,
+      text,
+      spacing,
+      foreground.color.toARGB32(),
+      foreground.style == PaintingStyle.stroke ? foreground.strokeWidth : null,
+    );
+    return _sizedLines[key] ??= _SizedLine(
+      font,
+      _layOutLine(font, text, foreground, spacing),
+    );
+  }
+
+  void _dropSizedLines() => _sizedLines.trimOldest(0);
+
   /// Once there are many fonts, lets go of those no recent frame has used.
   void _dropFontsOutOfUse() {
     if (_fontCount <= _fontsKeptAnyway) return;
@@ -1186,6 +1269,8 @@ class Flut5TextCache._() {
   }
 
   void _dropFonts() {
+    _dropSizedLines();
+    _typefaces.clear();
     for (var chain = 0; chain < _fontChainCount; chain++) {
       var font = _fontChains[chain];
       while (font != null) {
@@ -1761,6 +1846,10 @@ class Flut5TextCache._() {
       _widthCache.touch(known);
       return known.value;
     }
+    final reference = font._typeface._referenceFor(text, font.size);
+    if (reference != null) {
+      return widthOf(reference, text) * (font.size / reference.size);
+    }
     final width =
         _rasterizedWidthOf(font, text) ?? _measuredWidthOf(font, text);
     final key = (font, text);
@@ -1891,10 +1980,20 @@ class Flut5TextCache._() {
       _lineHeightCache.touch(known);
       return known.value;
     }
+    final height = _newLineHeightOf(font);
+    font._lineHeight = _lineHeightCache.put(font, height);
+    return height;
+  }
+
+  double _newLineHeightOf(Flut5GlyphFont font) {
+    final typeface = font._typeface;
+    if (typeface._referenceFor('M', font.size) != null) {
+      final height = typeface._lineHeightAt(font.size);
+      if (height != null) return height;
+    }
     final painter = _layOutReferenceGlyph(font);
     final height = painter.height;
     painter.dispose();
-    font._lineHeight = _lineHeightCache.put(font, height);
     return height;
   }
 
@@ -2411,6 +2510,15 @@ class Flut5TextCache._() {
         _pairCache.touch(known);
         return known.value;
       }
+    }
+    final reference = font._typeface._referenceFor(a, font.size);
+    if (reference != null && font._typeface._scales(b)) {
+      final measured = _pairMetrics(reference, a, b, allowLigatures);
+      final scale = font.size / reference.size;
+      return (
+        kern: measured.kern * scale,
+        secondWidth: measured.secondWidth * scale,
+      );
     }
     final key = (font, a, b, allowLigatures);
     final cached = _pairCache[key];
