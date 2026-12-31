@@ -251,8 +251,8 @@ class Flut5TrailRenderer(
   bool storesScreenPixels(Size size) {
     if (isOnGpu) return true;
     final pixelRatio = _engine.devicePixelRatio;
-    return Flut5SnapshotSize.current(_engine, size).matches(size, pixelRatio) &&
-        Flut5SnapshotSize.best(_engine, size).matches(size, pixelRatio);
+    return Flut5SnapshotSize.current(_engine, size).isInPixelsOf(pixelRatio) &&
+        Flut5SnapshotSize.best(_engine, size).isInPixelsOf(pixelRatio);
   }
 
   // ── What shines through ───────────────────────────────────────────────
@@ -392,7 +392,7 @@ class Flut5TrailRenderer(
       !_engine.useSyncSnapshotCapture &&
       !Flut5WideGamut.isUsed &&
       !_mixesWithPage &&
-      pixels.matches(size, _engine.devicePixelRatio);
+      pixels.isInPixelsOf(_engine.devicePixelRatio);
 
   /// Has [trail] go on from the snapshot. That has to be up to date.
   bool _startOnGpu(
@@ -467,7 +467,7 @@ class Flut5TrailRenderer(
         Flut5SnapshotSize.best(
           _engine,
           size,
-        ).matches(size, _engine.devicePixelRatio);
+        ).isInPixelsOf(_engine.devicePixelRatio);
   }
 
   /// Whether the next snapshot has to wait for the ones before.
@@ -506,16 +506,16 @@ class Flut5TrailRenderer(
     bool isOnSurface = false,
   }) {
     _engine.noteFrameSnapshotShown(true, isOnSurface: isOnSurface);
-    _withSnapshot(_engine, (snapshot) => snapshot.copyTo(canvas));
+    var shown = Offset.zero & size;
+    _withSnapshot(_engine, (snapshot) {
+      snapshot.copyTo(canvas);
+      shown = Offset.zero & snapshot.size;
+    });
     if (frame == null) return;
     // A frame may draw past the edges of its canvas. The snapshot ends there.
     canvas
       ..save()
-      ..clipRect(
-        Offset.zero & size,
-        clipOp: ui.ClipOp.difference,
-        doAntiAlias: false,
-      )
+      ..clipRect(shown, clipOp: ui.ClipOp.difference, doAntiAlias: false)
       ..drawPicture(frame)
       ..restore();
   }
@@ -777,7 +777,9 @@ class Flut5TrailRenderer(
     final size = engine.frameSnapshotLogicalSize;
     if (image == null || size == null) return;
     try {
-      draw(Flut5TrailPicture(image, size));
+      draw(
+        Flut5TrailPicture(image, size, screenRatio: engine.devicePixelRatio),
+      );
     } on ui.PictureRasterizationException {
       engine.clearFrameSnapshot();
     }

@@ -49,8 +49,8 @@ abstract interface class Flut5TrailSurface() {
   void addImage(ui.Image image, Uint8List rgba);
   void removeImage(ui.Image image);
 
-  /// Draws a [frame] that is made for a canvas of this [size], in logical
-  /// pixels. All images in it have to be there.
+  /// Draws a [frame]. The surface is this [size] in logical pixels. All images
+  /// in the frame have to be there.
   void draw(Flut5ShapeMesh frame, ui.Size size);
 
   /// How many frames were drawn since the start.

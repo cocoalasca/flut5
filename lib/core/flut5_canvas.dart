@@ -15,6 +15,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
+import 'flut5_pixel_snap.dart';
 import 'flut5_restart_watch.dart';
 import 'render/flut5_screen_fit.dart';
 import 'render/flut5_shape_mesh.dart';
@@ -194,14 +195,15 @@ class _Flut5CanvasState()
   }
 
   /// The canvas's transform to the screen, read by the painter each paint —
-  /// after layout, so it is the frame's own. The painters fill this widget
-  /// at its origin, so its render box stands for theirs.
+  /// after layout, so it is the frame's own. The painters begin where the
+  /// child of [Flut5PixelSnap] does.
   Matrix4? _screenTransform() {
-    if (!mounted) return null;
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.attached) return null;
-    return box.getTransformTo(null);
+    final box = _pixelSnap.currentContext?.findRenderObject();
+    if (box is! RenderFlut5PixelSnap || !box.attached) return null;
+    return box.transformToScreen();
   }
+
+  final GlobalKey _pixelSnap = GlobalKey(debugLabel: 'Flut5PixelSnap');
 
   Flut5Painter _createPainter() => Flut5Painter(
     sketch: widget.sketch,
@@ -553,88 +555,92 @@ class _Flut5CanvasState()
 
         if (widget.child != null) _maybeNoteChildInput();
 
-        return KeyboardListener(
-          focusNode: _keyboardFocusNode,
-          autofocus: true,
-          onKeyEvent: widget.sketch.flut5.events.addKeyEvent,
-          child: ListenableBuilder(
-            listenable: widget.sketch.flut5.flut5Widgets,
-            // Cached child: it does NOT rebuild when Flut5Widgets notifies
-            child: ValueListenableBuilder<MouseCursor>(
-              valueListenable: widget.sketch.flut5.cursorNotifier,
-              child: Listener(
-                onPointerDown: _handlePointerDown,
-                onPointerHover: widget.sketch.flut5.events.addPointerHover,
-                onPointerUp: widget.sketch.flut5.events.addPointerUp,
-                onPointerMove: widget.sketch.flut5.events.addPointerMove,
-                onPointerCancel: widget.sketch.flut5.events.addPointerCancel,
-                onPointerSignal: widget.sketch.flut5.events.addPointerScroll,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Trail layer: cached snapshot blit, repaints only when
-                    // engine.trailRepaint fires. No-ops when
-                    // useLayeredTrails is false, so the legacy single-painter
-                    // path works unchanged.
-                    RepaintBoundary(
-                      child: CustomPaint(
-                        size: Size(width, height),
-                        isComplex: true,
-                        painter: _trailPainter,
+        return Flut5PixelSnap(
+          key: _pixelSnap,
+          pixelRatio: devicePixelRatio,
+          child: KeyboardListener(
+            focusNode: _keyboardFocusNode,
+            autofocus: true,
+            onKeyEvent: widget.sketch.flut5.events.addKeyEvent,
+            child: ListenableBuilder(
+              listenable: widget.sketch.flut5.flut5Widgets,
+              // Cached child: it does NOT rebuild when Flut5Widgets notifies
+              child: ValueListenableBuilder<MouseCursor>(
+                valueListenable: widget.sketch.flut5.cursorNotifier,
+                child: Listener(
+                  onPointerDown: _handlePointerDown,
+                  onPointerHover: widget.sketch.flut5.events.addPointerHover,
+                  onPointerUp: widget.sketch.flut5.events.addPointerUp,
+                  onPointerMove: widget.sketch.flut5.events.addPointerMove,
+                  onPointerCancel: widget.sketch.flut5.events.addPointerCancel,
+                  onPointerSignal: widget.sketch.flut5.events.addPointerScroll,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Trail layer: cached snapshot blit, repaints only when
+                      // engine.trailRepaint fires. No-ops when
+                      // useLayeredTrails is false, so the legacy single-painter
+                      // path works unchanged.
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size(width, height),
+                          isComplex: true,
+                          painter: _trailPainter,
+                        ),
                       ),
-                    ),
-                    // Foreground layer: runs sketch.draw() every frame.
-                    RepaintBoundary(
-                      child: CustomPaint(
-                        size: Size(width, height),
-                        willChange: true,
-                        painter: _painter,
+                      // Foreground layer: runs sketch.draw() every frame.
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size(width, height),
+                          willChange: true,
+                          painter: _painter,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                builder: (context, cursor, child) {
+                  return MouseRegion(cursor: cursor, child: child);
+                },
               ),
-              builder: (context, cursor, child) {
-                return MouseRegion(cursor: cursor, child: child);
+              builder: (context, canvas) {
+                return Flut5UIScope(
+                  transitionDuration: Duration(
+                    milliseconds: widget.sketch.flut5.flut5Widgets.transitionMs,
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    clipBehavior: Clip.none,
+                    children: [
+                      // Base layer: cached canvas (not rebuilt)
+                      canvas!,
+                      // Overlay layer: sits above the painters but OUTSIDE the
+                      // pointer Listener, so a gesture starting on an overlay
+                      // widget belongs to that widget and is never also
+                      // delivered to the sketch. Positioned with explicit
+                      // extents rather than Positioned.fill so it matches the
+                      // painters exactly, including the unbounded-constraints
+                      // path where _resolveDimensions falls back to MediaQuery.
+                      // Positioned children never influence Stack sizing, so the
+                      // canvas box is unaffected by whatever is passed here.
+                      if (widget.child != null)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          width: width,
+                          height: height,
+                          child: widget.child!,
+                        ),
+                      // UI layer: only this part rebuilds on notification.
+                      // Stays on top — sketch-owned controls outrank app chrome.
+                      ...widget.sketch.flut5.flut5Widgets.elements.map(
+                        (e) => e.build(context),
+                      ),
+                    ],
+                  ),
+                );
               },
             ),
-            builder: (context, canvas) {
-              return Flut5UIScope(
-                transitionDuration: Duration(
-                  milliseconds: widget.sketch.flut5.flut5Widgets.transitionMs,
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  clipBehavior: Clip.none,
-                  children: [
-                    // Base layer: cached canvas (not rebuilt)
-                    canvas!,
-                    // Overlay layer: sits above the painters but OUTSIDE the
-                    // pointer Listener, so a gesture starting on an overlay
-                    // widget belongs to that widget and is never also
-                    // delivered to the sketch. Positioned with explicit
-                    // extents rather than Positioned.fill so it matches the
-                    // painters exactly, including the unbounded-constraints
-                    // path where _resolveDimensions falls back to MediaQuery.
-                    // Positioned children never influence Stack sizing, so the
-                    // canvas box is unaffected by whatever is passed here.
-                    if (widget.child != null)
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        width: width,
-                        height: height,
-                        child: widget.child!,
-                      ),
-                    // UI layer: only this part rebuilds on notification.
-                    // Stays on top — sketch-owned controls outrank app chrome.
-                    ...widget.sketch.flut5.flut5Widgets.elements.map(
-                      (e) => e.build(context),
-                    ),
-                  ],
-                ),
-              );
-            },
           ),
         );
       },

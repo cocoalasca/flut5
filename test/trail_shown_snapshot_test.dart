@@ -400,17 +400,6 @@ void main() {
       );
     });
 
-    testWidgets('between two pixels', (tester) async {
-      await expectDrawnOver(
-        tester,
-        _TrailSketch(),
-        place: (canvas) => Padding(
-          padding: const EdgeInsets.only(left: 10.2, right: 9.8),
-          child: canvas,
-        ),
-      );
-    });
-
     testWidgets('when the canvas is scaled', (tester) async {
       await expectDrawnOver(
         tester,

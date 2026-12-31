@@ -121,6 +121,7 @@ class Flut5GpuTrail({
     _lastFrame = 0;
     _drawnFrames = 0;
     _size = size;
+    _area = pixels.area;
     _width = pixels.width;
     _height = pixels.height;
     final surface = _surface!..resize(_width, _height);
@@ -129,6 +130,9 @@ class Flut5GpuTrail({
   }
 
   ui.Size _size = ui.Size.zero;
+
+  /// What the surface covers, in logical pixels.
+  ui.Size _area = ui.Size.zero;
   int _width = 0;
   int _height = 0;
 
@@ -246,9 +250,8 @@ class Flut5GpuTrail({
       frame.vertexCount <= _mostVertices &&
       _fetchImages(frame, mostReads: mostReads);
 
-  /// Whether the frame just added draws something outside of the canvas. Its
-  /// picture ends there.
-  bool get newFrameReachesOut => _waiting.last.reachesOutOf(_size);
+  /// Whether the frame just added draws something past where its picture ends.
+  bool get newFrameReachesOut => _waiting.last.reachesOutOf(_area);
 
   /// Corners from which it shows in the frame rate that a frame is drawn twice,
   /// about 2,000 letters.
@@ -310,7 +313,7 @@ class Flut5GpuTrail({
     while (!_baseIsMissing &&
         _waiting.isNotEmpty &&
         _hasImagesOf(_waiting.first)) {
-      surface.draw(_waiting.first, _size);
+      surface.draw(_waiting.first, _area);
       _spare.add(_waiting.removeAt(0)..clear());
       _drawnFrames++;
     }

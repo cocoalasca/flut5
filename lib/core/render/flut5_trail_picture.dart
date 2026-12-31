@@ -3,13 +3,27 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
+import 'flut5_screen_fit.dart';
+
 /// A stored picture of a trail.
 class Flut5TrailPicture(
   final ui.Image image,
 
   /// Size of the canvas it was stored for, in logical pixels.
-  final Size size,
-) {
+  final Size _canvas, {
+
+  /// Pixels of the screen per logical pixel.
+  required final double _screenRatio,
+}) {
+  /// What it covers, in logical pixels: the canvas, or all pixels of the screen
+  /// under it if it is stored in those.
+  late final Size size =
+      image.width == Flut5ScreenFit.pixelsUnder(_canvas.width, _screenRatio) &&
+          image.height ==
+              Flut5ScreenFit.pixelsUnder(_canvas.height, _screenRatio)
+      ? Size(image.width / _screenRatio, image.height / _screenRatio)
+      : _canvas;
+
   static final Paint _scalePaint = Paint();
   static final Paint _copyPaint = Paint()
     ..filterQuality = FilterQuality.none
@@ -18,7 +32,7 @@ class Flut5TrailPicture(
   /// Whether it has the size and the resolution of a [canvas] that is stored
   /// in [width] by [height] pixels.
   bool matches(Size canvas, {required int width, required int height}) =>
-      size == canvas && image.width == width && image.height == height;
+      _canvas == canvas && image.width == width && image.height == height;
 
   /// How many pixels one of its pixels covers, on the longer side, on a canvas
   /// with [pixelRatio] pixels per logical pixel.

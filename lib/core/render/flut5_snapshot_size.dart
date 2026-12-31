@@ -3,12 +3,15 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../flut5_engine.dart';
+import 'flut5_screen_fit.dart';
 
 /// The pixels a trail snapshot is stored in.
 ///
 /// The two axes have a scale each, taken from the rounded pixel counts: with
 /// one scale for both, the axis that doesn't round evenly would be off by a
 /// fraction of a pixel, which adds up over the many times a trail is stored.
+/// In the resolution of the screen they are the very pixels there. The last ones
+/// may lie partly outside of the canvas then.
 class const Flut5SnapshotSize._({
   required final int width,
   required final int height,
@@ -22,12 +25,26 @@ class const Flut5SnapshotSize._({
   final double appliedRatio = 1.0,
   final double floorRatio = 1.0,
 }) {
+  /// What it covers, in logical pixels.
+  Size get area => Size(width / scaleX, height / scaleY);
+
   factory Flut5SnapshotSize._at(
     double scale,
     Size canvas, {
+    required double pixelRatio,
     double appliedRatio = 1.0,
     double floorRatio = 1.0,
   }) {
+    if (scale == pixelRatio) {
+      return Flut5SnapshotSize._(
+        width: math.max(1, Flut5ScreenFit.pixelsUnder(canvas.width, scale)),
+        height: math.max(1, Flut5ScreenFit.pixelsUnder(canvas.height, scale)),
+        scaleX: scale,
+        scaleY: scale,
+        appliedRatio: appliedRatio,
+        floorRatio: floorRatio,
+      );
+    }
     final width = math.max(1, (canvas.width * scale).round());
     final height = math.max(1, (canvas.height * scale).round());
     return Flut5SnapshotSize._(
@@ -61,6 +78,7 @@ class const Flut5SnapshotSize._({
     return Flut5SnapshotSize._at(
       scale,
       canvas,
+      pixelRatio: engine.devicePixelRatio,
       appliedRatio: scale / largest,
       floorRatio: floor / largest,
     );
@@ -72,14 +90,17 @@ class const Flut5SnapshotSize._({
       engine.frameSnapshotResolutionFactorMax,
       engine.frameSnapshotResolutionFactor,
     );
-    return Flut5SnapshotSize._at(_scaleFor(engine, canvas, factor), canvas);
+    return Flut5SnapshotSize._at(
+      _scaleFor(engine, canvas, factor),
+      canvas,
+      pixelRatio: engine.devicePixelRatio,
+    );
   }
 
-  /// Whether a snapshot of this size has the very pixels a [canvas] covers on
-  /// a screen with [pixelRatio] pixels per logical pixel.
-  bool matches(Size canvas, double pixelRatio) =>
-      width == (canvas.width * pixelRatio).round() &&
-      height == (canvas.height * pixelRatio).round();
+  /// Whether a snapshot of this size has the very pixels its canvas covers on a
+  /// screen with [pixelRatio] pixels per logical pixel.
+  bool isInPixelsOf(double pixelRatio) =>
+      scaleX == pixelRatio && scaleY == pixelRatio;
 
   /// Stored pixels per logical pixel at [factor] of the screen's resolution,
   /// within [Flut5Engine.frameSnapshotMaxResolution] (the longest side, which
