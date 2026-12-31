@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import '../core/render/flut5_frame_sheet.dart';
 import '../core/render/items/flut5_image_atlas_render_item.dart';
 import 'flut5_image_shadows.dart';
 
@@ -66,6 +67,7 @@ abstract final class Flut5ImageHandles() {
   /// Frees [image] and everything derived from it.
   static void _disposeWithCopies(ui.Image image) {
     ImageAtlasRenderItem.evictPadded(image);
+    Flut5FrameSheet.shared.forget(image);
     Flut5ImageShadows.evict(image);
     _watched?.remove(image);
     image.dispose();

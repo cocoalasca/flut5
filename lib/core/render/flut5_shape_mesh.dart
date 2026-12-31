@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
     show kIsWasm, kIsWeb, visibleForTesting;
 
 import 'flut5_facets.dart';
+import 'flut5_frame_sheet.dart';
 import 'flut5_light.dart';
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_canvas.dart';
@@ -1476,10 +1477,44 @@ class Flut5ShapeMesh({
     if (_part.isClosed) _openPart(_part.mode);
     var place = _part.images.placeOf(image, quality);
     if (place == Flut5MeshImages.most) {
+      Flut5FrameSheet.shared.takeWholeImages();
       place = _openPart(_part.mode).images.placeOf(image, quality);
     }
     _imageLeft = _spriteX + place % _fieldsPerRow * _field;
     _imageTop = _spriteY + place ~/ _fieldsPerRow * _field;
+    return true;
+  }
+
+  /// Makes the part [source] of [image] the one that a sprite is from, copied
+  /// to the [Flut5FrameSheet] if it has to be. A pixel of it is [scale] device
+  /// pixels long.
+  bool _startFrame(
+    Image image,
+    Rect source,
+    FilterQuality quality,
+    double scale,
+  ) {
+    final sheet = Flut5FrameSheet.shared;
+    final isWhole =
+        source.left == 0 &&
+        source.top == 0 &&
+        source.right == image.width &&
+        source.bottom == image.height;
+    if (isWhole && !sheet.takesWholeImages) return _startImage(image, quality);
+    final place = scale < Flut5FrameSheet.smallestScale
+        ? null
+        : sheet.placeOf(
+            image,
+            source.left,
+            source.top,
+            source.right,
+            source.bottom,
+          );
+    if (place == null) return isWhole && _startImage(image, quality);
+    if (!_startImage(sheet.image!, quality)) return false;
+    if (isWhole) sheet.takeWholeImages();
+    _imageLeft += place.x - source.left;
+    _imageTop += place.y - source.top;
     return true;
   }
 
@@ -1639,18 +1674,12 @@ class Flut5ShapeMesh({
     int color,
     FilterQuality quality,
   ) {
-    // Next to the edge of a part, the pixels beside it would show.
-    if (source.left != 0 ||
-        source.top != 0 ||
-        source.right != image.width ||
-        source.bottom != image.height) {
-      return false;
-    }
     final wide = target.width, high = target.height, fringe = 0.5 / _scale;
+    final pixelScale =
+        _scale * math.min(wide / source.width, high / source.height);
     if (!(wide > 2 * fringe && high > 2 * fringe) ||
-        !(wide * _scale > source.width * _smallestScale) ||
-        !(high * _scale > source.height * _smallestScale) ||
-        !_startImage(image, quality)) {
+        !(pixelScale > _smallestScale) ||
+        !_startFrame(image, source, quality, pixelScale)) {
       return false;
     }
     _turn(0, 0, 1, 0);
@@ -1662,8 +1691,12 @@ class Flut5ShapeMesh({
       _corner(
         isRight ? target.right + by : target.left - by,
         isLow ? target.bottom + by : target.top - by,
-        (isRight ? -source.width - by * perUnitX : by * perUnitX) - _imageLeft,
-        (isLow ? -source.height - by * perUnitY : by * perUnitY) - _imageTop,
+        (isRight
+                ? -source.right - by * perUnitX
+                : by * perUnitX - source.left) -
+            _imageLeft,
+        (isLow ? -source.bottom - by * perUnitY : by * perUnitY - source.top) -
+            _imageTop,
         color,
       );
     }

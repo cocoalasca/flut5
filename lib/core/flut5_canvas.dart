@@ -17,6 +17,7 @@ import '../flut5.dart';
 import 'flut5_frame_pacer.dart';
 import 'flut5_pixel_snap.dart';
 import 'flut5_restart_watch.dart';
+import 'render/flut5_frame_sheet.dart';
 import 'render/flut5_screen_fit.dart';
 import 'render/flut5_shape_mesh.dart';
 import 'render/flut5_trail_renderer.dart';
@@ -355,6 +356,9 @@ class _Flut5CanvasState()
     _keyboardFocusNode.dispose();
     _repaint.dispose();
     _disposeSketch(widget.sketch);
+    // While there is another canvas, the sheet goes once nobody has drawn from it
+    // for a while.
+    if (_liveCanvasCount == 0) Flut5FrameSheet.shared.clear();
     super.dispose();
   }
 

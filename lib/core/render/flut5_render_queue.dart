@@ -20,6 +20,7 @@ import 'flut5_coarse_blur_pass.dart';
 import 'flut5_dash.dart';
 import 'flut5_dither.dart';
 import 'flut5_fill_run.dart';
+import 'flut5_frame_sheet.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_overlap_index.dart';
 import 'flut5_paint_bounds.dart';
@@ -6188,6 +6189,9 @@ class Flut5RenderQueue() {
     _items.clear();
     _usedBlendModes = Flut5BlendModes.bitOf(_blendMode);
     ImageAtlasRenderItem.noteFrameEnded();
+    Flut5FrameSheet.shared.noteFrameEnded(
+      Flut5ImageHandles.disposeWhenReleased,
+    );
     Flut5ImageShadows.noteFrameEnded();
     Flut5SoftStamps.noteFrameEnded();
     final joinsTrail = !lastBackgroundIsOpaqueFullCanvas;

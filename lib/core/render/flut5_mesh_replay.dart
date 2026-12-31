@@ -4,6 +4,7 @@ import 'dart:ui' show Canvas, PictureRecorder, RRect, Radius, Rect;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'flut5_blend_canvas.dart';
+import 'flut5_frame_sheet.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_mesh_balance.dart';
 import 'flut5_placement.dart';
@@ -290,7 +291,10 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
           ? _firstFramesBetweenCounts
           : math.min(_framesBetweenCounts * 2, _mostFramesBetweenCounts);
     }
-    _framesToCount = _framesBetweenCounts;
+    // Until they are on this one, a mesh refuses the frames of sprite sheets.
+    _framesToCount = Flut5FrameSheet.shared.isAboutToChange
+        ? 1
+        : _framesBetweenCounts;
   }
 
   /// Puts all [items] into [frame], a mesh for whole frames. Returns whether

@@ -51,6 +51,18 @@ abstract final class Flut5PictureImages() {
     return noteMade(picture.toImageSync(width, height), from: from);
   }
 
+  /// Makes CanvasKit's hidden canvas small again after a large image that isn't
+  /// made often. It stays as large as the last one, which takes up to 50 MB of
+  /// the GPU's memory.
+  static void shrinkCanvas() {
+    if (!pictureImagesResize) return;
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder);
+    final picture = recorder.endRecording();
+    picture.toImageSync(_sizeStep, _sizeStep).dispose();
+    picture.dispose();
+  }
+
   /// Remembers that [image] was made from a picture, and returns it.
   static ui.Image noteMade(ui.Image image, {ui.Image? from}) {
     if (kIsWeb || pictureImagesReplay) {
