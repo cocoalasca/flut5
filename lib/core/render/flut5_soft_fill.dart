@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/widgets.dart';
+
+import 'flut5_renderer.dart';
 
 /// How the fill of a shape is drawn where a [MaskFilter] blurs it: under
 /// `blur()`, and for soft shadows.
@@ -40,15 +41,13 @@ sealed class const Flut5SoftFill() {
   static double _realBlur(double sigma) =>
       onImpeller ? sigma * _realWidth : sigma;
 
-  static final bool _impeller = ui.ImageFilter.isShaderFilterSupported;
-
   /// Turns the detection of Impeller on or off, or restores it with `null`.
   /// Test seam: `flutter test` runs Skia unless `--enable-impeller` is passed.
   @visibleForTesting
   static bool? debugImpeller;
 
   /// Whether fills are blurred by Impeller.
-  static bool get onImpeller => debugImpeller ?? _impeller;
+  static bool get onImpeller => debugImpeller ?? Flut5Renderer.isImpeller;
 
   /// How to draw [shape] blurred by [sigma]. [stretched] is whether the canvas
   /// is scaled more one way than another, or sheared: Impeller then stretches

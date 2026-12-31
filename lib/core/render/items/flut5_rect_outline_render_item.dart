@@ -1,11 +1,11 @@
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/painting.dart';
 
 import '../flut5_render_item.dart';
 import '../flut5_rect_outline.dart';
+import '../flut5_renderer.dart';
 
 /// A batch of plain stroked rects — a `beginBatch()` batch, or a run of at
 /// least 16 rects in an automatic one — whose edges merge into a few long
@@ -42,8 +42,6 @@ class RectOutlineRenderItem(
   @override
   bool get keepsCanvasTransform => true;
 
-  static final bool _impeller = ui.ImageFilter.isShaderFilterSupported;
-
   /// Forces [linesAllowed] on or off regardless of backend, or restores
   /// detection with `null`. Test seam: `flutter test` runs Skia unless
   /// `--enable-impeller` is passed.
@@ -51,7 +49,7 @@ class RectOutlineRenderItem(
   static bool? debugImpeller;
 
   /// Whether this backend draws the lines at all — Impeller.
-  static bool get linesAllowed => debugImpeller ?? _impeller;
+  static bool get linesAllowed => debugImpeller ?? Flut5Renderer.isImpeller;
 
   /// Whether rects stroked with [stroke] can be drawn as their edges' lines:
   /// a real (non-hairline) stroke with mitered corners — a 90° miter is the

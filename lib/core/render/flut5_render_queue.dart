@@ -33,6 +33,7 @@ import 'flut5_neon_ink.dart';
 import 'flut5_neon_look.dart';
 import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
+import 'flut5_renderer.dart';
 import 'flut5_scope_passes.dart';
 import 'flut5_shaders.dart';
 import 'flut5_shadow_layers.dart';
@@ -458,7 +459,7 @@ class Flut5RenderQueue() {
 
   /// Whether this backend draws a round point the way it draws a circle —
   /// true on Skia, false on Impeller. See [CircleRunRenderItem].
-  static final bool _skiaCircles = !ui.ImageFilter.isShaderFilterSupported;
+  static final bool _skiaCircles = !Flut5Renderer.isImpeller;
 
   /// Forces circle runs on or off regardless of backend, or restores
   /// detection with `null`. Test seam: `flutter test` runs Skia unless

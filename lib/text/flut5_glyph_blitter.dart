@@ -236,7 +236,6 @@ final class Flut5GlyphAtlasBlitter._() {
   /// fades the letter's edges, and they would fade a few frames after the
   /// text first showed, when the cropping is done.
   bool _keepsWhole = false;
-  static final bool _weakensEdges = ui.ImageFilter.isShaderFilterSupported;
 
   /// Stands in for the engine's answer in tests.
   static bool? debugWeakensEdges;
@@ -257,7 +256,8 @@ final class Flut5GlyphAtlasBlitter._() {
     _atlasPaint.blendMode = blendMode;
     _emojiBlitPaint.blendMode = blendMode;
     _grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
-    _keepsWhole = (debugWeakensEdges ?? _weakensEdges) && _grid.shrinksRasters;
+    _keepsWhole =
+        (debugWeakensEdges ?? Flut5Renderer.isImpeller) && _grid.shrinksRasters;
     _atlasPaint.filterQuality = cache.textBlitQuality;
     // The last text may have been the mask of a gradient.
     _isTinted = true;

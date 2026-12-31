@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWasm, kIsWeb;
 import 'package:flutter/widgets.dart';
@@ -11,6 +10,7 @@ import '../flut5_blurred_shape.dart';
 import '../flut5_glyph_grid.dart';
 import '../flut5_paint_bounds.dart';
 import '../flut5_render_item.dart';
+import '../flut5_renderer.dart';
 import '../flut5_shape_mesh.dart';
 import '../flut5_soft_fill.dart';
 import '../flut5_soft_subject.dart';
@@ -58,7 +58,7 @@ class BlurRenderItem(
   late final Rect? bounds = figure?.box ?? _unionBounds(items);
 
   /// Whether layers need explicit bounds — false on Impeller.
-  static final bool _boundLayers = !ui.ImageFilter.isShaderFilterSupported;
+  static final bool _boundLayers = !Flut5Renderer.isImpeller;
 
   /// Exposed to [Flut5RenderQueue] so Skia/Web blur scopes only compute
   /// content bounds when layer bounding is active.

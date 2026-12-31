@@ -19,6 +19,7 @@ import '../core/render/flut5_mesh_canvas.dart';
 import '../core/render/flut5_overlap_index.dart';
 import '../core/render/flut5_paint_bounds.dart';
 import '../core/render/flut5_picture_images.dart';
+import '../core/render/flut5_renderer.dart';
 import '../core/render/flut5_skia_cache.dart';
 
 part 'flut5_glyph_atlas.dart';

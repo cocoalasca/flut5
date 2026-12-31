@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/widgets.dart';
+
+import 'flut5_renderer.dart';
 
 /// Layers that their paint's image filter blurs as they close.
 ///
@@ -17,13 +18,11 @@ import 'package:flutter/widgets.dart';
 ///   into streaks and back. So there the layer opens on a canvas turned back
 ///   upright, and the canvas is turned again inside of it.
 abstract final class Flut5BlurLayer() {
-  static final bool _impeller = ui.ImageFilter.isShaderFilterSupported;
-
   /// Opens a layer on [canvas] that [paint] blurs, for what is drawn inside of
   /// [bounds]. A `null` [paint] only saves the canvas. Either way [close] has
   /// to follow.
   static void open(Canvas canvas, Rect? bounds, Paint? paint) {
-    if (!_impeller) {
+    if (!Flut5Renderer.isImpeller) {
       paint == null ? canvas.save() : canvas.saveLayer(bounds, paint);
       return;
     }
@@ -36,11 +35,12 @@ abstract final class Flut5BlurLayer() {
   }
 
   /// Whether a layer opened on [canvas] would turn it back upright.
-  static bool turnsBack(Canvas canvas) => _impeller && _turnOf(canvas) != null;
+  static bool turnsBack(Canvas canvas) =>
+      Flut5Renderer.isImpeller && _turnOf(canvas) != null;
 
   static void close(Canvas canvas) {
     canvas.restore();
-    if (!_impeller) return;
+    if (!Flut5Renderer.isImpeller) return;
     canvas
       ..restore()
       ..restore();
