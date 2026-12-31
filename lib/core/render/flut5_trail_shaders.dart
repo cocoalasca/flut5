@@ -194,6 +194,10 @@ void main() {
     case 11: return texture(u_images[11], place / vec2(textureSize(u_images[11], 0)));''';
 
   /// A run of sprites, one per instance, in the form of `Canvas.drawRawAtlas`.
+  ///
+  /// Each is nearer than those before it, for the depth test: `u_first` is the
+  /// place in the run of the first one to draw, `u_count` how many it has.
+  /// Sprites less opaque than `u_least_alpha` are left out.
   static const String run = '''$_header
 layout(location = 0) in vec4 a_transform;
 layout(location = 1) in vec4 a_rect;
@@ -201,7 +205,11 @@ layout(location = 2) in vec4 a_color;
 uniform vec2 u_size;
 uniform mat2 u_axes;
 uniform vec2 u_origin;
+uniform float u_first;
+uniform float u_count;
+uniform float u_least_alpha;
 uniform sampler2D u_image;
+invariant gl_Position;
 out vec2 v_place;
 out vec4 v_color;
 void main() {
@@ -212,7 +220,9 @@ void main() {
   at = u_axes * (at + a_transform.zw) + u_origin;
   v_place = (a_rect.xy + local) / vec2(textureSize(u_image, 0));
   v_color = vec4(a_color.zyx * a_color.w, a_color.w);
-  gl_Position = vec4(at / u_size * 2.0 - 1.0, 0.0, 1.0);
+  float nearness = (u_first + float(gl_InstanceID)) / u_count;
+  gl_Position = vec4(at / u_size * 2.0 - 1.0, 1.0 - 2.0 * nearness, 1.0);
+  if (a_color.w < u_least_alpha) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
 }
 ''';
 
@@ -222,6 +232,17 @@ in vec4 v_color;
 uniform sampler2D u_image;
 void main() {
   show(v_color * texture(u_image, v_place));
+}
+''';
+
+  /// Only the pixels of a run that hide what is under them.
+  static final String runCover = '''${_start(isMixed: false)}
+in vec2 v_place;
+in vec4 v_color;
+uniform sampler2D u_image;
+void main() {
+  show(v_color * texture(u_image, v_place));
+  if (frag_color.a < 0.9999) discard;
 }
 ''';
 }

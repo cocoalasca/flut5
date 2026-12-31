@@ -1890,6 +1890,27 @@ class Flut5ShapeMesh({
     return false;
   }
 
+  /// How many sprites one stands for in [opaqueAreaOf]. Odd, since letters and
+  /// their shadows take turns.
+  static const int _spritesPerSample = 7;
+
+  /// About how much of the canvas the sprites of the run [part] would take next
+  /// to each other. Only those count whose tint leaves their image opaque.
+  double opaqueAreaOf(Flut5MeshPart part) {
+    final (xx, yx, xy, yy, _, _) = part.axes;
+    final transforms = _spriteTransforms, rects = _spriteRects;
+    final end = part.firstSprite + part.spriteCount;
+    var area = 0.0;
+    for (var i = part.firstSprite; i < end; i += _spritesPerSample) {
+      if ((_spriteColors[i] >> 24) & 0xFF != 0xFF) continue;
+      final cos = transforms[4 * i], sin = transforms[4 * i + 1];
+      final wide = rects[4 * i + 2] - rects[4 * i];
+      final high = rects[4 * i + 3] - rects[4 * i + 1];
+      area += (cos * cos + sin * sin) * wide * high;
+    }
+    return area * _spritesPerSample * (xx * yy - xy * yx).abs();
+  }
+
   /// Whether something may be drawn outside of a canvas with this [size].
   bool reachesOutOf(Size size) {
     final right = size.width + 1, bottom = size.height + 1;

@@ -886,6 +886,16 @@ void main() {
       }
     });
 
+    test('blend the opaque pixels of a run that were drawn for depth', () {
+      // Both programs have to give a sprite the very same depth, or the topmost
+      // letters would be taken for hidden ones.
+      expect(Flut5TrailShaders.run, contains('invariant gl_Position;'));
+      // And the same opacity, clip included.
+      const shown = 'show(v_color * texture(u_image, v_place));';
+      expect(Flut5TrailShaders.runPixels, contains(shown));
+      expect(Flut5TrailShaders.runCover, contains(shown));
+    });
+
     test('find a sprite where the mesh puts it', () {
       double numberAfter(String start) => double.parse(
         RegExp('${RegExp.escape(start)}([0-9.]+)').firstMatch(functions)![1]!,

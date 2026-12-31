@@ -1184,6 +1184,38 @@ void main() {
     });
   });
 
+  test('a run of sprites tells how much opaque ones cover', () {
+    const opaque = 0xFF336699, clear = 0xFE336699;
+    double areaOf(int count, int Function(int) colorOf, {double turn = 0}) {
+      final frame = Flut5ShapeMesh(isFrame: true)
+        ..place(3, 0, 0, 2, 5, 5, scale: 3);
+      // Twice as large as the 10 x 4 pixels they come from.
+      final cos = 2 * math.cos(turn), sin = 2 * math.sin(turn);
+      final isTaken = frame.addSprites(
+        _picture(24, 24, 0).uiImage,
+        Float32List.fromList([
+          for (var i = 0; i < count; i++) ...[cos, sin, 7.0 * i, 9],
+        ]),
+        Float32List.fromList([
+          for (var i = 0; i < count; i++) ...[2, 3, 12, 7],
+        ]),
+        Int32List.fromList([for (var i = 0; i < count; i++) colorOf(i)]),
+        FilterQuality.low,
+      );
+      expect(isTaken, isTrue);
+      return frame.opaqueAreaOf(frame.parts.last);
+    }
+
+    const each = 10 * 4 * 2 * 2 * 3 * 2;
+    Matcher isAbout(int sprites) =>
+        closeTo(sprites * each, 0.02 * sprites * each);
+    expect(areaOf(700, (_) => opaque), isAbout(700));
+    expect(areaOf(700, (_) => opaque, turn: 1), isAbout(700));
+    expect(areaOf(700, (_) => clear), 0);
+    // Letters, each after its shadow.
+    expect(areaOf(700, (i) => i.isOdd ? opaque : clear), isAbout(350));
+  });
+
   group('Transforms', () {
     void squares(Flut5Engine e) {
       for (var i = 0; i < 20; i++) {

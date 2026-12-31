@@ -151,6 +151,11 @@ class _WebGlSurface._(
     Flut5TrailShaders.run,
     Flut5TrailShaders.runPixels,
   );
+  late final _Program _runCover = _Program(
+    _gl,
+    Flut5TrailShaders.run,
+    Flut5TrailShaders.runCover,
+  );
 
   /// Makes all programs a trail may need. One that the browser refuses throws
   /// here, and not in the middle of a frame.
@@ -165,6 +170,7 @@ class _WebGlSurface._(
       _shapes,
       _shapesAndSprites,
       _run,
+      _runCover,
       if (_mixesModes) ...[_mixedShapes, _mixedShapesAndSprites],
     ];
     final canAsk = _gl.getExtension('KHR_parallel_shader_compile') != null;
@@ -206,6 +212,7 @@ class _WebGlSurface._(
 
   /// Makes the texture to draw on. Returns whether the GPU can draw on it.
   bool _makeTrail() {
+    _dropDepths();
     _gl
       ..activeTexture(_Gl.TEXTURE0)
       ..bindTexture(_Gl.TEXTURE_2D, _trail)
@@ -277,7 +284,7 @@ class _WebGlSurface._(
       ..bindTexture(_Gl.TEXTURE_2D, texture);
     _uploadPixels(rgba, image.width, image.height);
     _setUpTexture(_Gl.LINEAR);
-    _images[image] = _KeptImage(texture);
+    _images[image] = _KeptImage(texture, _opaqueShareOf(rgba));
   }
 
   @override
@@ -298,6 +305,19 @@ class _WebGlSurface._(
     _Gl.UNSIGNED_BYTE,
     rgba.toJS,
   );
+
+  /// About how many of the pixels in [rgba] hide what they are drawn over.
+  static double _opaqueShareOf(Uint8List rgba) {
+    final count = rgba.length ~/ 4;
+    // Odd, to not look at the same columns in every row.
+    final step = count ~/ 4096 | 1;
+    var looked = 0, opaque = 0;
+    for (var i = 0; i < count; i += step) {
+      looked++;
+      if (rgba[4 * i + 3] == 0xFF) opaque++;
+    }
+    return opaque / looked;
+  }
 
   void _setUpTexture(int filter) {
     for (final (name, value) in [
@@ -421,7 +441,7 @@ class _WebGlSurface._(
         continue;
       }
       if (part.spriteCount > 0) {
-        _drawRun(part, size);
+        _drawRun(part, size, frame.opaqueAreaOf(part));
         continue;
       }
       final first = part.firstVertex, last = _lastWith(frame, i);
@@ -557,28 +577,132 @@ class _WebGlSurface._(
     if (!isMixed) _clampAfter(part.mode, size);
   }
 
-  void _drawRun(Flut5MeshPart part, ui.Size size) {
-    final (xx, yx, xy, yy, dx, dy) = part.axes;
-    final first = part.firstSprite;
-    _blend(part.mode);
+  void _drawRun(Flut5MeshPart part, ui.Size size, double opaqueArea) {
     _bindImages(part);
     _gl.bindVertexArray(_sprites);
-    _transforms.feed(0, numbers: 4, first: first);
-    _rects.feed(1, numbers: 4, first: first);
-    _tints.feedColors(2, first: first);
-    _run.use();
-    _clipTo(_run, part.clip, size);
+    final hides =
+        part.mode == ui.BlendMode.srcOver &&
+        opaqueArea * _images[part.images.imageAt(0)]!.opaqueShare >
+            _fewestLayers * size.width * size.height &&
+        _hasDepths();
+    if (hides) _findHidden(part, size);
+    _blend(part.mode);
+    _useForRun(_run, part, size);
+    _drawSprites(_run, part, 0, part.spriteCount);
+    if (hides) _forgetHidden();
+    _clampAfter(part.mode, size);
+  }
+
+  void _useForRun(
+    _Program program,
+    Flut5MeshPart part,
+    ui.Size size, {
+    double leastAlpha = 0,
+  }) {
+    final (xx, yx, xy, yy, dx, dy) = part.axes;
+    program.use();
+    _clipTo(program, part.clip, size);
     _gl
-      ..uniform2f(_run.placeOf('u_size'), size.width, size.height)
-      ..uniform2f(_run.placeOf('u_origin'), dx, dy)
+      ..uniform2f(program.placeOf('u_size'), size.width, size.height)
+      ..uniform2f(program.placeOf('u_origin'), dx, dy)
       ..uniformMatrix2fv(
-        _run.placeOf('u_axes'),
+        program.placeOf('u_axes'),
         false,
         Float32List.fromList([xx, yx, xy, yy]).toJS,
       )
-      ..drawArraysInstanced(_Gl.TRIANGLE_STRIP, 0, 4, part.spriteCount);
-    _clampAfter(part.mode, size);
+      ..uniform1f(program.placeOf('u_count'), part.spriteCount)
+      ..uniform1f(program.placeOf('u_least_alpha'), leastAlpha);
   }
+
+  /// Draws [count] sprites of [part] from the one at [first] on.
+  void _drawSprites(
+    _Program program,
+    Flut5MeshPart part,
+    int first,
+    int count,
+  ) {
+    final sprite = part.firstSprite + first;
+    _transforms.feed(0, numbers: 4, first: sprite);
+    _rects.feed(1, numbers: 4, first: sprite);
+    _tints.feedColors(2, first: sprite);
+    _gl
+      ..uniform1f(program.placeOf('u_first'), first)
+      ..drawArraysInstanced(_Gl.TRIANGLE_STRIP, 0, 4, count);
+  }
+
+  // ── Hidden pixels ─────────────────────────────────────────────────────
+  //
+  // Thousands of letters lie many layers deep, and most of what the GPU blends is
+  // covered by a later one. So the opaque pixels of a run are drawn ahead, only
+  // into a depth buffer. Of what is blended then, the depth test leaves out all
+  // that lies under them. The picture stays the same to the bit.
+
+  /// How often the opaque pixels of a run have to cover the trail for it to look
+  /// for hidden ones. Tiles that lie side by side cover it once and hide nothing.
+  static const double _fewestLayers = 1.2;
+
+  /// How many groups the opaque sprites are drawn in, the last one first. That
+  /// way most of those that are hidden aren't drawn for depth either.
+  static const int _groups = 8;
+
+  _Renderbuffer? _depths;
+  bool _canHaveDepths = true;
+
+  /// Gives the trail a depth buffer if it has none. Returns whether it has one.
+  /// Few trails need it, and it takes two bytes per pixel.
+  bool _hasDepths() {
+    if (_depths != null || !_canHaveDepths) return _canHaveDepths;
+    final depths = _depths = _gl.createRenderbuffer();
+    _gl
+      ..bindRenderbuffer(_Gl.RENDERBUFFER, depths)
+      ..renderbufferStorage(
+        _Gl.RENDERBUFFER,
+        _Gl.DEPTH_COMPONENT16,
+        _width,
+        _height,
+      )
+      ..framebufferRenderbuffer(
+        _Gl.FRAMEBUFFER,
+        _Gl.DEPTH_ATTACHMENT,
+        _Gl.RENDERBUFFER,
+        depths,
+      );
+    _canHaveDepths =
+        _gl.checkFramebufferStatus(_Gl.FRAMEBUFFER) == _Gl.FRAMEBUFFER_COMPLETE;
+    if (!_canHaveDepths) _dropDepths();
+    return _canHaveDepths;
+  }
+
+  void _dropDepths() {
+    // Only the framebuffer that is bound lets go of it.
+    _gl
+      ..bindFramebuffer(_Gl.FRAMEBUFFER, _target)
+      ..deleteRenderbuffer(_depths);
+    _depths = null;
+  }
+
+  /// Has the depth test leave out what is hidden in [part].
+  void _findHidden(Flut5MeshPart part, ui.Size size) {
+    _gl
+      ..enable(_Gl.DEPTH_TEST)
+      ..depthFunc(_Gl.LEQUAL)
+      ..depthMask(true)
+      ..clear(_Gl.DEPTH_BUFFER_BIT)
+      ..colorMask(false, false, false, false);
+    _useForRun(_runCover, part, size, leastAlpha: 1);
+    final count = part.spriteCount, step = (count / _groups).ceil();
+    for (var end = count; end > 0; end -= step) {
+      final first = math.max(0, end - step);
+      _drawSprites(_runCover, part, first, end - first);
+    }
+    _gl
+      ..depthMask(false)
+      ..colorMask(true, true, true, true);
+  }
+
+  void _forgetHidden() => _gl
+    ..disable(_Gl.DEPTH_TEST)
+    ..invalidateFramebuffer(_Gl.FRAMEBUFFER, [_Gl.DEPTH_ATTACHMENT.toJS].toJS);
 
   void _blend(ui.BlendMode mode, {bool isLight = false}) => switch (mode) {
     // What is there gets brighter, but covers no more.
@@ -805,7 +929,7 @@ enum _Format(
   bytes(_Gl.RGBA8, _Gl.UNSIGNED_BYTE, endsAtWhite: true),
 }
 
-class _KeptImage(final _Texture texture) {
+class _KeptImage(final _Texture texture, final double opaqueShare) {
   bool hasSmallerCopies = false;
 }
 
@@ -923,6 +1047,7 @@ extension type _GlOptions._(JSObject _) implements JSObject {
 
 extension type _Texture(JSObject _) implements JSObject;
 extension type _Framebuffer(JSObject _) implements JSObject;
+extension type _Renderbuffer(JSObject _) implements JSObject;
 extension type _VertexArray(JSObject _) implements JSObject;
 extension type _Buffer(JSObject _) implements JSObject;
 extension type _Sampler(JSObject _) implements JSObject;
@@ -946,6 +1071,8 @@ extension type _Gl(JSObject _) implements JSObject {
   static const int ARRAY_BUFFER = 0x8892;
   static const int STREAM_DRAW = 0x88E0;
   static const int BLEND = 0x0BE2;
+  static const int DEPTH_TEST = 0x0B71;
+  static const int LEQUAL = 0x0203;
   static const int DITHER = 0x0BD0;
   static const int MAX_TEXTURE_SIZE = 0x0D33;
   static const int UNPACK_ALIGNMENT = 0x0CF5;
@@ -971,9 +1098,13 @@ extension type _Gl(JSObject _) implements JSObject {
   static const int TEXTURE_WRAP_T = 0x2803;
   static const int CLAMP_TO_EDGE = 0x812F;
   static const int TEXTURE0 = 0x84C0;
+  static const int DEPTH_BUFFER_BIT = 0x0100;
   static const int COLOR_BUFFER_BIT = 0x4000;
   static const int FRAMEBUFFER = 0x8D40;
   static const int COLOR_ATTACHMENT0 = 0x8CE0;
+  static const int DEPTH_ATTACHMENT = 0x8D00;
+  static const int RENDERBUFFER = 0x8D41;
+  static const int DEPTH_COMPONENT16 = 0x81A5;
   static const int FRAMEBUFFER_COMPLETE = 0x8CD5;
 
   external bool isContextLost();
@@ -985,6 +1116,9 @@ extension type _Gl(JSObject _) implements JSObject {
   external void viewport(int x, int y, int width, int height);
   external void clearColor(num red, num green, num blue, num alpha);
   external void clear(int what);
+  external void colorMask(bool red, bool green, bool blue, bool alpha);
+  external void depthMask(bool isWritten);
+  external void depthFunc(int comparison);
   external void blendFunc(int source, int target);
   external void blendFuncSeparate(
     int source,
@@ -1025,6 +1159,22 @@ extension type _Gl(JSObject _) implements JSObject {
     int level,
   );
   external int checkFramebufferStatus(int kind);
+  external void invalidateFramebuffer(int kind, JSArray<JSNumber> parts);
+  external _Renderbuffer createRenderbuffer();
+  external void deleteRenderbuffer(_Renderbuffer? renderbuffer);
+  external void bindRenderbuffer(int kind, _Renderbuffer renderbuffer);
+  external void renderbufferStorage(
+    int kind,
+    int storedAs,
+    int width,
+    int height,
+  );
+  external void framebufferRenderbuffer(
+    int kind,
+    int attachment,
+    int renderbufferKind,
+    _Renderbuffer renderbuffer,
+  );
 
   external _Shader createShader(int kind);
   external void shaderSource(_Shader shader, String text);
