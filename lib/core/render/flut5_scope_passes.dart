@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/widgets.dart';
 
+import 'flut5_block_sheet.dart';
 import 'flut5_coarse_blur_pass.dart';
 import 'flut5_glyph_grid.dart';
 import 'flut5_palettes.dart';
 import 'flut5_pixelate_pass.dart';
+import 'flut5_render_item.dart';
 import 'flut5_scope_pass.dart';
 import 'items/flut5_blur_render_item.dart';
 import 'items/flut5_pixelate_render_item.dart';
@@ -38,10 +40,15 @@ class Flut5ScopePasses(
   /// see to that.
   bool _drawsMeshes = false;
 
-  /// Starts a replay on [canvas] with [pixelRatio] pixels in a logical one,
+  /// How many scopes of the frame take the colours of a palette or of shades.
+  int recolouredScopes = 0;
+  Flut5BlockSheet? _sheet;
+
+  /// Starts a replay of [items] on [canvas] with [pixelRatio] pixels in a logical one,
   /// which [liesOnPixels] of the screen or not and [drawsMeshes] or not.
   void start(
-    Canvas canvas, {
+    Canvas canvas,
+    List<Flut5RenderItem> items, {
     required double pixelRatio,
     required bool liesOnPixels,
     required bool drawsMeshes,
@@ -54,6 +61,13 @@ class Flut5ScopePasses(
       pixelRatio,
       usesLayers && liesOnPixels,
     );
+    _sheet = Flut5BlockSheet.forReplay(canvas, items, scopes: recolouredScopes);
+  }
+
+  /// Ends the replay: draws what had to wait.
+  void finish() {
+    _sheet?.end();
+    _sheet = null;
   }
 
   _OpenScope get _innermost => _open.isEmpty ? _outside : _open.last;
@@ -81,7 +95,7 @@ class Flut5ScopePasses(
     final target = switch (marker) {
       PixelateBeginRenderItem() => _beginPixelate(canvas, marker, index),
       BlurBeginRenderItem() => _beginBlur(canvas, marker),
-      _ => _end(canvas, marker),
+      _ => _end(canvas, marker, index),
     };
     Flut5GlyphGrid.pixelating = isCoarse;
     return target;
@@ -148,10 +162,18 @@ class Flut5ScopePasses(
     return canvas;
   }
 
-  Canvas _end(Canvas canvas, ScopeMarkerRenderItem marker) {
+  Canvas _end(Canvas canvas, ScopeMarkerRenderItem marker, int index) {
     if (_open.isEmpty) return canvas;
     final pass = _open.removeLast().pass;
     if (pass != null) {
+      final sheet = _sheet;
+      if (sheet != null &&
+          _open.isEmpty &&
+          pass is Flut5PixelatePass &&
+          pass.isRecoloured) {
+        final blocks = pass.endPicture();
+        if (blocks != null) return sheet.add(pass, blocks, index);
+      }
       pass.end();
       return pass.parent;
     }

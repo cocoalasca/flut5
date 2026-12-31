@@ -189,7 +189,7 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
     List<Flut5RenderItem> items,
     bool Function(Flut5RenderItem item)? skips,
   ) {
-    _startPasses(canvas, drawsMeshes: false);
+    _startPasses(canvas, items, drawsMeshes: false);
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
       if (skips != null && skips(item)) continue;
@@ -200,15 +200,20 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
       Flut5GlyphGrid.beforeItem(item.keepsCanvasTransform);
       item.execute(canvas);
     }
+    _passes.finish();
   }
 
-  void _startPasses(Canvas canvas, {required bool drawsMeshes}) =>
-      _passes.start(
-        canvas,
-        pixelRatio: _canvasRatio,
-        liesOnPixels: true,
-        drawsMeshes: drawsMeshes,
-      );
+  void _startPasses(
+    Canvas canvas,
+    List<Flut5RenderItem> items, {
+    required bool drawsMeshes,
+  }) => _passes.start(
+    canvas,
+    items,
+    pixelRatio: _canvasRatio,
+    liesOnPixels: true,
+    drawsMeshes: drawsMeshes,
+  );
 
   void _drawMeshes(
     Canvas canvas,
@@ -224,7 +229,7 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
     _now = Flut5Placement.none;
     _saved.clear();
     _scopes.clear();
-    _startPasses(canvas, drawsMeshes: !_isResting);
+    _startPasses(canvas, items, drawsMeshes: !_isResting);
     var at = 0;
     while (at < items.length) {
       final item = items[at];
@@ -237,6 +242,7 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
         at = _drawStretch(canvas, items, at, skips);
       }
     }
+    _passes.finish();
     _mesh
       ..clear()
       ..addsTiny = false

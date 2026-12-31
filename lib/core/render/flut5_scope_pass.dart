@@ -35,8 +35,14 @@ abstract class Flut5ScopePass(
   /// How many pixels of [canvas] there are in a logical one, each way.
   late double pixelRatio = ratioAround;
 
-  /// Draws the scope onto [parent].
+  /// Draws the scope onto [target].
   void end();
+
+  /// Where the scope is drawn. It is [parent] unless it has to wait.
+  late Canvas target = parent;
+
+  /// Whether [target] is in logical coordinates already.
+  bool isTargetLogical = false;
 
   ui.PictureRecorder? _recorder;
 
@@ -157,13 +163,14 @@ abstract class Flut5ScopePass(
     return filter;
   }
 
-  /// Goes back to logical coordinates on [parent].
-  void placeLogically() => parent
-    ..save()
-    ..transform(_placement!.$2.storage);
+  /// Goes back to logical coordinates on [target].
+  void placeLogically() {
+    target.save();
+    if (!isTargetLogical) target.transform(_placement!.$2.storage);
+  }
 
   /// Draws [picture], whose origin is that many of the scope's pixels from the
-  /// canvas's, into a layer of [parent] with the filter of [paint], which has to
+  /// canvas's, into a layer of [target] with the filter of [paint], which has to
   /// scale it by [pixelsPerPixel]. [bounds] is what the layer has to hold, in the
   /// scope's pixels, or `null` for as much as can be seen.
   void drawInLayer(
@@ -174,7 +181,7 @@ abstract class Flut5ScopePass(
     int row = 0,
   }) {
     placeLogically();
-    parent
+    target
       ..scale(1 / ratioAround)
       ..saveLayer(bounds, paint)
       ..translate(column.toDouble(), row.toDouble())

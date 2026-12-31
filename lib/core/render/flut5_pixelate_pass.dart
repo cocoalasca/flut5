@@ -73,6 +73,9 @@ class Flut5PixelatePass(
     startPicture(column: firstCol, row: firstRow);
   }
 
+  /// Whether its blocks take the colours of a palette or of shades.
+  bool get isRecoloured => _scope.palette != null || _scope.dither != null;
+
   /// Blocks of fewer pixels than this are not worth a layer.
   static const double _leastPixelsPerBlock = 2;
 
@@ -85,7 +88,15 @@ class Flut5PixelatePass(
   late final int _rows;
 
   /// The blocks in their own picture or image.
-  Rect get _cells => Rect.fromLTWH(0, 0, _cols.toDouble(), _rows.toDouble());
+  Rect get cells => Rect.fromLTWH(0, 0, _cols.toDouble(), _rows.toDouble());
+
+  /// Draws the scope on [canvas], which is in logical coordinates, once its blocks
+  /// are in the image of a sheet from the pixel at [x], [y] on.
+  void drawFromSheet(Canvas canvas, ui.Image sheet, int x, int y) {
+    target = canvas;
+    isTargetLogical = true;
+    if (_isReady) _drawRecoloured(sheet, x, y);
+  }
 
   @override
   void end() {
@@ -94,37 +105,48 @@ class Flut5PixelatePass(
     final palette = _scope.palette, dither = _scope.dither;
     if (palette == null && dither == null) {
       _drawBlocks(picture);
-    } else if (!Flut5Shaders.isLoading ||
-        (dither != null ? Flut5Shaders.dither : Flut5Shaders.palette) != null) {
-      _drawRecoloured(picture);
+    } else if (_isReady) {
+      final (width, height) = Flut5PictureImages.roomySize(_cols, _rows);
+      final blocks = Flut5PictureImages.make(picture, width, height);
+      _drawRecoloured(blocks, 0, 0);
+      // The recorded frame keeps its own reference to the pixels.
+      blocks.dispose();
     }
-    // Otherwise the shader isn't ready yet: draw nothing rather than the
-    // unmatched colours. The canvas draws every frame, so the scope appears
-    // once it lands.
     picture.dispose();
   }
 
-  void _drawRecoloured(ui.Picture picture) {
-    final (width, height) = Flut5PictureImages.roomySize(_cols, _rows);
-    final blocks = Flut5PictureImages.make(picture, width, height);
+  /// Whether the shader has loaded, or won't. Until then nothing is drawn rather
+  /// than the unmatched colours. The canvas draws every frame, so the scope
+  /// appears once it lands.
+  bool get _isReady =>
+      !Flut5Shaders.isLoading ||
+      (_scope.dither != null ? Flut5Shaders.dither : Flut5Shaders.palette) !=
+          null;
+
+  /// Draws the blocks that are in [blocks] from the pixel at [x], [y] on.
+  void _drawRecoloured(ui.Image blocks, int x, int y) {
+    final width = blocks.width, height = blocks.height;
     final dither = _scope.dither;
     final colours = dither != null
         ? _palettes.dithering(blocks, width, height, dither)
         : _palettes.snapping(blocks, width, height, _scope.palette!);
     if (colours == null) {
-      _drawImage(blocks);
+      _drawImage(blocks, x, y);
     } else {
       // Runs at one pixel per block, so it costs a few thousand shader runs,
       // not a screenful.
       final recoloured = Flut5ScopePass.pictureOf(
-        (canvas) => canvas.drawRect(_cells, Paint()..shader = colours),
+        (canvas) => canvas
+          ..translate(-x.toDouble(), -y.toDouble())
+          ..drawRect(
+            cells.translate(x.toDouble(), y.toDouble()),
+            Paint()..shader = colours,
+          ),
       );
       _palettes.releaseBlocks(blocks);
       _drawBlocks(recoloured);
       recoloured.dispose();
     }
-    // The recorded frame keeps its own reference to the pixels.
-    blocks.dispose();
   }
 
   /// Draws [picture], with a pixel per block, at full size.
@@ -144,7 +166,7 @@ class Flut5PixelatePass(
               filterQuality: FilterQuality.none,
             ),
           ),
-        bounds: _cells.translate(_firstCol.toDouble(), _firstRow.toDouble()),
+        bounds: cells.translate(_firstCol.toDouble(), _firstRow.toDouble()),
         column: _firstCol,
         row: _firstRow,
       );
@@ -153,18 +175,18 @@ class Flut5PixelatePass(
     // There may be empty blocks after the last column and row.
     final (width, height) = Flut5PictureImages.roomySize(_cols, _rows);
     final blocks = Flut5PictureImages.make(picture, width, height);
-    _drawImage(blocks);
+    _drawImage(blocks, 0, 0);
     blocks.dispose();
   }
 
   static final Paint _blockPaint = Paint()..filterQuality = FilterQuality.none;
 
-  void _drawImage(ui.Image blocks) {
+  void _drawImage(ui.Image blocks, int x, int y) {
     placeLogically();
-    parent
+    target
       ..drawImageRect(
         blocks,
-        _cells,
+        cells.translate(x.toDouble(), y.toDouble()),
         Rect.fromLTWH(
           _firstCol * pixelSize,
           _firstRow * pixelSize,

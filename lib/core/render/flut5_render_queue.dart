@@ -16,6 +16,7 @@ import 'flut5_blur_joins.dart';
 import 'flut5_blur_parts.dart';
 import 'flut5_blurred_shape.dart';
 import 'flut5_blend_modes.dart';
+import 'flut5_block_sheet.dart';
 import 'flut5_coarse_blur_pass.dart';
 import 'flut5_dash.dart';
 import 'flut5_dither.dart';
@@ -2455,6 +2456,7 @@ class Flut5RenderQueue() {
 
   void _beginBlocks(PixelateBeginRenderItem blocks, _ScopeKind kind) {
     _beginScope(blocks, kind, pixelRatio: 1 / blocks.blockSize);
+    if (Flut5BlockSheet.takes(blocks)) _passes.recolouredScopes++;
     for (final scope in _scopes) {
       final index = scope.beginIndex;
       final marker = index == null ? null : _items[index];
@@ -6102,6 +6104,7 @@ class Flut5RenderQueue() {
   void _replayScopes(Canvas canvas, {required bool skipBackgrounds}) {
     _passes.start(
       canvas,
+      _items,
       pixelRatio: pixelRatio,
       liesOnPixels: _showsOnScreenPixelsOnly,
       drawsMeshes: false,
@@ -6116,6 +6119,7 @@ class Flut5RenderQueue() {
         item.execute(target);
       }
     }
+    _passes.finish();
   }
 
   /// What the pixelate scope opened at [beginIndex] paints, in the coordinates
@@ -6317,7 +6321,9 @@ class Flut5RenderQueue() {
     _pixelateScopes = 0;
     _scopeCount = 0;
     _blurScopeCount = 0;
-    _passes.noteFrameEnded();
+    _passes
+      ..recolouredScopes = 0
+      ..noteFrameEnded();
   }
 
   // ── Internals ─────────────────────────────────────────────────────────
