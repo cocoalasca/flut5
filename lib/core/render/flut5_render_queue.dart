@@ -35,6 +35,7 @@ import 'flut5_rect_outline.dart';
 import 'flut5_render_item.dart';
 import 'flut5_scope_passes.dart';
 import 'flut5_shaders.dart';
+import 'flut5_shadow_layers.dart';
 import 'flut5_shape_mesh.dart';
 import 'flut5_soft_fill.dart';
 import 'flut5_soft_stamps.dart';
@@ -2072,6 +2073,20 @@ class Flut5RenderQueue() {
     _flushLines();
     _flushImages();
     _activeShadow = shadow;
+    _holdsSoftShadows |= _isSoft(shadow);
+  }
+
+  static bool _isSoft(Flut5ShadowSpec? shadow) => (shadow?.blur ?? 0) > 0;
+
+  /// Whether something in this frame may have a soft shadow.
+  bool _holdsSoftShadows = false;
+
+  void _openShadowLayers() {
+    if (!_holdsSoftShadows) return;
+    _holdsSoftShadows = false;
+    final count = Flut5ShadowLayers.open(_items, pixelRatio: pixelRatio);
+    _scopeCount += count;
+    _blurScopeCount += count;
   }
 
   // ── Blend mode ────────────────────────────────────────────────────────
@@ -5994,6 +6009,7 @@ class Flut5RenderQueue() {
     _flushImages();
     _flushText();
     _replaceNeon();
+    _openShadowLayers();
     if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes, isOpaque: isOpaque);
@@ -6071,6 +6087,7 @@ class Flut5RenderQueue() {
     _flushImages();
     _flushText();
     _replaceNeon();
+    _openShadowLayers();
     if (_mayJoinBlurs) Flut5BlurJoins.join(_items, pixelRatio: pixelRatio);
     final baseline = canvas.getSaveCount();
     canvas = Flut5BlendCanvas.over(canvas, _usedBlendModes);
@@ -6202,6 +6219,8 @@ class Flut5RenderQueue() {
     _blurNumbers.noteFrameEnded(joinsTrail: joinsTrail);
     _figureNumbers.noteFrameEnded(joinsTrail: joinsTrail);
     _neonInks.noteFrameEnded();
+    // A shadow stays on from frame to frame.
+    _holdsSoftShadows = _isSoft(_activeShadow);
     if (Flut5ShapeMesh.isUsed) _meshReplay.noteFrameEnded();
     if (_heldImages.isNotEmpty) {
       for (final image in _heldImages) {

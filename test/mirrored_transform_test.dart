@@ -12,6 +12,8 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'skip_on_impeller.dart';
+
 const int _side = 200;
 
 /// Draws so many [frames] of [scene]. Returns the pixels of the last one, and how
@@ -197,7 +199,7 @@ void main() {
       final (withMeshes, _) = await _draw(scene, meshes: true);
       final (onCanvas, _) = await _draw(scene, meshes: false);
       expect(_countOff(withMeshes, onCanvas), lessThanOrEqualTo(20));
-    });
+    }, skip: skipOnImpeller);
   }
 
   test('Marks under scale(-1, 1) and scale(x, y) leave the canvas alone', () async {

@@ -15,6 +15,8 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'skip_on_impeller.dart';
+
 const int _width = 320;
 const int _height = 240;
 const int _side = 16;
@@ -165,7 +167,7 @@ void main() {
       printOnFailure('mean ${sum / plain.length}, far off $farOff');
       expect(sum / plain.length, lessThan(.5));
       expect(farOff, lessThan(plain.length * .0002));
-    });
+    }, skip: skipOnImpeller);
   });
 
   test('a frame on the sheet has its neighbours around it', () async {

@@ -78,6 +78,15 @@ class PathRenderItem(
     hasSharpCorners: hasSharpCorners,
   );
 
+  /// The same shape for when its shadow is drawn already.
+  PathRenderItem get withoutShadow => PathRenderItem(
+    path,
+    fillPaint,
+    strokePaint,
+    corners: corners,
+    hasSharpCorners: hasSharpCorners,
+  );
+
   @override
   void draw(Canvas canvas, Paint paint) =>
       canvas.drawPath(Flut5TracedPath.realOf(path), paint);

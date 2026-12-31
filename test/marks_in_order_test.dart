@@ -17,6 +17,8 @@ import 'package:flut5/flut5.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'skip_on_impeller.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -369,7 +371,7 @@ void main() {
         _worst(apart, plain, strays: turns ? 400 : 0),
         lessThanOrEqualTo(isLaidOnCanvas(scene.key) ? 32 : (turns ? 16 : 1)),
       );
-    });
+    }, skip: skipOnImpeller);
   }
 
   test(

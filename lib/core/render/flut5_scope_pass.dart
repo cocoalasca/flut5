@@ -163,6 +163,24 @@ abstract class Flut5ScopePass(
     return filter;
   }
 
+  /// The paint of a layer that is blurred by [sigma], as `beginBlur()` does it,
+  /// and faded to [opacity].
+  static Paint blurPaint(
+    double sigma, {
+    required double opacity,
+    BlendMode mode = BlendMode.srcOver,
+  }) => Paint()
+    ..color = Color.from(alpha: opacity, red: 0, green: 0, blue: 0)
+    ..blendMode = mode
+    ..imageFilter = filterFor(
+      ('blur', sigma),
+      () => ui.ImageFilter.blur(
+        sigmaX: sigma,
+        sigmaY: sigma,
+        tileMode: TileMode.decal,
+      ),
+    );
+
   /// Goes back to logical coordinates on [target].
   void placeLogically() {
     target.save();

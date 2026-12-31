@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
@@ -208,12 +207,7 @@ class Flut5NeonGroups._(
   /// How wide the widest stroke is as the group shows it, or -1 if there is
   /// none, and what the light blends with: the mode of the strokes if they all
   /// have the same.
-  ({
-    double widest,
-    BlendMode mode,
-    bool holdsGroups,
-    bool holdsPixelate,
-  })
+  ({double widest, BlendMode mode, bool holdsGroups, bool holdsPixelate})
   _survey(List<Flut5RenderItem> content, Flut5NeonStrokes strokes) {
     var widest = -1.0, holdsGroups = false, holdsPixelate = false;
     BlendMode? mode;
@@ -248,18 +242,7 @@ class Flut5NeonGroups._(
   /// outlines take a browser far longer to draw than opaque ones, and would show
   /// where they lie over each other.
   static Paint _layerPaint(double blur, BlendMode mode, double strong) =>
-      Paint()
-        ..color = Color.from(alpha: strong, red: 0, green: 0, blue: 0)
-        ..blendMode = mode
-        ..imageFilter = Flut5ScopePass.filterFor(
-          ('neon', blur),
-          // As for `beginBlur()`.
-          () => ui.ImageFilter.blur(
-            sigmaX: blur,
-            sigmaY: blur,
-            tileMode: TileMode.decal,
-          ),
-        );
+      Flut5ScopePass.blurPaint(blur, opacity: strong, mode: mode);
 
   /// Adds the tubes of all strokes in [content], which the group shows [scale]
   /// times as large, step by step in as many [rounds].
