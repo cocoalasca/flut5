@@ -119,6 +119,80 @@ void main() {
       if (i % 30 < 2) e.ellipse(5, 2, 12.3, 7.3);
       e.pop();
     },
+    'mirrored and turned': (e, i) {
+      e
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..scale(i.isEven ? -1.2 : 1.2, i % 3 == 0 ? -1.2 : 1.2)
+        ..rotate(i * 0.3)
+        ..translate(2, 1)
+        ..noStroke()
+        ..fill(colorOf(i % 200))
+        ..rect(1, 1, 5, 6)
+        ..triangle(0, 0, 7, 2, 3, 8)
+        ..stroke(colorOf(i % 200 + 9))
+        ..strokeWeight(1.5)
+        ..circle(3, 0, 6)
+        ..line(0, 0, 8, 3)
+        ..point(-4, 2);
+      if (i % 20 == 0) e.arc(0, 0, 12, 12, 0, 2);
+      e
+        ..pop()
+        ..point(xOf(i), yOf(i));
+    },
+    'stretched and turned': (e, i) {
+      e
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..rotate(i * 0.3)
+        ..scale(1 + i % 3 / 4, 1 - i % 4 / 6)
+        ..noStroke()
+        ..fill(colorOf(i % 200))
+        ..rect(1, 1, 7, 8)
+        ..fill(colorOf(i % 200 + 3))
+        ..circle(3, 0, 9)
+        ..fill(colorOf(i % 200 + 6))
+        ..triangle(0, 0, 7, 2, 3, 8);
+      if (i % 300 == 0) {
+        e
+          ..rotate(0.4)
+          ..rect(0, 0, 6, 6)
+          ..stroke(colorOf(i % 200 + 9))
+          ..line(0, 0, 8, 3);
+      }
+      e.pop();
+    },
+    // These share a path where they touch.
+    'a few mirrored and turned ones of one colour': (e, i) {
+      e
+        ..noStroke()
+        ..fill(HSVColor.fromAHSV(1, i * 37 % 360, 0.7, 0.9).toColor())
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..rotate(i * 0.3)
+        ..scale(-1, i % 5 == 0 ? 1.4 : 1)
+        ..rect(0, 0, 7.3, 7.3);
+      if (i % 45 == 0) {
+        e
+          ..rect(7.3, 0, 7.3, 7.3)
+          ..triangle(0, 0, 7.3, 0, 3, -6)
+          ..circle(3, 7.3, 6);
+      }
+      e.pop();
+    },
+    'mirrored as a whole': (e, i) {
+      if (i == 0) {
+        e
+          ..translate(0, 140)
+          ..scale(1, -1);
+      }
+      e
+        ..fill(colorOf(i % 90))
+        ..stroke(colorOf(i % 200 + 7))
+        ..strokeWeight(1.5)
+        ..circle(xOf(i), yOf(i), 8 + i % 5)
+        ..line(xOf(i), yOf(i), xOf(i + 3), yOf(i + 1));
+    },
     'triangles': (e, i) {
       i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
       i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));
@@ -255,6 +329,10 @@ void main() {
     },
   };
 
+  /// Whether the canvas mirrors or stretches the shapes where none is a mark.
+  bool isLaidOnCanvas(String scene) =>
+      scene.contains('mirrored') || scene.contains('stretched');
+
   for (final scene in scenes.entries) {
     test('${scene.key}: nothing changes when they stay in order', () async {
       final sketch = _Sketch((e) {
@@ -264,10 +342,20 @@ void main() {
       });
       final first = await sketch.frame();
       expect(sketch.marksInLastFrame, 0);
+      // Where the canvas mirrors all of it, meshes rest, and it takes a while
+      // until they are counted again.
+      for (var frame = 0; frame < 40 && sketch.marksInLastFrame == 0; frame++) {
+        await sketch.frame();
+      }
       for (var frame = 0; frame < 3; frame++) {
         final next = await sketch.frame();
         expect(sketch.marksInLastFrame, greaterThan(0));
-        expect(_worst(first, next, strays: 4), lessThanOrEqualTo(1));
+        // The canvas mirrors the first one, and a mesh the others.
+        final mirrors = isLaidOnCanvas(scene.key);
+        expect(
+          _worst(first, next, strays: mirrors ? 400 : 4),
+          lessThanOrEqualTo(mirrors ? 32 : 1),
+        );
       }
       // Drawn one by one after all, it is what the canvas draws elsewhere.
       final apart = await sketch.frame(byMesh: false);
@@ -276,10 +364,10 @@ void main() {
       final plain = await _Sketch(sketch.draw).frame();
       // The corners of a turned rect come from its middle. That rounds them
       // another way, which moves an edge pixel here and there.
-      final turns = scene.key.contains('turned');
+      final turns = scene.key.contains('turned') || isLaidOnCanvas(scene.key);
       expect(
         _worst(apart, plain, strays: turns ? 400 : 0),
-        lessThanOrEqualTo(turns ? 16 : 1),
+        lessThanOrEqualTo(isLaidOnCanvas(scene.key) ? 32 : (turns ? 16 : 1)),
       );
     });
   }

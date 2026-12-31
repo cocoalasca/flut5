@@ -66,6 +66,10 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
   /// Whether the next frame is tried with meshes: always, except in a rest.
   bool get triesMeshes => !_isResting || _framesToCount <= 1;
 
+  /// Whether the next frame counts if it is time to end a rest.
+  bool get countsNextFrame =>
+      _isResting && _framesToCount <= 1 && _balance == null;
+
   /// Whether a mesh could have taken [BlendMode.multiply] at the end of the last
   /// frame, so the next one likely can too.
   bool get multiplies => _multiplies;

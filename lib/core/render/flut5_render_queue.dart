@@ -711,7 +711,17 @@ class Flut5RenderQueue() {
   bool? _isFrameForMarks;
 
   bool _findIfFrameIsForMarks() => _isFrameForMarks =
-      Flut5ShapeMesh.isUsed && _liesOnScreenPixels && _meshReplay.usesMeshes;
+      Flut5ShapeMesh.isUsed &&
+      _liesOnScreenPixels &&
+      (_meshReplay.usesMeshes ||
+          _stretchedLastFrame && _meshReplay.countsNextFrame);
+
+  // Whether a scale that marks could have taken went to the canvas, in this
+  // frame and the last. No mesh takes much of what is drawn with it then, and
+  // where that is most of a sketch, meshes rest. A frame that counts if they
+  // still should has to have the scale folded, or it would never find out.
+  bool _stretchesCanvas = false;
+  bool _stretchedLastFrame = false;
 
   /// Whether [markCircle] and its like may be asked: nothing is set that goes
   /// beyond a plain colour.
@@ -792,6 +802,7 @@ class Flut5RenderQueue() {
   // none. Only to be called if [takesMarks].
 
   bool markPoint(double x, double y, int color, double weight) {
+    if (_foldIsUneven) return false;
     final radius = weight / 2 * _foldScale;
     if (!(radius * _leastRatio >= _smallestMark &&
         radius * pixelRatio <= _largestMark)) {
@@ -814,6 +825,7 @@ class Flut5RenderQueue() {
     double weight,
     StrokeCap cap,
   ) {
+    if (_foldIsUneven) return false;
     final width = weight * _foldScale;
     final ax = _foldX(x1, y1), ay = _foldY(x1, y1);
     final bx = _foldX(x2, y2), by = _foldY(x2, y2);
@@ -849,6 +861,9 @@ class Flut5RenderQueue() {
     double weight,
   ) {
     if (!_isMark(fill, stroke)) return false;
+    if (_foldIsUneven) {
+      return stroke == 0 && _markOval(x, y, radius, radius, fill, 0, 0);
+    }
     radius *= _foldScale;
     final width = stroke == 0 ? 0.0 : weight * _foldScale;
     final least = stroke == 0 ? _smallestMark : 1.0;
@@ -918,16 +933,18 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
+    if (stroke != 0 && _foldIsUneven) return false;
     final scale = _foldScale, pixel = 1 / _leastRatio, outline = weight * scale;
+    final scaleY = scale * _foldRatio.abs();
     final least = stroke == 0
         ? pixel
         : pixel * 1.001 + math.max(outline, pixel);
-    if (!(width * scale >= least && height * scale >= least) ||
-        !((width + height) * scale * pixelRatio <= _longestLine) ||
+    if (!(width * scale >= least && height * scaleY >= least) ||
+        !((width * scale + height * scaleY) * pixelRatio <= _longestLine) ||
         stroke != 0 && !(outline > 0)) {
       return false;
     }
-    final halfWidth = width / 2, halfHeight = height * scale / 2;
+    final halfWidth = width / 2, halfHeight = height * scaleY / 2;
     final middleX = x + halfWidth, middleY = y + height / 2;
     final px = _foldX(middleX, middleY), py = _foldY(middleX, middleY);
     if ((px + py) * 0 != 0) return false;
@@ -955,6 +972,7 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
+    if (stroke != 0 && _foldIsUneven) return false;
     if (!_isMark(fill, stroke)) return false;
     final ax = _foldX(x1, y1), ay = _foldY(x1, y1);
     final bx = _foldX(x2, y2), by = _foldY(x2, y2);
@@ -1001,7 +1019,7 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
-    if (!_isMark(fill, stroke)) return false;
+    if (_foldIsUneven || !_isMark(fill, stroke)) return false;
     final scale = _foldScale;
     final halfWidth = width * scale / 2, halfHeight = height * scale / 2;
     final outline = stroke == 0 ? 0.0 : weight * scale;
@@ -1047,7 +1065,7 @@ class Flut5RenderQueue() {
       }
       return true;
     }
-    final isMoved = _foldA == 1;
+    final isMoved = !_foldHasLinear;
     final left = isMoved ? x + _foldDx : px - halfWidth;
     final top = isMoved ? y + _foldDy : py - halfHeight;
     final right = left + 2 * halfWidth, bottom = top + 2 * halfHeight;
@@ -1075,13 +1093,27 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
-    if (width == height) {
+    if (width == height && !_foldIsUneven) {
       return stroke != 0 && markCircle(x, y, width / 2, fill, stroke, weight);
     }
-    if (!_isMark(fill, stroke)) return false;
+    return _isMark(fill, stroke) &&
+        (stroke == 0 || !_foldIsUneven) &&
+        _markOval(x, y, width / 2, height / 2, fill, stroke, weight);
+  }
+
+  bool _markOval(
+    double x,
+    double y,
+    double radiusX,
+    double radiusY,
+    int fill,
+    int stroke,
+    double weight,
+  ) {
     final scale = _foldScale;
     final outline = stroke == 0 ? 0.0 : weight * scale;
-    final halfWidth = width * scale / 2, halfHeight = height * scale / 2;
+    final halfWidth = radiusX * scale;
+    final halfHeight = radiusY * scale * _foldRatio.abs();
     final long = math.max(halfWidth, halfHeight),
         short = math.min(halfWidth, halfHeight);
     // The ends of a thin one bend too sharply for a single band.
@@ -1101,7 +1133,7 @@ class Flut5RenderQueue() {
     if (isTurned) {
       if (fill >= 0xFF000000 && stroke == 0) _turnedFills++;
       const oval = Flut5MarkList.turnedOval, hoop = Flut5MarkList.turnedHoop;
-      final sideX = _foldA * width / 2, sideY = _foldB * width / 2;
+      final sideX = _foldA * radiusX, sideY = _foldB * radiusX;
       if (fill != 0) {
         _marks.addFive(oval, px, py, sideX, sideY, halfHeight, 0, fill);
       }
@@ -1110,9 +1142,9 @@ class Flut5RenderQueue() {
       }
       return true;
     }
-    final isMoved = _foldA == 1;
-    final left = isMoved ? x - width / 2 + _foldDx : px - halfWidth;
-    final top = isMoved ? y - height / 2 + _foldDy : py - halfHeight;
+    final isMoved = !_foldHasLinear;
+    final left = isMoved ? x - radiusX + _foldDx : px - halfWidth;
+    final top = isMoved ? y - radiusY + _foldDy : py - halfHeight;
     final right = left + 2 * halfWidth, bottom = top + 2 * halfHeight;
     if (fill != 0) {
       _marks.addFilled(Flut5MarkList.oval, left, top, right, bottom, fill);
@@ -1447,6 +1479,12 @@ class Flut5RenderQueue() {
   double _foldDy = 0.0;
   double _foldScale = 1.0;
 
+  /// How much further the y axis reaches than the x axis: 1, unless a sketch
+  /// mirrors what it draws, which makes it -1, or stretches it. Only marks and
+  /// fill runs can be drawn like that, see [scaleTransform]; everything else has
+  /// the canvas do it.
+  double _foldRatio = 1.0;
+
   /// What each open push() saved, up to [_foldDepth]. The rest are spare.
   final List<_SavedFold> _savedFolds = [];
   int _foldDepth = 0;
@@ -1484,17 +1522,27 @@ class Flut5RenderQueue() {
     1,
   ]);
 
-  bool get _foldHasLinear => _foldA != 1.0 || _foldB != 0.0;
+  bool get _foldHasLinear =>
+      _foldA != 1.0 || _foldB != 0.0 || _foldRatio != 1.0;
+
+  /// Whether what is drawn gets wider or narrower, not only larger or smaller.
+  bool get _foldIsUneven => _foldRatio != 1.0 && _foldRatio != -1.0;
 
   /// Whether any rotation, scale, or matrix transform is currently active
   /// (either folded into queue state or materialized onto the canvas).
   bool get hasLinearTransform => _foldHasLinear || _canvasLinear;
   bool get _foldIsIdentity =>
-      _foldA == 1.0 && _foldB == 0.0 && _foldDx == 0.0 && _foldDy == 0.0;
+      _foldA == 1.0 &&
+      _foldB == 0.0 &&
+      _foldDx == 0.0 &&
+      _foldDy == 0.0 &&
+      _foldRatio == 1.0;
   bool get _hasFoldOffset => _foldDx != 0.0 || _foldDy != 0.0;
 
-  double _foldX(double x, double y) => _foldA * x - _foldB * y + _foldDx;
-  double _foldY(double x, double y) => _foldB * x + _foldA * y + _foldDy;
+  double _foldX(double x, double y) =>
+      _foldA * x - _foldB * (y * _foldRatio) + _foldDx;
+  double _foldY(double x, double y) =>
+      _foldB * x + _foldA * (y * _foldRatio) + _foldDy;
 
   Rect _foldBounds(Rect rect) {
     final x0 = _foldX(rect.left, rect.top), y0 = _foldY(rect.left, rect.top);
@@ -1540,6 +1588,7 @@ class Flut5RenderQueue() {
     bool points = false,
     bool? alone,
   }) {
+    _layStretch();
     if (!_foldHasLinear) {
       // A shader is laid out in the sketch's coordinates. Moving only the
       // geometry would slide the shape out from under its gradient.
@@ -1677,6 +1726,7 @@ class Flut5RenderQueue() {
       ..dx = _foldDx
       ..dy = _foldDy
       ..scale = _foldScale
+      ..ratio = _foldRatio
       ..isReal = false;
     _foldDepth++;
     _unmaterializedFolds++;
@@ -1727,13 +1777,13 @@ class Flut5RenderQueue() {
     _foldDx = saved.dx;
     _foldDy = saved.dy;
     _foldScale = saved.scale;
+    _foldRatio = saved.ratio;
   }
 
   /// Records a `translate()`. Never emits an item — the offset is baked into
   /// geometry at append time, so batches keep accumulating across it.
   void translateTransform(double dx, double dy) {
-    final nextDx = _foldA * dx - _foldB * dy + _foldDx;
-    final nextDy = _foldB * dx + _foldA * dy + _foldDy;
+    final nextDx = _foldX(dx, dy), nextDy = _foldY(dx, dy);
     _foldDx = nextDx;
     _foldDy = nextDy;
   }
@@ -1748,9 +1798,11 @@ class Flut5RenderQueue() {
       );
       return;
     }
+    if (_foldIsUneven) _layStretch();
     if (radians.isFinite) {
       final c = math.cos(radians);
-      final s = math.sin(radians);
+      // In a mirror it turns the other way.
+      final s = math.sin(radians) * _foldRatio;
       final nextA = _foldA * c - _foldB * s;
       final nextB = _foldB * c + _foldA * s;
       _foldA = nextA;
@@ -1784,11 +1836,41 @@ class Flut5RenderQueue() {
         return;
       }
     }
+    if (_takesStretch(sx, sy)) {
+      _foldA *= sx;
+      _foldB *= sx;
+      _foldScale *= sx.abs();
+      _foldRatio *= sy / sx;
+      return;
+    }
+    _stretchesCanvas = true;
     _materializeTransforms();
     _canvasLinear = true;
     if (sx.abs() != sy.abs()) _canvasStretched = true;
     _addItem(TransformRenderItem.scale(sx, sy));
   }
+
+  /// Whether a scale that mirrors or stretches can be folded as well: if marks
+  /// are likely to be drawn next, which take it. A sketch that turns its y axis
+  /// around, or a figure that faces the other way, stays as fast as any other
+  /// then.
+  bool _takesStretch(double sx, double sy) {
+    if (!takesMarks || _scopes.isNotEmpty) return false;
+    final ratio = _foldRatio * sy / sx, scale = _foldScale * sx.abs();
+    return sx != 0 && ratio != 0 && (ratio + scale).isFinite && scale > 0;
+  }
+
+  /// Has the canvas do what [_foldRatio] stands for. All that isn't a mark or
+  /// part of a fill run needs this before it reads the fold: shapes, points and
+  /// lines get it from [_prepareGeometry], anything else calls it first. What
+  /// doesn't is caught in debug mode, where new shapes and items arrive.
+  void _layStretch() {
+    if (_foldRatio != 1.0) _materializeTransforms();
+  }
+
+  static const String _stretchForgotten =
+      'Something was drawn without the scale() that mirrors or stretches it: '
+      'call _layStretch() before the fold is read.';
 
   /// Folds rotations and nonzero uniform scales into subsequent geometry.
   /// Other transforms materialize the folded state and close pending batches.
@@ -1820,7 +1902,7 @@ class Flut5RenderQueue() {
   void _materializeTransforms() {
     if (_foldIsIdentity && _unmaterializedFolds == 0) return;
     flushPending();
-    var prevA = 1.0, prevB = 0.0, prevDx = 0.0, prevDy = 0.0;
+    var prevA = 1.0, prevB = 0.0, prevDx = 0.0, prevDy = 0.0, prevRatio = 1.0;
     for (int i = 0; i < _foldDepth; i++) {
       final saved = _savedFolds[i];
       if (saved.isReal) continue;
@@ -1833,18 +1915,22 @@ class Flut5RenderQueue() {
         saved.b,
         saved.dx,
         saved.dy,
+        prevRatio,
+        saved.ratio,
       );
       _items.add(TransformRenderItem.push());
       prevA = saved.a;
       prevB = saved.b;
       prevDx = saved.dx;
       prevDy = saved.dy;
+      prevRatio = saved.ratio;
       saved
         ..a = 1.0
         ..b = 0.0
         ..dx = 0.0
         ..dy = 0.0
         ..scale = 1.0
+        ..ratio = 1.0
         ..isReal = true
         ..wasLinear = _canvasLinear
         ..wasStretched = _canvasStretched;
@@ -1858,12 +1944,15 @@ class Flut5RenderQueue() {
       _foldB,
       _foldDx,
       _foldDy,
+      prevRatio,
+      _foldRatio,
     );
     _foldA = 1.0;
     _foldB = 0.0;
     _foldDx = 0.0;
     _foldDy = 0.0;
     _foldScale = 1.0;
+    _foldRatio = 1.0;
     _unmaterializedFolds = 0;
   }
 
@@ -1876,8 +1965,14 @@ class Flut5RenderQueue() {
     double toB,
     double toDx,
     double toDy,
+    double fromRatio,
+    double toRatio,
   ) {
-    if (fromA == toA && fromB == toB && fromDx == toDx && fromDy == toDy) {
+    if (fromA == toA &&
+        fromB == toB &&
+        fromDx == toDx &&
+        fromDy == toDy &&
+        fromRatio == toRatio) {
       return;
     }
     final d = fromA * fromA + fromB * fromB;
@@ -1887,6 +1982,20 @@ class Flut5RenderQueue() {
     final rb = (fromA * toB - fromB * toA) / d;
     final rdx = (fromA * tx + fromB * ty) / d;
     final rdy = (fromA * ty - fromB * tx) / d;
+    if (fromRatio != 1.0 || toRatio != 1.0) {
+      final stretch = toRatio / fromRatio;
+      _items.add(
+        TransformRenderItem.matrix([
+          ...[ra, rb / fromRatio, 0, 0],
+          ...[-rb * toRatio, ra * stretch, 0, 0],
+          ...const [0, 0, 1, 0],
+          ...[rdx, rdy / fromRatio, 0, 1],
+        ]),
+      );
+      _canvasLinear = true;
+      if (stretch != 1.0 && stretch != -1.0) _canvasStretched = true;
+      return;
+    }
     if (ra == 1.0 && rb == 0.0 && rdx == 0.0 && rdy == 0.0) return;
     if (ra == 1.0 && rb == 0.0) {
       _items.add(TransformRenderItem.translate(rdx, rdy));
@@ -2513,6 +2622,7 @@ class Flut5RenderQueue() {
       throw StateError('begin${kind.title}() cannot be used inside a clip().');
     }
     if (marker == null) {
+      _layStretch();
       pushTransform();
       _scopes.add((
         depth: _foldDepth,
@@ -4019,6 +4129,7 @@ class Flut5RenderQueue() {
       );
       return;
     }
+    _layStretch();
     final srcW = srcR - srcL;
     final srcH = srcB - srcT;
     if (!_canAtlasCoords(srcW, srcH, dstW, dstH)) {
@@ -4916,6 +5027,7 @@ class Flut5RenderQueue() {
     Gradient? fillGradient,
     Gradient? strokeGradient,
   }) {
+    _layStretch();
     if (text.isEmpty) return;
 
     final strokeWidth = strokePaint?.strokeWidth ?? 0;
@@ -5026,6 +5138,7 @@ class Flut5RenderQueue() {
     List<FontVariation>? fontVariations,
     String fontVariationKey = '',
   }) {
+    _layStretch();
     final hasCanvasShader =
         fillPaint?.shader != null || strokePaint?.shader != null;
     if (!_foldHasLinear && !hasCanvasShader) {
@@ -5263,6 +5376,7 @@ class Flut5RenderQueue() {
   /// Called when a scroll container's content starts: keeps batches to about
   /// [viewWidth] × [viewHeight] until [endScrollContent].
   void beginScrollContent(double viewWidth, double viewHeight) {
+    _layStretch();
     _outerChunkSizes.add((_chunkWidth, _chunkHeight));
     _chunkWidth = viewWidth > 1 ? viewWidth : 1;
     _chunkHeight = viewHeight > 1 ? viewHeight : 1;
@@ -5732,6 +5846,7 @@ class Flut5RenderQueue() {
   /// the container's placeholder patching and the canvas save stack expect
   /// them.
   void _addItem(Flut5RenderItem item, {bool blurred = false}) {
+    assert(_foldRatio == 1.0 || item is TransformRenderItem, _stretchForgotten);
     _flushShapes();
     _flushPoints();
     _flushLines();
@@ -6159,7 +6274,10 @@ class Flut5RenderQueue() {
     _textCrossedShapes = false;
     _clipRecordingPath = null;
     _turnedFills = _turnedFillsTakenBack = 0;
+    _stretchedLastFrame = _stretchesCanvas;
+    _stretchesCanvas = false;
     // Fold state is per-frame — the canvas transform resets with the frame.
+    _foldRatio = 1.0;
     _foldA = 1.0;
     _foldB = 0.0;
     _foldDx = 0.0;
@@ -6374,6 +6492,7 @@ class Flut5RenderQueue() {
     double? circleRadius,
     bool plainRect = false,
   }) {
+    assert(_foldRatio == 1.0, _stretchForgotten);
     final apart = _keepsApart(fill, stroke);
     _shapePad = sharp ? _sharpPad : _bluntPad;
     if (_pendingTextEntries.isNotEmpty) {
@@ -6514,6 +6633,15 @@ class Flut5RenderQueue() {
   // has no size or isn't anywhere: it then goes the way of every other shape.
 
   bool _addCircleToFillRun(double cx, double cy, double radius, Paint fill) {
+    if (_foldIsUneven) {
+      final box = Rect.fromLTRB(
+        cx - radius,
+        cy - radius,
+        cx + radius,
+        cy + radius,
+      );
+      return radius > 0 && _addEllipseToFillRun(box, fill);
+    }
     final x = _foldX(cx, cy), y = _foldY(cx, cy), r = radius * _foldScale;
     if (!(r > 0) || !(x + y + r).isFinite) return false;
     if (!_continuesFillRun(fill)) {
@@ -6531,6 +6659,7 @@ class Flut5RenderQueue() {
     if (!_continuesFillRun(fill)) {
       _openFillRun(fill, _placesFills ? _foldBounds(rect) : null);
     }
+    rect = _stretched(rect);
     return _fillRun.addRect(
       rect.left,
       rect.top,
@@ -6554,11 +6683,21 @@ class Flut5RenderQueue() {
               _foldScale)
           .isFinite;
 
+  /// The rect that [rect] is to be drawn as where [_foldRatio] isn't known.
+  Rect _stretched(Rect rect) {
+    final ratio = _foldRatio;
+    if (ratio == 1.0) return rect;
+    final top = rect.top * ratio, bottom = rect.bottom * ratio;
+    return ratio > 0
+        ? Rect.fromLTRB(rect.left, top, rect.right, bottom)
+        : Rect.fromLTRB(rect.left, bottom, rect.right, top);
+  }
+
   bool _addEllipseToFillRun(Rect rect, Paint fill) {
     final width = rect.width.abs(), height = rect.height.abs();
     if (!(width > 0 && height > 0)) return false;
     final uneven = width - height;
-    if (uneven < 1e-9 && uneven > -1e-9) {
+    if (uneven < 1e-9 && uneven > -1e-9 && !_foldIsUneven) {
       final center = rect.center;
       if (!_addCircleToFillRun(center.dx, center.dy, width / 2, fill)) {
         return false;
@@ -6567,8 +6706,9 @@ class Flut5RenderQueue() {
       return true;
     }
     rect = _clockwise(rect);
+    final shape = _movesOnly ? _moved(rect) : _stretched(rect);
     return _addOtherToFillRun(
-      EllipseRenderItem(_movesOnly ? _moved(rect) : rect, fill, null),
+      EllipseRenderItem(shape, fill, null),
       rect,
       fill,
       folded: _movesOnly,
@@ -6577,6 +6717,7 @@ class Flut5RenderQueue() {
 
   bool _addRRectToFillRun(RRect rrect, Paint fill) {
     if (!(rrect.width > 0 && rrect.height > 0)) return false;
+    if (_foldRatio != 1.0) return false;
     final placed = _movesOnly && _hasFoldOffset
         ? rrect.shift(Offset(_foldDx, _foldDy))
         : rrect;
@@ -6596,6 +6737,7 @@ class Flut5RenderQueue() {
     Paint fill,
   ) {
     if (!(rect.width > 0 && rect.height > 0 && sweepAngle > 0)) return false;
+    if (_foldRatio != 1.0) return false;
     // A scroll container's content ends where the arc does, not its oval, and
     // only a path knows where that is.
     if (_chunkWidth > 0 || !(startAngle + sweepAngle).isFinite) return false;
@@ -6642,7 +6784,8 @@ class Flut5RenderQueue() {
     if (!_continuesFillRun(fill)) {
       _openFillRun(fill, _placesFills ? _runCornerBounds(length) : null);
     }
-    _fillRun.addPolygon(corners, length, reversed: reversed);
+    final isMirrored = _foldRatio < 0;
+    _fillRun.addPolygon(corners, length, reversed: reversed != isMirrored);
     return true;
   }
 
@@ -6679,7 +6822,7 @@ class Flut5RenderQueue() {
     }
     _fillRun.addOther(
       folded ? item : TurnedRenderItem(item, _foldA, _foldB, _foldDx, _foldDy),
-      (rect.width + rect.height) * _foldScale,
+      (rect.width + rect.height * _foldRatio.abs()) * _foldScale,
     );
     return true;
   }
@@ -7714,6 +7857,7 @@ final class _SavedFold() {
   double dx = 0.0;
   double dy = 0.0;
   double scale = 1.0;
+  double ratio = 1.0;
 
   /// Whether the canvas itself was saved as well. How it stood then follows.
   bool isReal = false;
