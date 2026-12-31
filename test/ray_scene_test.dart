@@ -38,6 +38,52 @@ double _testedWallsPerRay(int rayCount, void Function() castRays) {
   return (Flut5RayScene.debugTestedWallCount - before) / rayCount;
 }
 
+/// The visibility polygon of the plain way: a ray to both ends of every wall
+/// and past either side of them, each held against every wall.
+List<Offset> _plainVisibility(
+  List<Flut5LineSegment> walls,
+  double x,
+  double y,
+  double maxRadius,
+) {
+  final angles = [
+    for (final wall in walls)
+      for (final end in [wall.start, wall.end])
+        if (end.x != x || end.y != y)
+          for (final aside in [-1e-5, 0.0, 1e-5])
+            math.atan2(end.y - y, end.x - x) + aside,
+    if (maxRadius.isFinite)
+      for (var i = 0; i < 48; i++) -math.pi + i * math.pi / 24,
+  ];
+  for (var i = 0; i < angles.length; i++) {
+    if (angles[i] < -math.pi) angles[i] += math.pi * 2;
+    if (angles[i] >= math.pi) angles[i] -= math.pi * 2;
+  }
+  angles.sort();
+
+  final corners = <Offset>[];
+  var lastAngle = double.negativeInfinity;
+  for (final angle in angles) {
+    if (angle - lastAngle < 1e-9) continue;
+    lastAngle = angle;
+    final rayX = math.cos(angle), rayY = math.sin(angle);
+    var reach = maxRadius;
+    for (final wall in walls) {
+      final wallX = wall.end.x - wall.start.x;
+      final wallY = wall.end.y - wall.start.y;
+      final startX = wall.start.x - x, startY = wall.start.y - y;
+      final crossing = rayX * wallY - rayY * wallX;
+      if (crossing == 0) continue;
+      final distance = (startX * wallY - startY * wallX) / crossing;
+      final along = (startX * rayY - startY * rayX) / crossing;
+      if (along < -1e-9 || along > 1 + 1e-9 || distance < -1e-9) continue;
+      reach = math.min(reach, distance);
+    }
+    if (reach.isFinite) corners.add(Offset(x + reach * rayX, y + reach * rayY));
+  }
+  return corners;
+}
+
 void main() {
   group('How much of the scene a closest hit looks at', () {
     test('a ray that hits nothing tests only walls beside its path', () {
@@ -113,7 +159,8 @@ void main() {
       });
 
       expect(fanTested, lessThan(20));
-      expect(polygonTested, lessThan(20));
+      // More than the tree would test, but with no search in front of them.
+      expect(polygonTested, lessThan(30));
     });
   });
 
@@ -294,6 +341,58 @@ void main() {
           // The turn from one to the next, as the first may be at -pi or pi.
           final turn = angles[i] - angles[i - 1];
           expect(math.sin(turn), greaterThan(-1e-9), reason: '$i');
+        }
+      }
+    });
+
+    test('ends where every ray held against every wall ends', () {
+      final random = math.Random(12);
+      final corridor = [
+        Flut5LineSegment(0, 300, _fieldWidth, 300),
+        Flut5LineSegment(0, 400, _fieldWidth, 400),
+        Flut5LineSegment(500, 330, 500, 370),
+      ];
+      final fields = {
+        'one wall': _randomWalls(random, 1, 200),
+        'few walls': _randomWalls(random, 40, 80),
+        'many short walls': _randomWalls(random, 400, 30),
+        'long walls, many rows deep': _randomWalls(random, 60, 1500),
+        'a corridor': corridor,
+      };
+      for (final MapEntry(key: name, value: walls) in fields.entries) {
+        final scene = Flut5RayScene(walls);
+        final wall = walls.first, start = wall.start, end = wall.end;
+        final places = [
+          for (var i = 0; i < 6; i++)
+            Offset(
+              random.nextDouble() * _fieldWidth,
+              random.nextDouble() * _fieldHeight,
+            ),
+          // On a wall, next to it, next to its end, and in line with it.
+          Offset((start.x + end.x) / 2, (start.y + end.y) / 2),
+          Offset((start.x + end.x) / 2, (start.y + end.y) / 2 + 0.01),
+          Offset(end.x, end.y + 0.01),
+          Offset(2 * end.x - start.x, 2 * end.y - start.y),
+        ];
+        for (final Offset(dx: x, dy: y) in places) {
+          for (final radius in [double.infinity, 200.0]) {
+            final polygon = scene.visibilityPolygon(x, y, maxRadius: radius);
+            final expected = _plainVisibility(walls, x, y, radius);
+            final reason = '$name from ($x, $y), radius $radius';
+            expect(polygon.length, expected.length, reason: reason);
+            for (var i = 0; i < polygon.length; i++) {
+              expect(
+                polygon[i].x,
+                closeTo(expected[i].dx, 1e-6),
+                reason: reason,
+              );
+              expect(
+                polygon[i].y,
+                closeTo(expected[i].dy, 1e-6),
+                reason: reason,
+              );
+            }
+          }
         }
       }
     });

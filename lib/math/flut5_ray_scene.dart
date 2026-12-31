@@ -525,28 +525,32 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
     if (_angleCount == 0) return const [];
     _sortAngles();
 
-    final polygon = <Flut5Vector>[];
-    var lastAngle = double.nan;
-    final angles = _angles;
-    for (var i = 0; i < _angleCount; i++) {
-      final a = angles[i];
-      if (lastAngle == lastAngle && (a - lastAngle).abs() < 1e-9) continue;
-      lastAngle = a;
-      final dx = math.cos(a);
-      final dy = math.sin(a);
-      final hits = _findClosest(originX, originY, dx, dy, maxRadius);
-      if (!hits && !hasCap) continue;
-      final reach = hits ? _closestT : maxRadius;
-      polygon.add(Flut5Vector(originX + reach * dx, originY + reach * dy));
+    _dropDoubleAngles();
+    _aimRays(maxRadius);
+    if (!_stopRaysWallByWall(originX, originY, maxRadius)) {
+      _stopRaysOneByOne(originX, originY, maxRadius);
     }
-    return polygon;
+    return [
+      for (var ray = 0; ray < _angleCount; ray++)
+        if (_rayReach[ray] < double.infinity)
+          Flut5Vector(
+            originX + _rayReach[ray] * _rayX[ray],
+            originY + _rayReach[ray] * _rayY[ray],
+          ),
+    ];
   }
 
-  // The angles of a visibility polygon, kept between calls.
+  // The rays of a visibility polygon, in the order of their angles. Kept
+  // between calls.
   Float64List _angles = Float64List(0);
   Float64List _sortedAngles = Float64List(0);
   Int32List _bucketEnds = Int32List(0);
   int _angleCount = 0;
+  Float64List _rayX = Float64List(0);
+  Float64List _rayY = Float64List(0);
+
+  /// How far each ray gets.
+  Float64List _rayReach = Float64List(0);
 
   void _reserveAngles(int count) {
     if (_angles.length >= count) return;
@@ -554,6 +558,121 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
     _angles = Float64List(capacity);
     _sortedAngles = Float64List(capacity);
     _bucketEnds = Int32List(capacity);
+    _rayX = Float64List(capacity);
+    _rayY = Float64List(capacity);
+    _rayReach = Float64List(capacity);
+  }
+
+  /// Keeps one of sorted angles that are as good as the same.
+  void _dropDoubleAngles() {
+    final angles = _angles;
+    var kept = 1;
+    for (var i = 1; i < _angleCount; i++) {
+      if (angles[i] - angles[kept - 1] >= 1e-9) angles[kept++] = angles[i];
+    }
+    _angleCount = kept;
+  }
+
+  void _aimRays(double maxRadius) {
+    for (var ray = 0; ray < _angleCount; ray++) {
+      _rayX[ray] = math.cos(_angles[ray]);
+      _rayY[ray] = math.sin(_angles[ray]);
+      _rayReach[ray] = maxRadius;
+    }
+  }
+
+  void _stopRaysOneByOne(double x, double y, double maxRadius) {
+    for (var ray = 0; ray < _angleCount; ray++) {
+      _rayReach[ray] = _findClosest(x, y, _rayX[ray], _rayY[ray], maxRadius)
+          ? _closestT
+          : maxRadius;
+    }
+  }
+
+  /// How many walls may stand in the way of a ray, on average, before it is
+  /// quicker to send it through the tree. A test of one wall takes far less
+  /// than a search.
+  static const int _mostWallsPerRay = 30;
+
+  /// Holds every wall against the rays between its two ends, seen from
+  /// ([x], [y]), instead of sending every ray through the tree. Returns `false`,
+  /// without an answer, where walls stand too many rows deep for that.
+  bool _stopRaysWallByWall(double x, double y, double maxRadius) {
+    const fullTurn = math.pi * 2.0;
+    // Far more than what rounding can do to an angle.
+    const slack = 1e-7;
+    final angles = _angles, reach = _rayReach, rayCount = _angleCount;
+    final wallCount = _walls.length;
+    var tests = 0;
+    for (var slot = 0; slot < wallCount; slot++) {
+      // Gives up as soon as it looks like too many, not only once they are.
+      final share = (slot + 1) / wallCount;
+      if (tests > (1 + _mostWallsPerRay * share) * rayCount) return false;
+      final dx = _segDx[slot], dy = _segDy[slot];
+      final startX = _segX1[slot] - x, startY = _segY1[slot] - y;
+      final endX = startX + dx, endY = startY + dy;
+      if (math.min(startX, endX) > maxRadius ||
+          math.max(startX, endX) < -maxRadius ||
+          math.min(startY, endY) > maxRadius ||
+          math.max(startY, endY) < -maxRadius) {
+        continue;
+      }
+
+      // The angles from one end of the wall to the other.
+      var from = -math.pi, to = math.pi;
+      final distance = startX * dy - startY * dx;
+      // Right at the wall, or in line with it, they say little: all rays then.
+      if (distance.abs() > 0.01 * (dx * dx + dy * dy)) {
+        final startAngle = math.atan2(startY, startX);
+        final endAngle = math.atan2(endY, endX);
+        from = math.min(startAngle, endAngle) - slack;
+        to = math.max(startAngle, endAngle) + slack;
+        if (to - from > math.pi) {
+          // The short way round leads across the seam of the turn.
+          (from, to) = (to - 2 * slack, from + 2 * slack + fullTurn);
+        }
+        if (from < -math.pi) {
+          from += fullTurn;
+          to += fullTurn;
+        }
+      }
+
+      var ray = _firstRayFrom(from);
+      for (var tested = 0; tested < rayCount; tested++, ray++) {
+        if (ray == rayCount) {
+          ray = 0;
+          to -= fullTurn;
+        }
+        if (angles[ray] > to) break;
+        tests++;
+        assert(_debugCountTestedWalls(1));
+        final ndx = _rayX[ray], ndy = _rayY[ray];
+        final den = ndx * dy - ndy * dx;
+        final t = distance / den;
+        final u = (startX * ndy - startY * ndx) / den;
+        if (u >= -_raySceneParamTolerance &&
+            u <= 1.0 + _raySceneParamTolerance &&
+            t >= -_raySceneParamTolerance &&
+            t < reach[ray]) {
+          reach[ray] = t;
+        }
+      }
+    }
+    return true;
+  }
+
+  /// The first ray with an angle of at least [angle].
+  int _firstRayFrom(double angle) {
+    var low = 0, high = _angleCount;
+    while (low < high) {
+      final middle = (low + high) >> 1;
+      if (_angles[middle] < angle) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
   }
 
   /// Adds the angle to a wall's end ([x], [y]) away from the origin, and one to
