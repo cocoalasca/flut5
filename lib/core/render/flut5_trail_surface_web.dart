@@ -6,9 +6,11 @@ import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart' show kIsWasm;
 
+import '../flut5_console.dart';
 import 'flut5_picture_keeper.dart';
 import 'flut5_shaders.dart';
 import 'flut5_shape_mesh.dart';
+import 'flut5_trail_proof.dart';
 import 'flut5_trail_shaders.dart';
 import 'flut5_trail_surface.dart';
 
@@ -22,6 +24,7 @@ Flut5TrailSurface? claimSurface() {
   if (functions == null) return null;
   final surface = _surface ??= _WebGlSurface.open(functions);
   if (surface == null || surface.isBroken) {
+    _surface = null;
     _hasSurface = false;
     return null;
   }
@@ -58,7 +61,7 @@ class _WebGlSurface._(
 
   static _WebGlSurface? open(String shapeFunctions) {
     try {
-      final canvas = _Canvas(_proofSize, _proofSize);
+      final canvas = _Canvas(Flut5TrailProof.side, Flut5TrailProof.side);
       final gl = canvas.getContext(
         'webgl2',
         _GlOptions(
@@ -125,18 +128,22 @@ class _WebGlSurface._(
     Flut5TrailShaders.corners,
     Flut5TrailShaders.shapes(_shapeFunctions),
   );
-  late final _Program _shapesAndSprites = _makeSpriteProgram(
+  late final _Program _shapesAndSprites = _Program(
+    _gl,
     Flut5TrailShaders.corners,
     Flut5TrailShaders.shapesAndSprites(_shapeFunctions),
+    imageCount: _mostImages,
   );
   late final _Program _mixedShapes = _Program(
     _gl,
     Flut5TrailShaders.mixedCorners,
     Flut5TrailShaders.shapes(_shapeFunctions, isMixed: true),
   );
-  late final _Program _mixedShapesAndSprites = _makeSpriteProgram(
+  late final _Program _mixedShapesAndSprites = _Program(
+    _gl,
     Flut5TrailShaders.mixedCorners,
     Flut5TrailShaders.shapesAndSprites(_shapeFunctions, isMixed: true),
+    imageCount: _mostImages,
   );
   late final _Program _run = _Program(
     _gl,
@@ -144,12 +151,28 @@ class _WebGlSurface._(
     Flut5TrailShaders.runPixels,
   );
 
-  _Program _makeSpriteProgram(String corners, String pixels) {
-    final program = _Program(_gl, corners, pixels)..use();
-    for (var i = 0; i < 12; i++) {
-      _gl.uniform1i(program.placeOf('u_images[$i]'), i);
+  /// Makes all programs a trail may need. One that the browser refuses throws
+  /// here, and not in the middle of a frame.
+  ///
+  /// The browser compiles them side by side, next to the app. The first time it
+  /// takes a few hundred milliseconds, in which the sketch runs on.
+  Future<void> _makePrograms() async {
+    final programs = [
+      _fill,
+      _copy,
+      _picture,
+      _shapes,
+      _shapesAndSprites,
+      _run,
+      if (_mixesModes) ...[_mixedShapes, _mixedShapesAndSprites],
+    ];
+    final canAsk = _gl.getExtension('KHR_parallel_shader_compile') != null;
+    while (canAsk && !programs.every((program) => program.isCompiled)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
     }
-    return program;
+    for (final program in programs) {
+      program.finish();
+    }
   }
 
   // ── The trail ─────────────────────────────────────────────────────────
@@ -560,7 +583,9 @@ class _WebGlSurface._(
   // An image made from a canvas is read when it is first drawn, by CanvasKit.
   // It takes a moment to make, but no pixels are needed for it: so there is
   // always one ready for the next picture, and that is on the screen with the
-  // frame it belongs to.
+  // frame it belongs to. Flutter doesn't promise that it reads this late, so
+  // [_proveItself] looks. Made after the picture, as is usual, the image would
+  // come too late for its frame: that one is drawn twice then, or shows late.
   //
   // The WebAssembly renderer draws on another thread, which can't see the
   // canvas. It gets each picture handed over, and has it a little later.
@@ -674,62 +699,50 @@ class _WebGlSurface._(
 
   // ── The proof ─────────────────────────────────────────────────────────
 
-  static const int _proofSize = 2;
-
-  /// Hands a small picture to Flutter's renderer in the same way as trails are,
-  /// and looks at what it draws. All kinds of browsers and settings are out
-  /// there: some may read the canvas too early, turn it upside down or treat
-  /// see-through colours differently. A sketch does without the surface then.
+  /// Draws a tiny trail, hands it to Flutter's renderer in the same way as those
+  /// of sketches, and looks at what that draws. All kinds of browsers and
+  /// settings are out there: some may refuse a program, turn the picture upside
+  /// down or treat see-through colours differently. A sketch does without the
+  /// surface then.
   Future<void> _proveItself() async {
-    // Premultiplied, from the top left to the bottom right.
-    const expected = [
-      [128, 0, 0, 128],
-      [0, 255, 0, 255],
-      [0, 0, 64, 191],
-      [0, 0, 0, 0],
-    ];
+    const side = Flut5TrailProof.side;
     try {
+      await _makePrograms();
+      resize(side, side);
+      for (final frame in Flut5TrailProof.frames()) {
+        draw(frame, ui.Size.square(side.toDouble()));
+      }
       ui.Image? image;
       if (_isReadLate) {
-        image = await _makeImage(_canvas, _proofSize, _proofSize);
+        // Trails make one image after the other from the canvas and drop them,
+        // which must not take the canvas along.
+        (await _makeImage(_canvas, side, side)).dispose();
+        image = await _makeImage(_canvas, side, side);
       }
-      _gl
-        ..bindFramebuffer(_Gl.FRAMEBUFFER, null)
-        ..enable(_Gl.SCISSOR_TEST);
-      for (var i = 0; i < 4; i++) {
-        final [red, green, blue, alpha] = expected[i];
-        _gl
-          ..scissor(i % 2, 1 - i ~/ 2, 1, 1)
-          ..clearColor(red / 255, green / 255, blue / 255, alpha / 255)
-          ..clear(_Gl.COLOR_BUFFER_BIT);
-      }
-      _gl.disable(_Gl.SCISSOR_TEST);
-      image ??= await _makeImage(
-        _canvas.transferToImageBitmap(),
-        _proofSize,
-        _proofSize,
-      );
+      _drawOnCanvas();
+      image ??= await _makeImage(_canvas.transferToImageBitmap(), side, side);
       final recorder = ui.PictureRecorder();
       ui.Canvas(recorder).drawImage(image, ui.Offset.zero, ui.Paint());
       final picture = recorder.endRecording();
-      final drawn = await picture.toImage(_proofSize, _proofSize);
+      final drawn = await picture.toImage(side, side);
       final pixels = await drawn.toByteData();
       picture.dispose();
       drawn.dispose();
       _keeper.retire(image);
-      _hasProof = pixels != null && _isAsExpected(pixels, expected);
-    } catch (_) {
-      // Not without a surface, then.
+      _hasProof = pixels != null && Flut5TrailProof.isIn(pixels);
+      if (!_hasProof) giveUp('the test picture came out wrong');
+    } catch (error) {
+      giveUp(error);
     }
-    if (!_hasProof) _isBroken = true;
   }
 
-  static bool _isAsExpected(ByteData pixels, List<List<int>> expected) {
-    for (var i = 0; i < 16; i++) {
-      final difference = pixels.getUint8(i) - expected[i ~/ 4][i % 4];
-      if (difference.abs() > 2) return false;
-    }
-    return true;
+  @override
+  void giveUp(Object error) {
+    _isBroken = true;
+    Flut5Console.printLater(
+      'Flut5: could not draw a trail with WebGL ($error). Flutter draws it '
+      'instead, which takes longer.',
+    );
   }
 
   @override
@@ -796,7 +809,14 @@ class _Numbers(final _Gl _gl) {
     ..vertexAttribPointer(location, 4, _Gl.UNSIGNED_BYTE, true, 0, first * 4);
 }
 
-class _Program(final _Gl _gl, String corners, String pixels) {
+class _Program(
+  final _Gl _gl,
+  String corners,
+  String pixels, {
+
+  /// How many images it takes, as `u_images`.
+  final int _imageCount = 0,
+}) {
   this {
     for (final (kind, text) in [
       (_Gl.VERTEX_SHADER, corners),
@@ -810,9 +830,26 @@ class _Program(final _Gl _gl, String corners, String pixels) {
         ..deleteShader(shader);
     }
     _gl.linkProgram(_program);
+  }
+
+  /// Whether [finish] won't have to wait. Needs the extension
+  /// `KHR_parallel_shader_compile`. A context that is lost has no answer.
+  bool get isCompiled =>
+      _gl.isContextLost() ||
+      (_gl.getProgramParameter(
+        _program,
+        _Gl.COMPLETION_STATUS_KHR,
+      ) as JSBoolean).toDart;
+
+  /// Waits for the browser to be done with it. Throws if that didn't work.
+  void finish() {
     final isLinked = _gl.getProgramParameter(_program, _Gl.LINK_STATUS);
     if (!(isLinked as JSBoolean).toDart) {
-      throw StateError('WebGL: ${_gl.getProgramInfoLog(_program)}');
+      throw StateError('${_gl.getProgramInfoLog(_program)}');
+    }
+    use();
+    for (var i = 0; i < _imageCount; i++) {
+      _gl.uniform1i(placeOf('u_images[$i]'), i);
     }
   }
 
@@ -876,7 +913,6 @@ extension type _Gl(JSObject _) implements JSObject {
   static const int STREAM_DRAW = 0x88E0;
   static const int BLEND = 0x0BE2;
   static const int DITHER = 0x0BD0;
-  static const int SCISSOR_TEST = 0x0C11;
   static const int MAX_TEXTURE_SIZE = 0x0D33;
   static const int UNPACK_ALIGNMENT = 0x0CF5;
   static const int TEXTURE_2D = 0x0DE1;
@@ -891,6 +927,7 @@ extension type _Gl(JSObject _) implements JSObject {
   static const int FRAGMENT_SHADER = 0x8B30;
   static const int VERTEX_SHADER = 0x8B31;
   static const int LINK_STATUS = 0x8B82;
+  static const int COMPLETION_STATUS_KHR = 0x91B1;
   static const int NEAREST = 0x2600;
   static const int LINEAR = 0x2601;
   static const int LINEAR_MIPMAP_LINEAR = 0x2703;
@@ -912,7 +949,6 @@ extension type _Gl(JSObject _) implements JSObject {
   external void disable(int what);
   external void pixelStorei(int name, int value);
   external void viewport(int x, int y, int width, int height);
-  external void scissor(int x, int y, int width, int height);
   external void clearColor(num red, num green, num blue, num alpha);
   external void clear(int what);
   external void blendFunc(int source, int target);

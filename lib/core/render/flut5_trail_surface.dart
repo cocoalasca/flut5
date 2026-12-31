@@ -30,6 +30,9 @@ abstract interface class Flut5TrailSurface() {
   /// Whether it never will be again.
   bool get isBroken;
 
+  /// Makes it [isBroken] for good, after an [error] in [draw] or [takePicture].
+  void giveUp(Object error);
+
   /// The longest side a picture can have.
   int get longestSide;
 

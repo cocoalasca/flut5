@@ -16,6 +16,7 @@ import 'dart:ui' as ui;
 import 'package:flut5/core/render/flut5_gpu_trail.dart';
 import 'package:flut5/core/render/flut5_shape_mesh.dart';
 import 'package:flut5/core/render/flut5_snapshot_size.dart';
+import 'package:flut5/core/render/flut5_trail_proof.dart';
 import 'package:flut5/core/render/flut5_trail_shaders.dart';
 import 'package:flut5/core/render/flut5_trail_surface.dart';
 import 'package:flut5/flut5.dart';
@@ -52,6 +53,12 @@ class _FlutterSurface({
 
   @override
   bool isBroken = false;
+
+  /// What its next [draw] throws.
+  Object? failure;
+
+  @override
+  void giveUp(Object error) => isBroken = true;
 
   @override
   int longestSide = 4096;
@@ -109,6 +116,7 @@ class _FlutterSurface({
 
   @override
   void draw(Flut5ShapeMesh frame, Size size) {
+    if (failure case final failure?) throw failure;
     for (final part in frame.parts) {
       for (var i = 0; i < part.images.count; i++) {
         expect(images, contains(part.images.imageAt(i)));
@@ -460,6 +468,18 @@ void main() {
         expect(surface.frameCount, 5);
       });
 
+      testWidgets('when drawing on it fails', (tester) async {
+        final surface = await expectSame(
+          tester,
+          _TrailSketch.new,
+          beforeFrame: (surface, frame) {
+            if (frame >= 5) surface.failure = StateError('no such program');
+          },
+        );
+        expect(surface.frameCount, 5);
+        expect(surface.isBroken, isTrue);
+      });
+
       testWidgets('when it is ready later than the sketch', (tester) async {
         final surface = await expectSame(
           tester,
@@ -771,6 +791,24 @@ void main() {
       expect(positions[first + 2], positions[first + 4]);
       expect(positions[first + 3], positions[first + 5]);
     }
+  });
+
+  test('The proof of a surface is what Flutter draws', () async {
+    const side = Flut5TrailProof.side;
+    Future<bool> isProvenBy(Iterable<Flut5ShapeMesh> frames) async {
+      final surface = _FlutterSurface()..resize(side, side);
+      for (final frame in frames) {
+        surface.draw(frame, const Size(2, 2));
+      }
+      final picture = surface.takePicture()!.image;
+      final pixels = (await picture.toByteData())!;
+      picture.dispose();
+      return Flut5TrailProof.isIn(pixels);
+    }
+
+    expect(await isProvenBy(Flut5TrailProof.frames()), isTrue);
+    expect(await isProvenBy(Flut5TrailProof.frames().take(1)), isFalse);
+    expect(await isProvenBy(Flut5TrailProof.frames().reversed), isFalse);
   });
 
   group('The programs in WebGL', () {

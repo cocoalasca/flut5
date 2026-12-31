@@ -319,7 +319,6 @@ class Flut5TrailRenderer(
       trail.noteFrameEnded();
       return false;
     }
-    _noteCover(queue, isFilled: false);
 
     // What a frame draws past the edges of its canvas isn't in the trail.
     final reachesOut = fit != .full && trail.newFrameReachesOut;
@@ -336,6 +335,12 @@ class Flut5TrailRenderer(
             queue.execute(canvas, isOpaque: _isOpaque);
           });
     final picture = trail.draw();
+    if (!trail.isRunning) {
+      if (frame != null) _shownPictures.add(frame);
+      trail.noteFrameEnded();
+      return false;
+    }
+    _noteCover(queue, isFilled: false);
     assert(isComplete == (picture?.lastFrame == trail.lastFrame));
     if (picture != null) {
       _dropStoredFrames(trail.lastFrame - picture.lastFrame - 1);

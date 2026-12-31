@@ -294,17 +294,25 @@ class Flut5GpuTrail({
   /// Draws the frames that wait, if everything for them is there, and returns
   /// the newest picture that wasn't returned yet, if there is one. It is for the
   /// caller to dispose of.
+  ///
+  /// If the surface fails, it [stop]s: a sketch goes on without one then.
   Flut5GpuTrailPicture? draw() {
-    final surface = _surface!;
-    if (!_baseIsMissing) {
-      var drawn = 0;
-      while (drawn < _waiting.length && _hasImagesOf(_waiting[drawn])) {
-        surface.draw(_waiting[drawn], _size);
-        _spare.add(_waiting[drawn]..clear());
-        drawn++;
-      }
-      _waiting.removeRange(0, drawn);
-      _drawnFrames += drawn;
+    try {
+      return _draw(_surface!);
+    } catch (error) {
+      _surface!.giveUp(error);
+      stop();
+      return null;
+    }
+  }
+
+  Flut5GpuTrailPicture? _draw(Flut5TrailSurface surface) {
+    while (!_baseIsMissing &&
+        _waiting.isNotEmpty &&
+        _hasImagesOf(_waiting.first)) {
+      surface.draw(_waiting.first, _size);
+      _spare.add(_waiting.removeAt(0)..clear());
+      _drawnFrames++;
     }
     final picture = surface.takePicture();
     if (picture == null) return null;
