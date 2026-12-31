@@ -7,6 +7,7 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/foundation.dart' show kIsWasm;
 
 import 'flut5_picture_keeper.dart';
+import 'flut5_shaders.dart';
 import 'flut5_shape_mesh.dart';
 import 'flut5_trail_shaders.dart';
 import 'flut5_trail_surface.dart';
@@ -17,7 +18,9 @@ bool _hasSurface = true;
 
 Flut5TrailSurface? claimSurface() {
   if (!_hasSurface) return null;
-  final surface = _surface ??= _WebGlSurface.open();
+  final functions = Flut5Shaders.shapeFunctions;
+  if (functions == null) return null;
+  final surface = _surface ??= _WebGlSurface.open(functions);
   if (surface == null || surface.isBroken) {
     _hasSurface = false;
     return null;
@@ -26,8 +29,13 @@ Flut5TrailSurface? claimSurface() {
 }
 
 /// A [Flut5TrailSurface] in a WebGL 2 context on a canvas of its own.
-class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
-    implements Flut5TrailSurface {
+class _WebGlSurface._(
+  final _Canvas _canvas,
+  final _Gl _gl,
+
+  /// See [Flut5Shaders.shapeFunctions].
+  final String _shapeFunctions,
+) implements Flut5TrailSurface {
   this {
     _formats = [
       if (_gl.getExtension('EXT_texture_norm16') != null) _Format.fine,
@@ -48,7 +56,7 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
     unawaited(_proveItself());
   }
 
-  static _WebGlSurface? open() {
+  static _WebGlSurface? open(String shapeFunctions) {
     try {
       final canvas = _Canvas(_proofSize, _proofSize);
       final gl = canvas.getContext(
@@ -64,7 +72,7 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
           failIfMajorPerformanceCaveat: true,
         ),
       );
-      return gl == null ? null : _WebGlSurface._(canvas, gl);
+      return gl == null ? null : _WebGlSurface._(canvas, gl, shapeFunctions);
     } catch (_) {
       return null;
     }
@@ -115,20 +123,20 @@ class _WebGlSurface._(final _Canvas _canvas, final _Gl _gl)
   late final _Program _shapes = _Program(
     _gl,
     Flut5TrailShaders.corners,
-    Flut5TrailShaders.shapes,
+    Flut5TrailShaders.shapes(_shapeFunctions),
   );
   late final _Program _shapesAndSprites = _makeSpriteProgram(
     Flut5TrailShaders.corners,
-    Flut5TrailShaders.shapesAndSprites,
+    Flut5TrailShaders.shapesAndSprites(_shapeFunctions),
   );
   late final _Program _mixedShapes = _Program(
     _gl,
     Flut5TrailShaders.mixedCorners,
-    Flut5TrailShaders.mixed(Flut5TrailShaders.shapes),
+    Flut5TrailShaders.shapes(_shapeFunctions, isMixed: true),
   );
   late final _Program _mixedShapesAndSprites = _makeSpriteProgram(
     Flut5TrailShaders.mixedCorners,
-    Flut5TrailShaders.mixed(Flut5TrailShaders.shapesAndSprites),
+    Flut5TrailShaders.shapesAndSprites(_shapeFunctions, isMixed: true),
   );
   late final _Program _run = _Program(
     _gl,

@@ -21,16 +21,9 @@ uniform sampler2D u_image_11;
 
 out vec4 frag_color;
 
-// Sprites lie up and to the left of what shapes use, those of each image in a
-// field of their own: four rows of three, with some room around the image.
-const vec2 kSpriteOrigin = vec2(1024.0, 64.0);
-const float kField = 8192.0;
-
 vec4 sprite_color(vec2 coords) {
-  vec2 place = -coords - kSpriteOrigin;
-  vec2 field = floor((place + 64.0) / kField);
-  place -= field * kField;
-  float image = field.x + 3.0 * field.y;
+  vec2 place = sprite_place(coords);
+  float image = sprite_image(coords);
   vec4 color;
   if (image < 5.5) {
     if (image < 2.5) {
@@ -83,7 +76,7 @@ vec4 sprite_color(vec2 coords) {
 void main() {
   vec2 coords = FlutterFragCoord().xy;
   vec4 color;
-  if (coords.x < -512.0 && coords.y < 0.0) {
+  if (is_sprite(coords)) {
     color = sprite_color(coords);
   } else {
     color = vec4(shape_coverage(coords));

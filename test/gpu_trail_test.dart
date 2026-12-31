@@ -773,30 +773,67 @@ void main() {
     }
   });
 
-  test('The programs for several blend modes have what those for one have', () {
-    for (final pixels in [
-      Flut5TrailShaders.shapes,
-      Flut5TrailShaders.shapesAndSprites,
-    ]) {
-      final mixed = Flut5TrailShaders.mixed(pixels);
-      expect(mixed, startsWith('#version 300 es\n#extension '));
-      expect(mixed, contains(Flut5TrailShaders.mixedOutput));
-      expect(mixed, contains(Flut5TrailShaders.shapeCoverage));
-      expect('out vec4 frag_color'.allMatches(mixed), hasLength(1));
-    }
-  });
+  group('The programs in WebGL', () {
+    final functions = File('shaders/flut5_shapes.glsl').readAsStringSync();
 
-  test('WebGL measures the edges of shapes as the shader for Flutter does', () {
-    String withoutComments(String text) => text
-        .split('\n')
-        .map((line) => line.split('//').first.trim())
-        .where((line) => line.isNotEmpty && !line.startsWith('precision'))
-        .join('\n');
+    test('work out shapes and sprites with the text of the shaders', () async {
+      expect(Flut5Shaders.shapeFunctions, functions);
+      const included = '#include "flut5_shapes.glsl"';
+      for (final name in ['shapes', 'shapes_light', 'sprites']) {
+        final shader = File('shaders/flut5_$name.frag').readAsStringSync();
+        expect(shader, contains(included), reason: name);
+      }
+      for (final isMixed in [false, true]) {
+        final shapes = Flut5TrailShaders.shapes(functions, isMixed: isMixed);
+        final both = Flut5TrailShaders.shapesAndSprites(
+          functions,
+          isMixed: isMixed,
+        );
+        for (final text in [shapes, both]) {
+          expect(text, startsWith('#version 300 es\n'));
+          expect(functions.allMatches(text), hasLength(1));
+          expect('void show(vec4 color)'.allMatches(text), hasLength(1));
+          expect(
+            text.contains('#extension GL_EXT_blend_func_extended : require'),
+            isMixed,
+          );
+        }
+      }
+    });
 
-    expect(
-      withoutComments(Flut5TrailShaders.shapeCoverage),
-      withoutComments(File('shaders/flut5_shapes.glsl').readAsStringSync()),
-    );
+    test('find a sprite where the mesh puts it', () {
+      double numberAfter(String start) => double.parse(
+        RegExp('${RegExp.escape(start)}([0-9.]+)').firstMatch(functions)![1]!,
+      );
+      final originX = numberAfter('kSpriteOrigin = vec2(');
+      final originY = numberAfter('kSpriteOrigin = vec2($originX, ');
+      final field = numberAfter('kField = ');
+
+      final frame = Flut5ShapeMesh(isFrame: true);
+      final images = [for (var i = 0; i < 12; i++) _picture(9, 7, i)];
+      const whole = Rect.fromLTWH(0, 0, 9, 7);
+      for (final (number, image) in images.indexed) {
+        frame.clear();
+        for (final earlier in images.take(number)) {
+          frame.addImage(earlier, whole, whole, 0xFFFFFFFF, FilterQuality.low);
+        }
+        frame.addImage(image, whole, whole, 0xFFFFFFFF, FilterQuality.low);
+        final coordinates = frame.coordinates;
+        // Its four corners, as sprite_image() and sprite_place() see them.
+        for (var i = coordinates.length - 8; i < coordinates.length; i += 2) {
+          final x = -coordinates[i] - originX,
+              y = -coordinates[i + 1] - originY;
+          final column = ((x + 64) / field).floor();
+          final row = ((y + 64) / field).floor();
+          expect(coordinates[i], lessThan(-512));
+          expect(coordinates[i + 1], isNegative);
+          expect(column + 3 * row, number);
+          // With half a pixel around it, for a soft edge.
+          expect(x - column * field, inInclusiveRange(-1, 10));
+          expect(y - row * field, inInclusiveRange(-1, 8));
+        }
+      }
+    });
   });
 }
 

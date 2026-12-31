@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../flut5_console.dart';
 
@@ -22,6 +23,7 @@ abstract final class Flut5Shaders() {
   static ui.FragmentProgram? _shapes;
   static ui.FragmentProgram? _shapesOfLight;
   static ui.FragmentProgram? _sprites;
+  static String? _shapeFunctions;
 
   /// Whether [load] has started and not finished yet.
   static bool get isLoading => _loading != null && !_loaded;
@@ -60,6 +62,10 @@ abstract final class Flut5Shaders() {
   /// `shaders/flut5_sprites.frag`.
   static ui.FragmentProgram? get sprites => _sprites;
 
+  /// The text of `shaders/flut5_shapes.glsl`, which [shapes] and [sprites]
+  /// include, for the WebGL programs of trails. It is there when they are.
+  static String? get shapeFunctions => _shapeFunctions;
+
   /// Whether to load the shaders of meshes, or `null` to go by the platform.
   /// Test seam, to be set before the first [load].
   @visibleForTesting
@@ -76,6 +82,7 @@ abstract final class Flut5Shaders() {
         ? _program('flut5_shapes_light.frag')
         : null;
     final sprites = drawsMeshes ? _program('flut5_sprites.frag') : null;
+    final shapeFunctions = drawsMeshes ? _text('flut5_shapes.glsl') : null;
     final light = _program('flut5_light.frag');
     final blurredShape = _program('flut5_blurred_shape.frag');
     final blurredFigure = _program('flut5_blurred_figure.frag');
@@ -85,19 +92,29 @@ abstract final class Flut5Shaders() {
     _blurredShape = await blurredShape;
     _blurredFigure = await blurredFigure;
     _light = await light;
+    _shapeFunctions = await shapeFunctions;
     _shapesOfLight = await shapesOfLight;
     _shapes = await shapes;
     _sprites = await sprites;
     _loaded = true;
   }
 
-  /// Loads [name] under the key an app sees for a package asset, falling
-  /// back to the bare key the package's own tests and example see.
-  static Future<ui.FragmentProgram?> _program(String name) async {
+  static Future<ui.FragmentProgram?> _program(String name) =>
+      _loadAsset(name, ui.FragmentProgram.fromAsset);
+
+  static Future<String?> _text(String name) =>
+      _loadAsset(name, (key) => rootBundle.loadString(key, cache: false));
+
+  /// Has [load] load [name] under the key an app sees for a package asset,
+  /// falling back to the bare key the package's own tests and example see.
+  static Future<T?> _loadAsset<T extends Object>(
+    String name,
+    Future<T> Function(String key) load,
+  ) async {
     Object? failure;
     for (final key in ['packages/flut5/shaders/$name', 'shaders/$name']) {
       try {
-        return await ui.FragmentProgram.fromAsset(key);
+        return await load(key);
       } catch (e) {
         failure = e;
       }

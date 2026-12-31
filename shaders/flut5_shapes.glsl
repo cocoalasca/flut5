@@ -1,4 +1,7 @@
-// How much of a pixel the shapes of a mesh cover, see Flut5ShapeMesh.
+// How much of a pixel the shapes of a mesh cover, and where its sprites lie, see
+// Flut5ShapeMesh. Flutter's shaders include this file, and the WebGL programs of
+// trails are put together with its text, see Flut5TrailShaders. So it can only
+// use what both understand.
 //
 // A mesh has room for two numbers per corner besides the colour: its texture
 // coordinates. They say where a pixel lies in its shape:
@@ -70,4 +73,28 @@ float shape_coverage(vec2 coords) {
     }
   }
   return coverage;
+}
+
+// Sprites lie up and to the left of what shapes use, those of each image in a
+// field of their own: four rows of three, with some room around the image.
+const vec2 kSpriteOrigin = vec2(1024.0, 64.0);
+const float kField = 8192.0;
+
+bool is_sprite(vec2 coords) {
+  return coords.x < -512.0 && coords.y < 0.0;
+}
+
+vec2 sprite_field(vec2 coords) {
+  return floor((-coords - kSpriteOrigin + 64.0) / kField);
+}
+
+// Which image a sprite is from.
+float sprite_image(vec2 coords) {
+  vec2 field = sprite_field(coords);
+  return field.x + 3.0 * field.y;
+}
+
+// The place in that image, in its pixels.
+vec2 sprite_place(vec2 coords) {
+  return -coords - kSpriteOrigin - sprite_field(coords) * kField;
 }

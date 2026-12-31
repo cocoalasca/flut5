@@ -3,8 +3,11 @@ import 'dart:ui' show BlendMode;
 /// The WebGL programs of a `Flut5TrailSurface`.
 ///
 /// They have to give every pixel the colour it has when Flutter draws the same
-/// mesh with `shaders/flut5_shapes.frag` and `shaders/flut5_sprites.frag`, so
-/// that part is the same text. A test compares them.
+/// mesh with `shaders/flut5_shapes.frag` and `shaders/flut5_sprites.frag`. So
+/// what a shape covers and where a sprite lies is worked out by the same text:
+/// those shaders include `shaders/flut5_shapes.glsl`, and the programs here get
+/// it as `functions`, see `Flut5Shaders.shapeFunctions`. They only read their
+/// images differently, by number instead of by name.
 abstract final class Flut5TrailShaders() {
   static const String _version = '#version 300 es\n';
   static const String _precision =
@@ -65,7 +68,7 @@ void main() {
 }
 ''';
 
-  /// The same for corners with a blend mode each, see [mixedOutput].
+  /// The same for corners with a blend mode each, see [_mixedOutput].
   static const String mixedCorners = '''$_header
 layout(location = 0) in vec2 a_position;
 layout(location = 1) in vec2 a_coordinates;
@@ -94,6 +97,13 @@ void main() {
     BlendMode.multiply,
   ];
 
+  /// How the pixels of a program start, whose `show` gives one its colour. For
+  /// [mixedCorners] it [isMixed].
+  static String _start({required bool isMixed}) => isMixed
+      ? '$_version#extension GL_EXT_blend_func_extended : require\n'
+            '$_precision$_mixedOutput'
+      : '$_header$_plainOutput';
+
   static const String _plainOutput = '''
 out vec4 frag_color;
 void show(vec4 color) {
@@ -105,7 +115,7 @@ void show(vec4 color) {
   /// and `a` for its opacity, what is there is multiplied by `1 - a` to put the
   /// colour over it, by `1` to add it, by `1 - s` for a screen, and by
   /// `1 - a + s` to multiply, on something opaque. Only that adds nothing.
-  static const String mixedOutput = '''
+  static const String _mixedOutput = '''
 in vec3 v_mode;
 layout(location = 0, index = 0) out vec4 frag_color;
 layout(location = 0, index = 1) out vec4 frag_taken;
@@ -115,40 +125,25 @@ void show(vec4 color) {
 }
 ''';
 
-  /// The pixels of [shapes] or [shapesAndSprites] for [mixedCorners].
-  static String mixed(String pixels) => pixels
-      .replaceFirst(
-        _version,
-        '$_version#extension GL_EXT_blend_func_extended : require\n',
-      )
-      .replaceFirst(_plainOutput, mixedOutput);
-
-  static const String shapes =
-      '''$_header
+  static String shapes(String functions, {bool isMixed = false}) =>
+      '''${_start(isMixed: isMixed)}
 in vec2 v_coordinates;
 in vec4 v_color;
-$_plainOutput
-$shapeCoverage
+$functions
 void main() {
   show(v_color * shape_coverage(v_coordinates));
 }
 ''';
 
-  static const String shapesAndSprites =
-      '''$_header
+  static String shapesAndSprites(String functions, {bool isMixed = false}) =>
+      '''${_start(isMixed: isMixed)}
 in vec2 v_coordinates;
 in vec4 v_color;
 uniform sampler2D u_images[12];
-$_plainOutput
-$shapeCoverage
-const vec2 kSpriteOrigin = vec2(1024.0, 64.0);
-const float kField = 8192.0;
-
+$functions
 vec4 sprite_color(vec2 coords) {
-  vec2 place = -coords - kSpriteOrigin;
-  vec2 field = floor((place + 64.0) / kField);
-  place -= field * kField;
-  switch (int(field.x + 3.0 * field.y + 0.5)) {
+  vec2 place = sprite_place(coords);
+  switch (int(sprite_image(coords) + 0.5)) {
 $_imageCases
   }
   return vec4(0.0);
@@ -157,7 +152,7 @@ $_imageCases
 void main() {
   vec2 coords = v_coordinates;
   vec4 color;
-  if (coords.x < -512.0 && coords.y < 0.0) {
+  if (is_sprite(coords)) {
     color = sprite_color(coords);
   } else {
     color = vec4(shape_coverage(coords));
@@ -210,63 +205,6 @@ uniform sampler2D u_image;
 out vec4 frag_color;
 void main() {
   frag_color = v_color * texture(u_image, v_place);
-}
-''';
-
-  /// The functions of `shaders/flut5_shapes.glsl`.
-  static const String shapeCoverage = '''
-const float kDiscCell = 392.0;
-const float kDiscsEnd = 3920.0;
-const float kRingCell = 136.0;
-const float kThinnestRing = 60.0;
-const float kOvalCell = 200.0;
-
-float covered(float distance_inside) {
-  return clamp(distance_inside + 0.5, 0.0, 1.0);
-}
-
-float disc_coverage(vec2 coords) {
-  bool is_hole = coords.x < 0.0;
-  coords.x = abs(coords.x);
-  vec2 cell = floor(coords / kDiscCell);
-  vec2 place = coords - (cell + 0.5) * kDiscCell;
-  float radius = 64.0 + 0.5 * cell.x;
-  float coverage = covered((radius - length(place)) * exp2(1.0 - cell.y));
-  return is_hole ? 1.0 - coverage : coverage;
-}
-
-float ring_coverage(vec2 coords) {
-  vec2 cell = floor(coords / kRingCell);
-  vec2 place = coords - (cell + 0.5) * kRingCell;
-  float octave = floor(cell.x / 64.0);
-  float radius = (1.0 + cell.x / 64.0 - octave) * exp2(octave);
-  float width = (cell.y + kThinnestRing) / 64.0;
-  float inside = radius - length(place);
-  return covered(inside) - covered(inside - width);
-}
-
-float oval_coverage(vec2 coords) {
-  vec2 cell = floor(coords / kOvalCell);
-  vec2 place = (coords - (cell + 0.5) * kOvalCell) / 64.0;
-  vec2 slope = place * exp2(cell / -32.0);
-  float steepness = max(length(slope), 0.0001);
-  return covered(0.5 * (1.0 - dot(place, place)) / steepness);
-}
-
-float shape_coverage(vec2 coords) {
-  float coverage;
-  if (coords.y < 0.0) {
-    coverage = covered(min(coords.x, -coords.y - 16.0));
-  } else if (coords.y < kDiscsEnd) {
-    coverage = disc_coverage(coords);
-  } else {
-    if (coords.x < 0.0) {
-      coverage = oval_coverage(vec2(-coords.x, coords.y - kDiscsEnd));
-    } else {
-      coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
-    }
-  }
-  return coverage;
 }
 ''';
 }

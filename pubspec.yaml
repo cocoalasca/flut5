@@ -33,6 +33,10 @@ flutter:
     - shaders/flut5_shapes_light.frag
     - shaders/flut5_sprites.frag
 
+  # The two shaders for meshes include it, and the trail in WebGL reads its text.
+  assets:
+    - shaders/flut5_shapes.glsl
+
   # To add assets to your package, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg
