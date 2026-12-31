@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flut5/core/flut5_console.dart';
 import 'package:flut5/math/flut5_vector.dart';
 
@@ -79,7 +81,6 @@ mixin Flut5Steering {
 
   final Flut5Vector _desiredVelocity = Flut5Vector.zero();
   final Flut5Vector _steeringForce = Flut5Vector.zero();
-  final Flut5Vector _awayFromNeighbor = Flut5Vector.zero();
   final Flut5Vector _neighborCenter = Flut5Vector.zero();
 
   /// The force that steers a body at [position], moving at [velocity],
@@ -207,29 +208,42 @@ mixin Flut5Steering {
     double maxForce = 0.1,
     bool? returnCopy,
   }) {
+    // Plain numbers and no vectors, here and in [cohesion] and [alignment]: a
+    // flock comes through with every bird for every other one.
+    final List<Flut5Vector> places = _listOf(neighbors);
+    final double x = position.x, y = position.y, z = position.z;
+    final double radiusSquared = _squareOfRadius(separationRadius);
+    double pushX = 0.0, pushY = 0.0, pushZ = 0.0;
     bool anyNeighborInRange = false;
-    _desiredVelocity.setValues(0.0, 0.0, 0.0);
 
-    for (final Flut5Vector neighbor in neighbors) {
-      _awayFromNeighbor
-        ..setValues(position.x, position.y, position.z)
-        ..sub(neighbor);
-      final double distanceSquared = _awayFromNeighbor.length2;
+    for (int i = 0; i < places.length; i++) {
+      final Flut5Vector neighbor = places[i];
+      final double awayX = x - neighbor.x;
+      // Most of a flock is too far to the side alone.
+      if (awayX * awayX > radiusSquared) continue;
+      final double awayY = y - neighbor.y, awayZ = z - neighbor.z;
+      final double distanceSquared =
+          awayX * awayX + awayY * awayY + awayZ * awayZ;
       if (distanceSquared <= _minSeparationDistanceSquared ||
-          !_isNeighborInRange(distanceSquared, separationRadius)) {
+          !_isNeighborInRange(distanceSquared, radiusSquared)) {
         continue;
       }
 
       // (position - neighbor) / distance² has length 1 / distance: a unit
       // push away, weighted so the closer neighbor pushes harder.
-      _desiredVelocity.add(_awayFromNeighbor..scale(1.0 / distanceSquared));
+      final double weight = 1.0 / distanceSquared;
+      pushX += awayX * weight;
+      pushY += awayY * weight;
+      pushZ += awayZ * weight;
       anyNeighborInRange = true;
     }
 
     if (!anyNeighborInRange) return _noForce(returnCopy);
 
     // No need to average the pushes first: setMag only keeps the direction.
-    _desiredVelocity.setMag(maxVelocity);
+    _desiredVelocity
+      ..setValues(pushX, pushY, pushZ)
+      ..setMag(maxVelocity);
     return _steeringForceToward(velocity, maxForce, returnCopy);
   }
 
@@ -274,19 +288,31 @@ mixin Flut5Steering {
     double maxForce = 0.1,
     bool? returnCopy,
   }) {
+    final List<Flut5Vector> places = _listOf(neighbors);
+    final double x = position.x, y = position.y, z = position.z;
+    final double radiusSquared = _squareOfRadius(cohesionRadius);
+    double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
     int neighborsInRange = 0;
-    _neighborCenter.setValues(0.0, 0.0, 0.0);
 
-    for (final Flut5Vector neighbor in neighbors) {
-      final double distanceSquared = position.distanceToSquared(neighbor);
-      if (!_isNeighborInRange(distanceSquared, cohesionRadius)) continue;
-      _neighborCenter.add(neighbor);
+    for (int i = 0; i < places.length; i++) {
+      final Flut5Vector neighbor = places[i];
+      final double awayX = x - neighbor.x;
+      if (awayX * awayX > radiusSquared) continue;
+      final double awayY = y - neighbor.y, awayZ = z - neighbor.z;
+      final double distanceSquared =
+          awayX * awayX + awayY * awayY + awayZ * awayZ;
+      if (!_isNeighborInRange(distanceSquared, radiusSquared)) continue;
+      sumX += neighbor.x;
+      sumY += neighbor.y;
+      sumZ += neighbor.z;
       neighborsInRange++;
     }
 
     if (neighborsInRange == 0) return _noForce(returnCopy);
 
-    _neighborCenter.div(neighborsInRange.toDouble());
+    _neighborCenter
+      ..setValues(sumX, sumY, sumZ)
+      ..div(neighborsInRange.toDouble());
     return seek(
       position,
       velocity,
@@ -333,22 +359,35 @@ mixin Flut5Steering {
     double maxForce = 0.1,
     bool? returnCopy,
   }) {
-    var neighborsInRange = 0;
-    _desiredVelocity.setValues(0.0, 0.0, 0.0);
+    final List<Flut5Vector> places = _listOf(neighborPositions);
+    final List<Flut5Vector> headings = _listOf(neighborVelocities);
+    final int count = math.min(places.length, headings.length);
+    final double x = position.x, y = position.y, z = position.z;
+    final double radiusSquared = _squareOfRadius(alignmentRadius);
+    double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+    int neighborsInRange = 0;
 
-    final posIt = neighborPositions.iterator;
-    final velIt = neighborVelocities.iterator;
-    while (posIt.moveNext() && velIt.moveNext()) {
-      final double distanceSquared = position.distanceToSquared(posIt.current);
-      if (!_isNeighborInRange(distanceSquared, alignmentRadius)) continue;
-      _desiredVelocity.add(velIt.current);
+    for (int i = 0; i < count; i++) {
+      final Flut5Vector neighbor = places[i];
+      final double awayX = x - neighbor.x;
+      if (awayX * awayX > radiusSquared) continue;
+      final double awayY = y - neighbor.y, awayZ = z - neighbor.z;
+      final double distanceSquared =
+          awayX * awayX + awayY * awayY + awayZ * awayZ;
+      if (!_isNeighborInRange(distanceSquared, radiusSquared)) continue;
+      final Flut5Vector heading = headings[i];
+      sumX += heading.x;
+      sumY += heading.y;
+      sumZ += heading.z;
       neighborsInRange++;
     }
 
     if (neighborsInRange == 0) return _noForce(returnCopy);
 
     // No need to divide by neighborsInRange first: setMag keeps only direction.
-    _desiredVelocity.setMag(maxVelocity);
+    _desiredVelocity
+      ..setValues(sumX, sumY, sumZ)
+      ..setMag(maxVelocity);
     return _steeringForceToward(velocity, maxForce, returnCopy);
   }
 
@@ -358,12 +397,22 @@ mixin Flut5Steering {
   /// avoid `1 / distance²` overflowing into `Infinity` / `NaN`.
   static const double _minSeparationDistanceSquared = 1e-12;
 
-  /// Whether a neighbor [distanceSquared] away counts for [separation] and
-  /// [cohesion]: it is not the body itself (distance zero) and, when a
-  /// [radius] is given, it is within it.
-  bool _isNeighborInRange(double distanceSquared, double? radius) =>
-      distanceSquared > 0.0 &&
-      (radius == null || distanceSquared <= radius * radius);
+  /// [vectors] itself if it is a list, a new list of them otherwise. The loops
+  /// go by index: an iterator costs a call or two more for every neighbor, which
+  /// a flock feels in debug builds for the web.
+  static List<Flut5Vector> _listOf(Iterable<Flut5Vector> vectors) =>
+      vectors is List<Flut5Vector> ? vectors : List.of(vectors);
+
+  /// The square of [radius], or infinity without one: every neighbor counts.
+  static double _squareOfRadius(double? radius) =>
+      radius == null ? double.infinity : radius * radius;
+
+  /// Whether a neighbor counts: it is not the body itself (distance zero) and
+  /// within the radius.
+  static bool _isNeighborInRange(
+    double distanceSquared,
+    double radiusSquared,
+  ) => distanceSquared > 0.0 && distanceSquared <= radiusSquared;
 
   /// Hands back a zero force, for when a behavior has nothing to react to.
   Flut5Vector _noForce(bool? returnCopy) {

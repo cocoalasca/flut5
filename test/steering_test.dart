@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flut5/flut5.dart';
 
@@ -375,6 +377,100 @@ void main() {
 
       expect(identical(shared, pulled), isTrue);
     });
+  });
+
+  // The rules of a flock written out with vectors, neighbor by neighbor.
+  test('the forces of a flock are those of the rules written out', () {
+    final random = math.Random(4);
+    Flut5Vector upTo(double size, {required bool isFlat}) => Flut5Vector(
+      random.nextDouble() * size,
+      random.nextDouble() * size,
+      isFlat ? 0 : random.nextDouble() * size,
+    );
+    Flut5Vector toward(Flut5Vector desired, Flut5Vector velocity) =>
+        desired.copy()
+          ..setMag(4)
+          ..sub(velocity)
+          ..limit(0.1);
+
+    for (final isFlat in [true, false]) {
+      final positions = [
+        for (var i = 0; i < 50; i++) upTo(100, isFlat: isFlat),
+      ];
+      final velocities = [for (var i = 0; i < 50; i++) upTo(4, isFlat: isFlat)];
+      for (final radius in [null, 1.0, 30.0]) {
+        for (var bird = 0; bird < positions.length; bird++) {
+          final position = positions[bird], velocity = velocities[bird];
+          final push = Flut5Vector.zero(), center = Flut5Vector.zero();
+          final heading = Flut5Vector.zero();
+          var count = 0;
+          for (var other = 0; other < positions.length; other++) {
+            final away = position.copy()..sub(positions[other]);
+            final distance = away.mag();
+            if (other == bird || distance > (radius ?? double.infinity)) {
+              continue;
+            }
+            push.add(away..div(distance * distance));
+            center.add(positions[other]);
+            heading.add(velocities[other]);
+            count++;
+          }
+          final none = Flut5Vector.zero();
+          final expected = [
+            if (count == 0) ...[
+              none,
+              none,
+              none,
+            ] else ...[
+              toward(push, velocity),
+              toward(
+                center
+                  ..div(count.toDouble())
+                  ..sub(position),
+                velocity,
+              ),
+              toward(heading, velocity),
+            ],
+          ];
+
+          // A list, and a view of one that is worked out on the way.
+          for (final (places, speeds) in [
+            (positions, velocities),
+            (positions.map((place) => place), velocities.map((speed) => speed)),
+          ]) {
+            final forces = [
+              engine.separation(
+                position,
+                velocity,
+                places,
+                separationRadius: radius,
+              ),
+              engine.cohesion(
+                position,
+                velocity,
+                places,
+                cohesionRadius: radius,
+              ),
+              engine.alignment(
+                position,
+                velocity,
+                places,
+                speeds,
+                alignmentRadius: radius,
+              ),
+            ];
+            for (var rule = 0; rule < forces.length; rule++) {
+              final reason = 'rule $rule, bird $bird, radius $radius';
+              expect(
+                (forces[rule].copy()..sub(expected[rule])).mag(),
+                lessThan(1e-12),
+                reason: reason,
+              );
+            }
+          }
+        }
+      }
+    }
   });
 
   group('return mode', () {
