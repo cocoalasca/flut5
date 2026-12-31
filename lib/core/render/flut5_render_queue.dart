@@ -690,6 +690,23 @@ class Flut5RenderQueue() {
   /// outline: the newest mark, or the open fill run. Otherwise -1.
   int _lastFillArgb = -1;
 
+  // Turned ellipses and cards filled in this frame that became marks, and how
+  // many of them the next shape had to take back. The body of a fish and its
+  // fin are of one colour: that they share a path is worth more, and trying
+  // costs more than it brings.
+  int _turnedFills = 0;
+  int _turnedFillsTakenBack = 0;
+  static const int _turnedFillsToTry = 16;
+
+  /// Whether a turned ellipse or card becomes a mark. A scope around them knows
+  /// only the upright ones.
+  bool _takesTurned(int fill, int stroke) =>
+      _scopes.isEmpty &&
+      (stroke != 0 ||
+          fill < 0xFF000000 ||
+          _turnedFills < _turnedFillsToTry ||
+          2 * _turnedFillsTakenBack <= _turnedFills);
+
   /// Whether this frame takes marks, `null` until someone asks.
   bool? _isFrameForMarks;
 
@@ -984,30 +1001,70 @@ class Flut5RenderQueue() {
     int stroke,
     double weight,
   ) {
-    if (_foldHasLinear || !_isMark(fill, stroke)) return false;
-    radius = math.min(radius, math.min(width, height) / 2);
+    if (!_isMark(fill, stroke)) return false;
+    final scale = _foldScale;
+    final halfWidth = width * scale / 2, halfHeight = height * scale / 2;
+    final outline = stroke == 0 ? 0.0 : weight * scale;
+    radius = math.min(radius * scale, math.min(halfWidth, halfHeight));
     final pixel = 1 / _leastRatio;
     // How round the outline still is on its inner side.
-    final inner = stroke == 0 ? radius : radius - math.max(weight, pixel) / 2;
+    final inner = stroke == 0 ? radius : radius - math.max(outline, pixel) / 2;
     if (!(inner >= pixel * 1.001 && radius * pixelRatio <= _largestMark) ||
-        !((width + height) * pixelRatio <= _longestLine) ||
-        stroke != 0 && !(weight > 0)) {
+        !(2 * (halfWidth + halfHeight) * pixelRatio <= _longestLine) ||
+        stroke != 0 && !(outline > 0)) {
       return false;
     }
-    final left = x + _foldDx, top = y + _foldDy;
-    if ((left + top) * 0 != 0) return false;
-    final right = left + width, bottom = top + height;
+    final isTurned = _foldB != 0;
+    if (isTurned && !_takesTurned(fill, stroke)) return false;
+    if (isTurned &&
+        stroke != 0 &&
+        !(outline * pixelRatio <= _widestTurnedOutline &&
+            (radius + outline / 2) * pixelRatio <= _largestTurnedOutline)) {
+      return false;
+    }
+    final middleX = x + width / 2, middleY = y + height / 2;
+    final px = _foldX(middleX, middleY), py = _foldY(middleX, middleY);
+    if ((px + py) * 0 != 0) return false;
     _startMark();
     _noteFill(fill, stroke);
+    if (isTurned) {
+      if (fill >= 0xFF000000 && stroke == 0) _turnedFills++;
+      final sideX = _foldA * width / 2, sideY = _foldB * width / 2;
+      if (fill != 0) {
+        _marks.addTurnedCard(px, py, sideX, sideY, halfHeight, radius, 0, fill);
+      }
+      if (stroke != 0) {
+        _marks.addTurnedCard(
+          px,
+          py,
+          sideX,
+          sideY,
+          halfHeight,
+          radius,
+          outline,
+          stroke,
+        );
+      }
+      return true;
+    }
+    final isMoved = _foldA == 1;
+    final left = isMoved ? x + _foldDx : px - halfWidth;
+    final top = isMoved ? y + _foldDy : py - halfHeight;
+    final right = left + 2 * halfWidth, bottom = top + 2 * halfHeight;
     const card = Flut5MarkList.card, frame = Flut5MarkList.cardFrame;
     if (fill != 0) {
       _marks.addFive(card, left, top, right, bottom, radius, 0, fill);
     }
     if (stroke != 0) {
-      _marks.addFive(frame, left, top, right, bottom, radius, weight, stroke);
+      _marks.addFive(frame, left, top, right, bottom, radius, outline, stroke);
     }
     return true;
   }
+
+  /// The widest outline of a card and the largest radius around it that can be
+  /// turned, in device pixels: others are traced as contours.
+  static const double _widestTurnedOutline = 3.99;
+  static const double _largestTurnedOutline = 63;
 
   bool markEllipse(
     double x,
@@ -1021,22 +1078,42 @@ class Flut5RenderQueue() {
     if (width == height) {
       return stroke != 0 && markCircle(x, y, width / 2, fill, stroke, weight);
     }
-    if (_foldHasLinear || !_isMark(fill, stroke)) return false;
-    final outline = stroke == 0 ? 0.0 : weight;
-    final long = math.max(width, height) / 2,
-        short = math.min(width, height) / 2;
+    if (!_isMark(fill, stroke)) return false;
+    final scale = _foldScale;
+    final outline = stroke == 0 ? 0.0 : weight * scale;
+    final halfWidth = width * scale / 2, halfHeight = height * scale / 2;
+    final long = math.max(halfWidth, halfHeight),
+        short = math.min(halfWidth, halfHeight);
     // The ends of a thin one bend too sharply for a single band.
     final room = stroke == 0 ? 1.0 : 0.5;
+    final isTurned = _foldB != 0;
     if (!((short * short / long - outline / 2) * _leastRatio >= room) ||
         !((long + outline) * pixelRatio <= _largestMark) ||
-        stroke != 0 && !(weight * _leastRatio >= 1)) {
+        isTurned && fill != 0 && !(long * pixelRatio <= _largestTurnedOval) ||
+        stroke != 0 && !(outline * _leastRatio >= 1)) {
       return false;
     }
-    final left = x - width / 2 + _foldDx, top = y - height / 2 + _foldDy;
-    if ((left + top) * 0 != 0) return false;
+    if (isTurned && !_takesTurned(fill, stroke)) return false;
+    final px = _foldX(x, y), py = _foldY(x, y);
+    if ((px + py) * 0 != 0) return false;
     _startMark();
     _noteFill(fill, stroke);
-    final right = left + width, bottom = top + height;
+    if (isTurned) {
+      if (fill >= 0xFF000000 && stroke == 0) _turnedFills++;
+      const oval = Flut5MarkList.turnedOval, hoop = Flut5MarkList.turnedHoop;
+      final sideX = _foldA * width / 2, sideY = _foldB * width / 2;
+      if (fill != 0) {
+        _marks.addFive(oval, px, py, sideX, sideY, halfHeight, 0, fill);
+      }
+      if (stroke != 0) {
+        _marks.addFive(hoop, px, py, sideX, sideY, halfHeight, outline, stroke);
+      }
+      return true;
+    }
+    final isMoved = _foldA == 1;
+    final left = isMoved ? x - width / 2 + _foldDx : px - halfWidth;
+    final top = isMoved ? y - height / 2 + _foldDy : py - halfHeight;
+    final right = left + 2 * halfWidth, bottom = top + 2 * halfHeight;
     if (fill != 0) {
       _marks.addFilled(Flut5MarkList.oval, left, top, right, bottom, fill);
     }
@@ -1047,12 +1124,16 @@ class Flut5RenderQueue() {
         top,
         right,
         bottom,
-        weight,
+        outline,
         stroke,
       );
     }
     return true;
   }
+
+  /// The largest radius of a filled ellipse that can be turned, in device
+  /// pixels.
+  static const double _largestTurnedOval = 127.9;
 
   /// Moves the newest mark into the fill run that has just been opened, if it is
   /// a shape of the same colour.
@@ -1078,6 +1159,31 @@ class Flut5RenderQueue() {
               high = marks.lastNumber(4);
           final cos = c / halfWidth, sin = d / halfWidth;
           _fillRun.addRect(-halfWidth, -high, halfWidth, high, cos, sin, a, b);
+        case Flut5MarkList.turnedOval || Flut5MarkList.turnedCard:
+          _turnedFillsTakenBack++;
+          final halfWidth = math.sqrt(c * c + d * d),
+              halfHeight = marks.lastNumber(4);
+          final box = Rect.fromLTRB(
+            -halfWidth,
+            -halfHeight,
+            halfWidth,
+            halfHeight,
+          );
+          final shape = marks.lastKind == Flut5MarkList.turnedOval
+              ? EllipseRenderItem(box, fill, null)
+              : RectRenderItem(
+                  Rect.zero,
+                  RRect.fromRectAndRadius(
+                    box,
+                    Radius.circular(marks.lastNumber(5)),
+                  ),
+                  fill,
+                  null,
+                );
+          _fillRun.addOther(
+            TurnedRenderItem(shape, c / halfWidth, d / halfWidth, a, b),
+            2 * (halfWidth + halfHeight),
+          );
         case Flut5MarkList.triangle:
           final corners = _markCorners;
           for (var i = 0; i < 6; i++) {
@@ -6052,6 +6158,7 @@ class Flut5RenderQueue() {
     _textBoxesFiled = 0;
     _textCrossedShapes = false;
     _clipRecordingPath = null;
+    _turnedFills = _turnedFillsTakenBack = 0;
     // Fold state is per-frame — the canvas transform resets with the frame.
     _foldA = 1.0;
     _foldB = 0.0;

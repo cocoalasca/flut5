@@ -49,6 +49,14 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
         final cx = numbers[at + 4], cy = numbers[at + 5];
         isAdded = _writeTriangle(x, y, size, by, cx, cy, color);
         at += 6;
+      } else if (kind == Flut5MarkList.turnedOval) {
+        final c = numbers[at + 3], d = numbers[at + 4];
+        isAdded = _addTurnedOvalMark(x, y, size, c, d, 0, color);
+        at += 5;
+      } else if (kind == Flut5MarkList.turnedCard) {
+        final c = numbers[at + 3], d = numbers[at + 4], e = numbers[at + 5];
+        isAdded = _addTurnedCardMark(x, y, size, c, d, e, 0, color);
+        at += 6;
       } else {
         final isRing = kind == Flut5MarkList.ring;
         final takes = Flut5MarkList.sizes[kind];
@@ -67,6 +75,12 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
           isAdded = kind < Flut5MarkList.box && _hasThinSides(real)
               ? _addThinSide(x, y, size, d, faded, _capOf(kind, real))
               : _addWideMark(kind, x, y, size, d, width, faded);
+        } else if (kind == Flut5MarkList.turnedHoop) {
+          final c = numbers[at + 3], d = numbers[at + 4];
+          isAdded = _addTurnedOvalMark(x, y, size, c, d, width, faded);
+        } else if (kind == Flut5MarkList.turnedCardFrame) {
+          final c = numbers[at + 3], d = numbers[at + 4], e = numbers[at + 5];
+          isAdded = _addTurnedCardMark(x, y, size, c, d, e, width, faded);
         } else if (takes == 7) {
           final by = numbers[at + 3];
           final cx = numbers[at + 4], cy = numbers[at + 5];
@@ -409,6 +423,52 @@ extension Flut5MeshMarks on Flut5ShapeMesh {
           radiusY,
           color,
         );
+  }
+
+  /// Adds a turned ellipse, or its outline if it has a [width].
+  bool _addTurnedOvalMark(
+    double x,
+    double y,
+    double sideX,
+    double sideY,
+    double halfHeight,
+    double width,
+    int color,
+  ) {
+    final halfWidth = math.sqrt(sideX * sideX + sideY * sideY);
+    if (!_isCurve(halfWidth, halfHeight)) return false;
+    final cos = sideX / halfWidth, sin = sideY / halfWidth, half = width / 2;
+    return width == 0
+        ? _addFilledEllipse(x, y, halfWidth, halfHeight, color, cos, sin)
+        : _addEllipseOutline(
+            x,
+            y,
+            halfWidth,
+            halfHeight,
+            half,
+            color,
+            cos,
+            sin,
+          );
+  }
+
+  /// Adds a turned rect with round corners, or its outline if it has a [width].
+  bool _addTurnedCardMark(
+    double x,
+    double y,
+    double sideX,
+    double sideY,
+    double halfHeight,
+    double radius,
+    double width,
+    int color,
+  ) {
+    final wide = math.sqrt(sideX * sideX + sideY * sideY), high = halfHeight;
+    final cos = sideX / wide, sin = sideY / wide;
+    radius = math.min(radius, math.min(wide, high));
+    return width == 0
+        ? _addFilledCard(x, y, wide, high, radius, color, cos, sin)
+        : _addCardOutline(x, y, wide, high, radius, width, color, cos, sin);
   }
 
   /// Adds a rect with round corners, or its outline if it has a [width].

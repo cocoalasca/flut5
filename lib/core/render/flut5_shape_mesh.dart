@@ -474,14 +474,19 @@ class Flut5ShapeMesh({
         );
   }
 
+  // The cards and ellipses that follow are turned by the angle with this `cos`
+  // and `sin`, if they are given.
+
   bool _addFilledCard(
     double x,
     double y,
     double halfWidth,
     double halfHeight,
     double radius,
-    int color,
-  ) =>
+    int color, [
+    double cos = 1,
+    double sin = 0,
+  ]) =>
       _startDisc(radius) &&
       _addRoundBox(
         x,
@@ -489,8 +494,8 @@ class Flut5ShapeMesh({
         halfWidth - radius,
         halfHeight - radius,
         radius,
-        1,
-        0,
+        cos,
+        sin,
         color,
       );
 
@@ -501,10 +506,13 @@ class Flut5ShapeMesh({
     double halfHeight,
     double radius,
     double width,
-    int color,
-  ) {
+    int color, [
+    double cos = 1,
+    double sin = 0,
+  ]) {
     final reach = radius + width / 2;
     if (width * _scale > _widestRing || reach * _scale > _largestRing) {
+      if (sin != 0) return false;
       _traceCard(x, y, halfWidth, halfHeight, radius, reach: reach);
       return _addOutline(width / 2, color);
     }
@@ -518,8 +526,8 @@ class Flut5ShapeMesh({
           halfWidth - radius,
           halfHeight - radius,
           reach,
-          1,
-          0,
+          cos,
+          sin,
           color,
         );
   }
@@ -1068,10 +1076,13 @@ class Flut5ShapeMesh({
     double y,
     double radiusX,
     double radiusY,
-    int color,
-  ) {
+    int color, [
+    double cos = 1,
+    double sin = 0,
+  ]) {
     final wide = radiusX * _scale, high = radiusY * _scale;
     if (math.max(wide, high) > _largestOval) {
+      if (sin != 0) return false;
       _traceEllipse(x, y, radiusX, radiusY);
       return _addArea(color, bendsGently: true);
     }
@@ -1090,6 +1101,8 @@ class Flut5ShapeMesh({
       cellX + unitsX,
       cellY + unitsY,
       color,
+      cos,
+      sin,
     );
     return true;
   }
@@ -1115,8 +1128,10 @@ class Flut5ShapeMesh({
     double radiusX,
     double radiusY,
     double half,
-    int color,
-  ) {
+    int color, [
+    double cos = 1,
+    double sin = 0,
+  ]) {
     final long = math.max(radiusX, radiusY), short = math.min(radiusX, radiusY);
     if (!((short * short / long - half) * _scale >= 0.5)) return false;
     // At its ends the outer side bends as if the ellipse were this much larger.
@@ -1124,7 +1139,7 @@ class Flut5ShapeMesh({
     final pieces = _piecesFor(long + half * uneven * uneven);
     final circle = _circleOf(pieces), bulge = _bulgeOf(pieces);
     final reach = half * bulge + 0.5 / _scale, across = 2 * half * _scale + 0.5;
-    _turn(x, y, 1, 0);
+    _turn(x, y, cos, sin);
     _reserve(2 * pieces + 4);
     _startStrip();
     for (var i = 0; i <= pieces; i++) {
@@ -1652,7 +1667,8 @@ class Flut5ShapeMesh({
     _shapeY = _yx * x + _yy * y + _dy;
   }
 
-  /// Adds a rect around ([x], [y]) that reaches [reachX] and [reachY] each way.
+  /// Adds a rect around ([x], [y]) that reaches [reachX] and [reachY] each way,
+  /// turned by the angle with this [cos] and [sin].
   void _writeQuad(
     double x,
     double y,
@@ -1662,9 +1678,11 @@ class Flut5ShapeMesh({
     double top,
     double right,
     double bottom,
-    int color,
-  ) {
-    _turn(x, y, 1, 0);
+    int color, [
+    double cos = 1,
+    double sin = 0,
+  ]) {
+    _turn(x, y, cos, sin);
     _reserve(6);
     _startStrip();
     _corner(-reachX, -reachY, left, top, color);

@@ -54,7 +54,7 @@ class MarksRenderItem(
         narrowest = _lengthOf(from(0, 2), from(1, 3));
       } else if (kind < Flut5MarkList.turnedBox) {
         narrowest = math.min(from(0, 2), from(1, 3));
-      } else if (kind < Flut5MarkList.triangle) {
+      } else if (Flut5MarkList.isTurned(kind)) {
         narrowest =
             2 *
             math.min(
@@ -87,8 +87,8 @@ class MarksRenderItem(
       final kind = words[word], size = Flut5MarkList.sizes[kind];
       final x = numbers[at], y = numbers[at + 1];
       double farX = x, farY = y, reach = 0;
-      final isTriangle = kind >= Flut5MarkList.triangle;
-      final isTurned = kind >= Flut5MarkList.turnedBox && !isTriangle;
+      final isTurned = Flut5MarkList.isTurned(kind);
+      final isTriangle = kind >= Flut5MarkList.triangle && !isTurned;
       if (kind == Flut5MarkList.dot || kind == Flut5MarkList.ring) {
         reach = numbers[at + 2];
       } else if (isTurned) {
@@ -111,7 +111,7 @@ class MarksRenderItem(
         top = math.min(top, lastY - reach);
         right = math.max(right, lastX + reach);
         bottom = math.max(bottom, lastY + reach);
-      } else if (size == 6 || size == 5 && kind < Flut5MarkList.card) {
+      } else if (Flut5MarkList.isOutline(kind) || Flut5MarkList.isLine(kind)) {
         // Square ends and sharp corners reach this far.
         reach += numbers[at + size - 1] * math.sqrt1_2;
       }
@@ -200,6 +200,8 @@ class MarksRenderItem(
                     ..color = color
                     ..strokeWidth = numbers[at + 5]),
           );
+        case >= Flut5MarkList.turnedOval:
+          _drawTurned(canvas, kind, at, color, fill, stroke);
         default:
           final d = numbers[at + 3];
           if (kind == Flut5MarkList.box) {
@@ -225,6 +227,48 @@ class MarksRenderItem(
       }
       at += Flut5MarkList.sizes[kind];
     }
+  }
+
+  static final Float64List _matrix = Float64List(16)
+    ..[10] = 1
+    ..[15] = 1;
+
+  /// Draws a turned ellipse or card as an upright one on a turned canvas.
+  void _drawTurned(
+    Canvas canvas,
+    int kind,
+    int at,
+    Color color,
+    Paint fill,
+    Paint stroke,
+  ) {
+    final sideX = numbers[at + 2], sideY = numbers[at + 3];
+    final halfWidth = _lengthOf(sideX, sideY), halfHeight = numbers[at + 4];
+    final cos = sideX / halfWidth, sin = sideY / halfWidth;
+    final box = Rect.fromLTRB(-halfWidth, -halfHeight, halfWidth, halfHeight);
+    final paint = Flut5MarkList.isOutline(kind) ? stroke : fill;
+    paint.color = color;
+    if (identical(paint, stroke)) {
+      stroke.strokeWidth = numbers[at + Flut5MarkList.sizes[kind] - 1];
+    }
+    canvas
+      ..save()
+      ..transform(
+        _matrix
+          ..[0] = cos
+          ..[1] = sin
+          ..[4] = -sin
+          ..[5] = cos
+          ..[12] = numbers[at]
+          ..[13] = numbers[at + 1],
+      );
+    if (kind < Flut5MarkList.turnedCard) {
+      canvas.drawOval(box, paint);
+    } else {
+      final radius = Radius.circular(numbers[at + 5]);
+      canvas.drawRRect(RRect.fromRectAndRadius(box, radius), paint);
+    }
+    canvas.restore();
   }
 
   @override

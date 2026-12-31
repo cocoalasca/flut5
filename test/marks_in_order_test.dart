@@ -93,6 +93,32 @@ void main() {
         ..rect(-6, -4, 12.3, 7.1 + i % 9)
         ..pop();
     },
+    'turned ellipses and cards': (e, i) {
+      i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
+      i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));
+      e
+        ..strokeWeight(1 + i % 3 / 2)
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..rotate(i * 0.37)
+        ..scale(1 + i % 4 / 3);
+      i.isEven
+          ? e.ellipse(0, 0, 12.3 + i % 5, 7.1 + i % 9)
+          : e.rect(-6, -4, 12.3, 7.1 + i % 9, 2 + i % 3);
+      e.pop();
+    },
+    // These share a path where they touch.
+    'a few turned ellipses and cards of one colour': (e, i) {
+      e
+        ..noStroke()
+        ..fill(HSVColor.fromAHSV(1, i * 37 % 360, 0.7, 0.9).toColor())
+        ..push()
+        ..translate(xOf(i), yOf(i))
+        ..rotate(i * 0.3);
+      i.isEven ? e.ellipse(0, 0, 12.3, 7.3) : e.rect(0, 0, 9.3, 7.3, 2);
+      if (i % 30 < 2) e.ellipse(5, 2, 12.3, 7.3);
+      e.pop();
+    },
     'triangles': (e, i) {
       i % 3 == 0 ? e.noStroke() : e.stroke(colorOf(i % 200 + 7));
       i % 3 == 1 ? e.noFill() : e.fill(colorOf(i % 90));

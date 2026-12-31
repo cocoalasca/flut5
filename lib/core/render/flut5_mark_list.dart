@@ -55,17 +55,38 @@ class Flut5MarkList() {
   /// The outline of one with sharp corners: the same and the width.
   static const int triangleFrame = 14;
 
+  /// A filled ellipse that is turned: the numbers of a [turnedBox] around it.
+  static const int turnedOval = 15;
+
+  /// The outline of one: the same and the width.
+  static const int turnedHoop = 16;
+
+  /// A filled rect with round corners that is turned: the numbers of a
+  /// [turnedBox] and the radius.
+  static const int turnedCard = 17;
+
+  /// The outline of one: the same and the width.
+  static const int turnedCardFrame = 18;
+
   /// How many numbers each of them takes.
-  static const List<int> sizes = [3, 4, 5, 5, 5, 4, 5, 4, 5, 5, 6, 5, 6, 6, 7];
+  static const List<int> sizes = [
+    ...[3, 4, 5, 5, 5, 4, 5, 4, 5, 5, 6, 5, 6, 6, 7],
+    ...[5, 6, 6, 7],
+  ];
 
   /// Whether [kind] is the outline of a shape. One that is filled as well is two
   /// marks, first the filled one and then this with the same numbers.
   static bool isOutline(int kind) => switch (kind) {
     ring || frame || hoop || cardFrame || turnedFrame || triangleFrame => true,
+    turnedHoop || turnedCardFrame => true,
     _ => false,
   };
 
   static bool isLine(int kind) => kind >= line && kind < box;
+
+  /// Whether [kind] is one with a middle and the way to its right side.
+  static bool isTurned(int kind) =>
+      kind >= turnedOval || kind == turnedBox || kind == turnedFrame;
 
   /// Whether [outline] goes around what [filled] fills.
   static bool goesAround(int outline, int filled) =>
@@ -195,6 +216,29 @@ class Flut5MarkList() {
     numbers[at + 4] = e;
     if (size == 6) numbers[at + 5] = width;
     _number = at + size;
+  }
+
+  /// Adds a [turnedCard], or its outline if it has a [width].
+  void addTurnedCard(
+    double x,
+    double y,
+    double sideX,
+    double sideY,
+    double halfHeight,
+    double radius,
+    double width,
+    int color,
+  ) {
+    _start(width == 0 ? turnedCard : turnedCardFrame, color);
+    final numbers = _numbers, at = _number;
+    numbers[at] = x;
+    numbers[at + 1] = y;
+    numbers[at + 2] = sideX;
+    numbers[at + 3] = sideY;
+    numbers[at + 4] = halfHeight;
+    numbers[at + 5] = radius;
+    if (width != 0) numbers[at + 6] = width;
+    _number = width == 0 ? at + 6 : at + 7;
   }
 
   /// Adds a triangle, or its outline if it has a [width].
