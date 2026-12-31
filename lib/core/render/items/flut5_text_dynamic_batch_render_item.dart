@@ -4,11 +4,15 @@ import 'package:flut5/text/flut5_text_cache.dart';
 import '../flut5_render_item.dart';
 import '../flut5_shape_mesh.dart';
 
-/// Coalesces consecutive plain `textDynamic` calls — across strings, colours,
-/// sizes, translations, rotations, and uniform scales — into batched
-/// `Canvas.drawRawAtlas` calls against [Flut5TextCache]'s glyph atlas.
-class TextDynamicBatchRenderItem(final List<Flut5TextDynamicEntry> entries)
-    extends Flut5RenderItem {
+/// Coalesces consecutive plain `textDynamic` calls in one blend mode — across
+/// strings, colours, sizes, translations, rotations, and uniform scales — into
+/// batched `Canvas.drawRawAtlas` calls against [Flut5TextCache]'s glyph atlas.
+class TextDynamicBatchRenderItem(
+  final List<Flut5TextDynamicEntry> entries, {
+
+  /// How all of it is blended: see [Flut5GlyphAtlasBlitter.canShareCalls].
+  final BlendMode blendMode = BlendMode.srcOver,
+}) extends Flut5RenderItem {
   @override
   late final Rect? bounds = _union((entry) => entry.layoutBounds());
 
@@ -44,6 +48,6 @@ class TextDynamicBatchRenderItem(final List<Flut5TextDynamicEntry> entries)
 
   @override
   void execute(Canvas canvas) {
-    Flut5GlyphAtlasBlitter.instance.drawBatch(canvas, entries);
+    Flut5GlyphAtlasBlitter.instance.drawBatch(canvas, entries, blendMode);
   }
 }

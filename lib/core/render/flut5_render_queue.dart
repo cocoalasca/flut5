@@ -209,6 +209,9 @@ class Flut5RenderQueue() {
   // shape drawn after a label goes under it, so it only joins while it keeps
   // clear of every label queued so far ([_keepShapesBeneathText]).
   List<Flut5TextDynamicEntry> _pendingTextEntries = [];
+
+  /// The blend mode all of [_pendingTextEntries] are drawn in.
+  BlendMode _pendingTextMode = BlendMode.srcOver;
   final Flut5OverlapIndex _pendingTextBoxes = Flut5OverlapIndex();
   int _textBoxesFiled = 0;
 
@@ -5049,8 +5052,11 @@ class Flut5RenderQueue() {
     if (text.isEmpty) return;
 
     final strokeWidth = strokePaint?.strokeWidth ?? 0;
-    if (isPlain && maxHeight == null && _blurLayer == null) {
-      _makeWayForText();
+    final mode = isPlain
+        ? BlendMode.srcOver
+        : _sharedTextMode(fillPaint, strokePaint, fillGradient);
+    if (mode != null && maxHeight == null && _blurLayer == null) {
+      _makeWayForText(mode);
       _pendingTextEntries.add(
         Flut5TextDynamicEntry(
           text,
@@ -5115,8 +5121,31 @@ class Flut5RenderQueue() {
     );
   }
 
-  /// Closes the batches that text can't wait behind.
-  void _makeWayForText() {
+  /// The blend mode in which text that isn't plain can wait for more in the
+  /// same one, or `null` if it has to be an item of its own.
+  BlendMode? _sharedTextMode(
+    Paint? fillPaint,
+    Paint? strokePaint,
+    Gradient? fillGradient,
+  ) {
+    final hasOnlyFill =
+        strokePaint == null && fillGradient == null && _activeShadow == null;
+    return hasOnlyFill &&
+            fillPaint != null &&
+            Flut5GlyphAtlasBlitter.canShareCalls(fillPaint)
+        ? fillPaint.blendMode
+        : null;
+  }
+
+  /// Closes the batches that text in [mode] can't wait behind.
+  void _makeWayForText(BlendMode mode) {
+    if (mode != _pendingTextMode) {
+      if (_pendingTextEntries.isNotEmpty) {
+        _flushShapes();
+        _flushText();
+      }
+      _pendingTextMode = mode;
+    }
     if (_pendingTextEntries.isEmpty) {
       // While text is queued none of these is open: each queues the text
       // before it starts.
@@ -5270,13 +5299,20 @@ class Flut5RenderQueue() {
     if (_pendingTextEntries.length == 1) {
       final entry = _pendingTextEntries.removeLast();
       _items.add(
-        entry.foldA == 1.0 && entry.foldB == 0.0
+        _pendingTextMode == BlendMode.srcOver &&
+                entry.foldA == 1.0 &&
+                entry.foldB == 0.0
             ? TextDynamicRenderItem.of(entry)
-            : TextDynamicBatchRenderItem([entry]),
+            : TextDynamicBatchRenderItem([entry], blendMode: _pendingTextMode),
       );
       return;
     }
-    _items.add(TextDynamicBatchRenderItem(_pendingTextEntries));
+    _items.add(
+      TextDynamicBatchRenderItem(
+        _pendingTextEntries,
+        blendMode: _pendingTextMode,
+      ),
+    );
     _pendingTextEntries = [];
   }
 
@@ -5622,7 +5658,7 @@ class Flut5RenderQueue() {
       if (showing == 0) return null;
       return showing == entries.length
           ? item
-          : TextDynamicBatchRenderItem(visible);
+          : TextDynamicBatchRenderItem(visible, blendMode: item.blendMode);
     }
     if (item is ImageAtlasRenderItem) {
       final box = item.bounds;

@@ -252,8 +252,10 @@ final class Flut5GlyphAtlasBlitter._() {
   static const int _largeRaster = 8192;
 
   /// Reads how [canvas] stands, before text is drawn on it.
-  void _begin(Canvas canvas) {
+  void _begin(Canvas canvas, [BlendMode blendMode = BlendMode.srcOver]) {
     final cache = _cache;
+    _atlasPaint.blendMode = blendMode;
+    _emojiBlitPaint.blendMode = blendMode;
     _grid = Flut5GlyphGrid.of(canvas, cache.pixelRatio);
     _keepsWhole = (debugWeakensEdges ?? _weakensEdges) && _grid.shrinksRasters;
     _atlasPaint.filterQuality = cache.textBlitQuality;
@@ -296,9 +298,24 @@ final class Flut5GlyphAtlasBlitter._() {
 
   final Flut5OverlapIndex _groupBoxes = Flut5OverlapIndex();
 
-  /// Draws [entries] one over the other.
-  void drawBatch(Canvas canvas, List<Flut5TextDynamicEntry> entries) {
-    _begin(canvas);
+  /// Whether text filled with [paint] can share a call with more in the same
+  /// blend mode: it is nothing but a colour, and in this mode sprites that
+  /// overlap are blended one after the other, as single images are.
+  static bool canShareCalls(Paint paint) {
+    final mode = paint.blendMode;
+    return (mode == BlendMode.srcOver ||
+            mode == BlendMode.plus ||
+            mode == BlendMode.screen) &&
+        _isOnlyColor(paint);
+  }
+
+  /// Draws [entries] one over the other, all blended with [blendMode].
+  void drawBatch(
+    Canvas canvas,
+    List<Flut5TextDynamicEntry> entries, [
+    BlendMode blendMode = BlendMode.srcOver,
+  ]) {
+    _begin(canvas, blendMode);
     if (_cache.atlasPageCount > 1 && _anyIsLayered(entries)) {
       _queueGrouped(canvas, entries);
     } else {
@@ -787,15 +804,16 @@ final class Flut5GlyphAtlasBlitter._() {
   /// far as an atlas can go.
   static bool isPlainPaint(Paint paint) {
     if (identical(paint, _lastPlainPaint)) return true;
-    final isPlain =
-        paint.blendMode == BlendMode.srcOver &&
-        paint.shader == null &&
-        paint.maskFilter == null &&
-        paint.colorFilter == null &&
-        paint.imageFilter == null;
+    final isPlain = paint.blendMode == BlendMode.srcOver && _isOnlyColor(paint);
     if (isPlain) _lastPlainPaint = paint;
     return isPlain;
   }
+
+  static bool _isOnlyColor(Paint paint) =>
+      paint.shader == null &&
+      paint.maskFilter == null &&
+      paint.colorFilter == null &&
+      paint.imageFilter == null;
 
   /// The paint that gives a white raster the colour of [shadow] or [paint],
   /// or leaves it white when there is neither.
@@ -938,6 +956,9 @@ final class Flut5GlyphAtlasBlitter._() {
 
   /// Whether [entry], which has no shadow, skips the glyph cache. Both passes
   /// are asked, so each counts as seen this frame.
+  ///
+  /// Not in a blend mode: Impeller draws the edges of the platform's letters
+  /// differently in SCREEN, and they would change when a size starts to animate.
   bool _goesNative(Flut5TextDynamicEntry entry) {
     final fillIsNative =
         entry._fillPaint != null &&
@@ -951,7 +972,8 @@ final class Flut5GlyphAtlasBlitter._() {
           _rasterScale,
           _requestedScale,
         );
-    return fillIsNative || strokeIsNative;
+    return (fillIsNative || strokeIsNative) &&
+        _atlasPaint.blendMode == BlendMode.srcOver;
   }
 
   /// Draws [entry] through the platform's text renderer, each line's outline
