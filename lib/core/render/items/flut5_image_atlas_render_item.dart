@@ -208,18 +208,14 @@ class ImageAtlasRenderItem({
     _paddedRects = Float32List(len);
   }
 
-  /// Attempts to draw the entire rotated run in one [Canvas.drawRawAtlas] call
-  /// using a cached 1px transparent-padded copy of [image].
+  /// Whether one [Canvas.drawRawAtlas] call with a 1px transparent-padded copy of
+  /// [image] can draw the run on [canvas].
   ///
-  /// Returns `true` when every sprite samples the full source bitmap and
-  /// [blendMode] leaves transparent border texels invisible. Cropped sprites
+  /// It can if some sprite is turned, every sprite samples the full source bitmap
+  /// and [blendMode] leaves transparent border texels invisible. Cropped sprites
   /// fall back to individual `drawImageRect` draws so neighboring image texels
   /// can never bleed into the cropped edge.
-  bool _tryDrawPaddedRotatedAtlas(
-    Canvas canvas,
-    Int32List? tintColors,
-    BlendMode? tintMode,
-  ) {
+  bool _suitsPaddedAtlas(Canvas canvas) {
     if (filterQuality == FilterQuality.none ||
         !_isTransparentIdentityBlend(blendMode)) {
       return false;
@@ -233,9 +229,8 @@ class ImageAtlasRenderItem({
     if (canvasScaleSq <= 0) return false;
     final fw = w.toDouble();
     final fh = h.toDouble();
-    final len = transforms.length;
     var hasRotated = false;
-    for (var i = 0; i < len; i += 4) {
+    for (var i = 0; i < transforms.length; i += 4) {
       if (rects[i] != 0.0 ||
           rects[i + 1] != 0.0 ||
           rects[i + 2] != fw ||
@@ -257,13 +252,23 @@ class ImageAtlasRenderItem({
         }
       }
     }
-    if (!hasRotated) return false;
+    return hasRotated;
+  }
 
+  /// Draws the entire run in one call if it [_suitsPaddedAtlas] and there is room
+  /// for the copy. Returns whether it did.
+  bool _tryDrawPaddedRotatedAtlas(
+    Canvas canvas,
+    Int32List? tintColors,
+    BlendMode? tintMode,
+  ) {
+    if (!_suitsPaddedAtlas(canvas)) return false;
     final padded = _paddedCopy(image);
     if (padded == null) return false;
+    final len = transforms.length;
     _ensurePaddedCapacity(len);
-    final pw = (w + 2).toDouble();
-    final ph = (h + 2).toDouble();
+    final pw = (image.width + 2).toDouble();
+    final ph = (image.height + 2).toDouble();
     final outT = _paddedTransforms;
     final outR = _paddedRects;
     for (var i = 0; i < len; i += 4) {
@@ -313,7 +318,9 @@ class ImageAtlasRenderItem({
   @override
   int addToMesh(Flut5ShapeMesh mesh) {
     if (!mesh.takesMode(blendMode)) return 0;
-    if (!mesh.isWorthAdding(rects.length >> 2)) return 0;
+    if (!mesh.isWorthAdding(spriteCount, callsSaved: _callsForTurned(mesh))) {
+      return 0;
+    }
     if (preserveRotatedEdges) return _addTurnedTo(mesh);
     final isAdded = mesh.addSprites(
       image,
@@ -323,6 +330,18 @@ class ImageAtlasRenderItem({
       filterQuality,
     );
     return isAdded ? 1 : 0;
+  }
+
+  /// How many calls the turned sprites would take on a canvas in place of
+  /// [mesh]: one each for their smooth edges, or none of their own if all sprites
+  /// fit into a single call.
+  int _callsForTurned(Flut5ShapeMesh mesh) {
+    if (!preserveRotatedEdges || _suitsPaddedAtlas(mesh.canvas)) return 0;
+    var count = 0;
+    for (var i = 1; i < transforms.length; i += 4) {
+      if (transforms[i] != 0) count++;
+    }
+    return count;
   }
 
   /// Adds the sprites one by one, turned ones with smooth edges. Returns how
