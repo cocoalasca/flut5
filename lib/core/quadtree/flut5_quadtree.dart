@@ -4,6 +4,28 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'flut5_quadtree_point.dart';
 
+/// What a search reads of an area of a [Flut5Quadtree].
+///
+/// Without the type of the payloads: in debug builds for the web, whatever goes
+/// through a member with a type parameter in its type is checked against it,
+/// and that took longer than the search itself.
+sealed class _SearchedArea(
+  var double _x,
+  var double _y,
+  var double _width,
+  var double _height,
+) {
+  /// The first of the four areas this one split into, or `null` if it hasn't.
+  _SearchedArea? _firstChild;
+
+  /// Where a search goes on after this area and all below it: with the area
+  /// beside it or, after the last of four, with the one its parent goes on
+  /// with. This way it needs no stack and no recursion, however deep the tree.
+  _SearchedArea? _next;
+
+  List<Flut5QuadtreePoint<Object?>> get _anyPoints;
+}
+
 /// A rectangle of space, `width` × `height` with its top-left corner at
 /// `(0, 0)`, that sorts [Flut5QuadtreePoint]s by position so [query] can find
 /// the ones inside an area without checking every point.
@@ -24,10 +46,10 @@ import 'flut5_quadtree_point.dart';
 /// [T] is the payload type of the points. Leave it out and payloads are
 /// `dynamic`, so any data fits.
 final class Flut5Quadtree<T>._area(
-  var double _x,
-  var double _y,
-  var double _width,
-  var double _height,
+  super._x,
+  super._y,
+  super._width,
+  super._height,
 
   /// How many points an area holds before it splits into four.
   final int capacity,
@@ -49,7 +71,7 @@ final class Flut5Quadtree<T>._area(
   /// Shared node pool owned by the root tree so [clear] recycles child nodes
   /// and subsequent frames rebuild the tree without per-node allocations.
   final List<Flut5Quadtree<T>> _nodePool,
-) {
+) extends _SearchedArea {
   /// Creates an empty tree covering `0..width` × `0..height`, `1` × `1` by
   /// default. Each area splits into four once it holds more than [capacity]
   /// points, down to [maxDepth] splits below the root.
@@ -119,16 +141,18 @@ final class Flut5Quadtree<T>._area(
 
   final List<Flut5QuadtreePoint<T>> _points = [];
 
+  @override
+  List<Flut5QuadtreePoint<Object?>> get _anyPoints => _points;
+
   /// Lazily allocated on first [subdivide] and cleared (retaining its backing
   /// 4-element buffer) on [clear]; top-left, top-right, bottom-left,
   /// bottom-right (row by row, as [_childContaining] indexes them).
   List<Flut5Quadtree<T>>? _children;
 
-  /// Reusable traversal stack for [query], [queryCircle], and [clear],
-  /// avoiding a fresh list allocation per operation.
+  /// Reusable traversal stack for [clear], avoiding a fresh list per frame.
   List<Flut5Quadtree<T>>? _visitStack;
 
-  bool get _isSubdivided => _children != null && _children!.isNotEmpty;
+  bool get _isSubdivided => _firstChild != null;
 
   /// Number of recycled child nodes currently cached for reuse by [subdivide].
   @visibleForTesting
@@ -166,6 +190,7 @@ final class Flut5Quadtree<T>._area(
     _centerY = newY + newHeight / 2;
     _points.clear();
     _children?.clear();
+    _firstChild = null;
   }
 
   /// Files [point] in the smallest area that contains it, splitting areas
@@ -238,6 +263,10 @@ final class Flut5Quadtree<T>._area(
       ..add(child(_centerX, _y))
       ..add(child(_x, _centerY))
       ..add(child(_centerX, _centerY));
+    _firstChild = children[0];
+    for (var i = 0; i < 4; i++) {
+      children[i]._next = i < 3 ? children[i + 1] : _next;
+    }
 
     // Move every stored point down into its child and leave this split area
     // empty while keeping its backing list for reuse after [clear].
@@ -262,6 +291,7 @@ final class Flut5Quadtree<T>._area(
       stack.add(ownChildren[i]);
     }
     ownChildren.clear();
+    _firstChild = null;
     _points.clear();
     while (stack.isNotEmpty) {
       final node = stack.removeLast();
@@ -271,6 +301,7 @@ final class Flut5Quadtree<T>._area(
           stack.add(nodeChildren[i]);
         }
         nodeChildren.clear();
+        node._firstChild = null;
       }
       node._points.clear();
       if (_nodePool.length < _maxPooledNodes) {
@@ -302,39 +333,33 @@ final class Flut5Quadtree<T>._area(
     final queryBottom = queryTop + height.abs();
 
     final found = into ?? <Flut5QuadtreePoint<T>>[];
-    // Reuse one traversal stack instead of recursion (so deep trees can't
-    // overflow the call stack) and without allocating per query.
-    final areasToVisit = (_visitStack ??= <Flut5Quadtree<T>>[])..add(this);
-    while (areasToVisit.isNotEmpty) {
-      final area = areasToVisit.removeLast();
+    final List<Flut5QuadtreePoint<Object?>> anyFound = found;
+    final end = _next;
+    for (_SearchedArea? area = this; area != null && area != end;) {
       final overlaps =
           queryLeft <= area._x + area._width &&
           queryRight >= area._x &&
           queryTop <= area._y + area._height &&
           queryBottom >= area._y;
-      if (!overlaps) continue;
-
-      if (area._isSubdivided) {
-        // Push last-first directly so the top-left child is visited first
-        // without allocating a reversed iterable.
-        final children = area._children!;
-        areasToVisit
-          ..add(children[3])
-          ..add(children[2])
-          ..add(children[1])
-          ..add(children[0]);
-        continue;
-      }
-      final points = area._points;
-      for (var i = 0; i < points.length; i++) {
-        final point = points[i];
-        if (point.x >= queryLeft &&
-            point.x <= queryRight &&
-            point.y >= queryTop &&
-            point.y <= queryBottom) {
-          found.add(point);
+      if (overlaps) {
+        final firstChild = area._firstChild;
+        if (firstChild != null) {
+          area = firstChild;
+          continue;
+        }
+        final points = area._anyPoints;
+        for (var i = 0; i < points.length; i++) {
+          final point = points[i];
+          final pointX = point.x, pointY = point.y;
+          if (pointX >= queryLeft &&
+              pointX <= queryRight &&
+              pointY >= queryTop &&
+              pointY <= queryBottom) {
+            anyFound.add(point);
+          }
         }
       }
+      area = area._next;
     }
     return found;
   }
@@ -354,44 +379,29 @@ final class Flut5Quadtree<T>._area(
     if (radius < 0.0) return found;
 
     final radiusSq = radius * radius;
-    final minX = cx - radius;
-    final maxX = cx + radius;
-    final minY = cy - radius;
-    final maxY = cy + radius;
-
-    final areasToVisit = (_visitStack ??= <Flut5Quadtree<T>>[])..add(this);
-    while (areasToVisit.isNotEmpty) {
-      final area = areasToVisit.removeLast();
-      final ax0 = area._x;
-      final ay0 = area._y;
-      final ax1 = ax0 + area._width;
-      final ay1 = ay0 + area._height;
-      if (maxX < ax0 || minX > ax1 || maxY < ay0 || minY > ay1) continue;
-
-      final clampedX = cx < ax0 ? ax0 : (cx > ax1 ? ax1 : cx);
-      final clampedY = cy < ay0 ? ay0 : (cy > ay1 ? ay1 : cy);
-      final dx = cx - clampedX;
-      final dy = cy - clampedY;
-      if (dx * dx + dy * dy > radiusSq) continue;
-
-      if (area._isSubdivided) {
-        final children = area._children!;
-        areasToVisit
-          ..add(children[3])
-          ..add(children[2])
-          ..add(children[1])
-          ..add(children[0]);
-        continue;
-      }
-      final points = area._points;
-      for (var i = 0; i < points.length; i++) {
-        final point = points[i];
-        final px = point.x - cx;
-        final py = point.y - cy;
-        if (px * px + py * py <= radiusSq) {
-          found.add(point);
+    final List<Flut5QuadtreePoint<Object?>> anyFound = found;
+    final end = _next;
+    for (_SearchedArea? area = this; area != null && area != end;) {
+      // From the center to the point of the area nearest to it.
+      final left = area._x, right = left + area._width;
+      final top = area._y, bottom = top + area._height;
+      final dx = cx < left ? left - cx : (cx > right ? cx - right : 0.0);
+      final dy = cy < top ? top - cy : (cy > bottom ? cy - bottom : 0.0);
+      if (dx * dx + dy * dy <= radiusSq) {
+        final firstChild = area._firstChild;
+        if (firstChild != null) {
+          area = firstChild;
+          continue;
+        }
+        final points = area._anyPoints;
+        for (var i = 0; i < points.length; i++) {
+          final point = points[i];
+          final px = point.x - cx;
+          final py = point.y - cy;
+          if (px * px + py * py <= radiusSq) anyFound.add(point);
         }
       }
+      area = area._next;
     }
     return found;
   }

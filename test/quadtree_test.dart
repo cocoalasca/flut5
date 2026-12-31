@@ -243,6 +243,58 @@ void main() {
       }
     });
 
+    test('a search in an area finds what is stored below it, in order', () {
+      final random = math.Random(8);
+      final tree = Flut5Quadtree<int>(640, 480);
+      void fill(Flut5Quadtree<int> area, int count) {
+        for (var i = 0; i < count; i++) {
+          area.add(
+            Flut5QuadtreePoint(
+              area.x + random.nextDouble() * area.width,
+              area.y + random.nextDouble() * area.height,
+              i,
+            ),
+          );
+        }
+      }
+
+      void checkFrom(Flut5Quadtree<int> area) {
+        final stored = allStoredPoints(area);
+        expect(area.query(0, 0, 640, 480), stored);
+        expect(area.queryCircle(320, 240, 1000), stored);
+        final x = random.nextDouble() * 640, y = random.nextDouble() * 480;
+        final radius = random.nextDouble() * 200;
+        expect(area.queryCircle(x, y, radius), [
+          for (final point in stored)
+            if (math.pow(point.x - x, 2) + math.pow(point.y - y, 2) <=
+                radius * radius)
+              point,
+        ]);
+        expect(area.query(x, y, -radius, radius), [
+          for (final point in stored)
+            if (point.x >= x - radius &&
+                point.x <= x &&
+                point.y >= y &&
+                point.y <= y + radius)
+              point,
+        ]);
+        area.children.forEach(checkFrom);
+      }
+
+      fill(tree, 500);
+      checkFrom(tree);
+      // One area emptied by hand, and filled again in its place.
+      final area = tree.children[1]..clear();
+      checkFrom(tree);
+      fill(area, 100);
+      checkFrom(tree);
+      // The areas of the last frame, used again for this one.
+      tree.clear();
+      expect(tree.query(0, 0, 640, 480), isEmpty);
+      fill(tree, 300);
+      checkFrom(tree);
+    });
+
     test('query counts points on the rectangle edges as inside', () {
       final tree = Flut5Quadtree(100, 100);
       tree.add(Flut5QuadtreePoint(10, 10, 'top-left corner'));
