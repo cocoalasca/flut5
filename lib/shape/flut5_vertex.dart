@@ -839,6 +839,16 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
   void _drawTriangleStrip(Paint? fill, Paint? stroke) {
     final path = _shapePath(fill, stroke);
     final wind = fill != null, fix = wind && stroke == null;
+    if (path is Flut5TracedPath) {
+      path.addFacets(
+        _vertices._coords,
+        _vertices.count,
+        isFan: false,
+        turns: fix,
+      );
+      renderQueue.appendShapePath(path, fill, stroke, oriented: !wind || fix);
+      return;
+    }
     var oriented = true;
     for (int i = 0; i + 2 < _vertices.count; i++) {
       if (!_addTriangle(path, i, i + 1, i + 2, wind, fix)) oriented = false;
@@ -849,6 +859,16 @@ mixin Flut5Vertex on Flut5Stroke, Flut5Fill {
   void _drawTriangleFan(Paint? fill, Paint? stroke) {
     final path = _shapePath(fill, stroke);
     final wind = fill != null, fix = wind && stroke == null;
+    if (path is Flut5TracedPath) {
+      path.addFacets(
+        _vertices._coords,
+        _vertices.count,
+        isFan: true,
+        turns: fix,
+      );
+      renderQueue.appendShapePath(path, fill, stroke, oriented: !wind || fix);
+      return;
+    }
     var oriented = true;
     for (int i = 1; i + 1 < _vertices.count; i++) {
       if (!_addTriangle(path, 0, i, i + 1, wind, fix)) oriented = false;

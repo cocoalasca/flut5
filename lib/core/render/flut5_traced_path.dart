@@ -6,10 +6,21 @@ import 'package:flutter/foundation.dart' show kIsWasm;
 
 import 'flut5_chain_finder.dart';
 import 'flut5_edge_index.dart';
+import 'flut5_facets.dart';
 import 'flut5_mesh_contour.dart';
 import 'flut5_shape_mesh.dart';
 import 'flut5_soft_stamps.dart';
 import 'flut5_turned_outline.dart';
+
+/// Takes the triangles of a strip or a fan, turned and scaled by the second
+/// and third number and moved by the last two. Returns whether it could.
+typedef Flut5FacetsTaker = bool Function(
+  Flut5Facets facets,
+  double a,
+  double b,
+  double dx,
+  double dy,
+);
 
 /// A path that writes down what is added to it, for browsers.
 ///
@@ -39,6 +50,9 @@ class Flut5TracedPath() implements Path {
   /// The steps of another path, turned and moved.
   static const int _group = 11;
 
+  /// The triangles of a strip or a fan, see [Flut5Facets].
+  static const int _facets = 13;
+
   Uint8List _steps = Uint8List(16);
   int _stepCount = 0;
   Float64List _numbers = Float64List(32);
@@ -47,6 +61,10 @@ class Flut5TracedPath() implements Path {
   /// Whether nothing was added that can't be written down.
   bool _isTraceable = true;
   bool _hasArcs = false;
+
+  /// Whether there are strips or fans of triangles in it.
+  bool get hasFacets => _hasFacets;
+  bool _hasFacets = false;
 
   /// Whether whoever filled it kept all contours clear of each other, outlines
   /// included.
@@ -183,7 +201,7 @@ class Flut5TracedPath() implements Path {
           final count = numbers[at].toInt();
           addSigns(2);
           addPoints(count);
-        case _turnedOval || _group:
+        case _turnedOval || _group || _facets:
           return null;
       }
     }
@@ -300,6 +318,9 @@ class Flut5TracedPath() implements Path {
             numbers[at + 7],
           );
           at += 8;
+        case _facets:
+          _buildFacets(path, _facetsAt(at), numbers[at + 2] != 0);
+          at += 3 + 2 * numbers[at].toInt();
         case _group:
           final steps = numbers[at + 4].toInt();
           // The browser may still draw an earlier one with `--wasm`.
@@ -336,6 +357,47 @@ class Flut5TracedPath() implements Path {
     ..[10] = 1
     ..[15] = 1;
 
+  Flut5Facets _facetsAt(int at) => Flut5Facets(
+    _numbers,
+    at + 3,
+    _numbers[at].toInt(),
+    isFan: _numbers[at + 1] != 0,
+  );
+
+  /// Adds one triangle after the other to [path], clockwise if [turns] that way.
+  static void _buildFacets(Path path, Flut5Facets facets, bool turns) {
+    if (facets.length == 0) return;
+    // Straight from the numbers. In debug mode on the web asking for each
+    // corner takes about as long as adding it.
+    final numbers = facets.numbers, isFan = facets.isFan;
+    var at = facets.start;
+    final end = at + 2 * facets.pointCount;
+    var ax = numbers[at++], ay = numbers[at++];
+    var bx = numbers[at++], by = numbers[at++];
+    while (at < end) {
+      final cx = numbers[at++], cy = numbers[at++];
+      final isBackwards =
+          turns && (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0;
+      path.moveTo(ax, ay);
+      if (isBackwards) {
+        path
+          ..lineTo(cx, cy)
+          ..lineTo(bx, by);
+      } else {
+        path
+          ..lineTo(bx, by)
+          ..lineTo(cx, cy);
+      }
+      path.close();
+      if (!isFan) {
+        ax = bx;
+        ay = by;
+      }
+      bx = cx;
+      by = cy;
+    }
+  }
+
   Rect _rectAt(int at) => Rect.fromLTRB(
     _numbers[at],
     _numbers[at + 1],
@@ -364,6 +426,7 @@ class Flut5TracedPath() implements Path {
     _realNumbers = 0;
     _isTraceable = true;
     _hasArcs = false;
+    _hasFacets = false;
     isKeptApart = false;
     _crossesClearly = null;
     _contourCount = 0;
@@ -530,6 +593,28 @@ class Flut5TracedPath() implements Path {
     _numberCount = at;
   }
 
+  /// Adds the triangles between [count] points, whose `x, y` pairs are at the
+  /// start of [points]: every three in a row, or if it [isFan], the first point
+  /// and every two in a row. Each goes clockwise if [turns] that way.
+  void addFacets(
+    List<double> points,
+    int count, {
+    required bool isFan,
+    required bool turns,
+  }) {
+    assert(_isTraceable);
+    _hasFacets = true;
+    _add(_facets, 3 + 2 * count);
+    final numbers = _numbers, at = _numberCount;
+    numbers[at] = count.toDouble();
+    numbers[at + 1] = isFan ? 1 : 0;
+    numbers[at + 2] = turns ? 1 : 0;
+    for (var i = 0; i < 2 * count; i++) {
+      numbers[at + 3 + i] = points[i];
+    }
+    _numberCount = at + 3 + 2 * count;
+  }
+
   @override
   void close() {
     if (!_isTraceable) return _untraced.close();
@@ -547,6 +632,7 @@ class Flut5TracedPath() implements Path {
     }
     _crossesClearly = null;
     if (path._hasArcs) _hasArcs = true;
+    if (path._hasFacets) _hasFacets = true;
     // It says nothing about those of one shape.
     if (path._contourCount > 1) isKeptApart = false;
     _contourCount += path._contourCount;
@@ -773,6 +859,13 @@ class Flut5TracedPath() implements Path {
           at += 2;
           growBy(count);
           at += count;
+        case _facets:
+          if (!_openBox()) return false;
+          isOpen = false;
+          final count = 2 * numbers[at].toInt();
+          at += 3;
+          growBy(count);
+          at += count;
         case _group:
           final steps = numbers[at + 4].toInt();
           final c = numbers[at], d = numbers[at + 1];
@@ -797,18 +890,22 @@ class Flut5TracedPath() implements Path {
 
   /// Has [contour] follow one contour of this path after the other, and calls
   /// [take] with each. Whole ellipses go to [takeOval] first, each with how it is
-  /// scaled, turned and moved. Returns whether all of them were taken.
+  /// scaled, turned and moved, and so do strips and fans to [takeFacets], if there
+  /// is one. It has to take them all. Returns whether everything was taken.
   bool trace(
     Flut5MeshContour contour,
     bool Function(Flut5MeshContour contour, bool isClosed) take, {
     required bool Function(Rect oval, double a, double b, double dx, double dy)
     takeOval,
-  }) => _trace(contour, take, takeOval, 0, _stepCount, 0, 1, 0, 0, 0);
+    Flut5FacetsTaker? takeFacets,
+  }) =>
+      _trace(contour, take, takeOval, takeFacets, 0, _stepCount, 0, 1, 0, 0, 0);
 
   bool _trace(
     Flut5MeshContour contour,
     bool Function(Flut5MeshContour contour, bool isClosed) take,
     bool Function(Rect oval, double a, double b, double dx, double dy) takeOval,
+    Flut5FacetsTaker? takeFacets,
     int from,
     int to,
     int at,
@@ -944,6 +1041,22 @@ class Flut5TracedPath() implements Path {
           final isClosed = numbers[at + 1] != 0;
           at = last;
           if (!end(isClosed)) return false;
+        case _facets:
+          if (!end(false)) return false;
+          final facets = _facetsAt(at);
+          at += 3 + 2 * facets.pointCount;
+          if (takeFacets != null) {
+            if (!takeFacets(facets, a, b, dx, dy)) return false;
+            contour.start();
+            continue;
+          }
+          for (var facet = 0; facet < facets.length; facet++) {
+            for (var i = 0; i < 3; i++) {
+              final corner = facets.cornerOf(facet, i);
+              contour.add(facets.xOf(corner), facets.yOf(corner));
+            }
+            if (!end(true)) return false;
+          }
         case _group:
           if (!end(false)) return false;
           final steps = numbers[at + 4].toInt();
@@ -953,6 +1066,7 @@ class Flut5TracedPath() implements Path {
             contour,
             take,
             takeOval,
+            takeFacets,
             step + 1,
             step + 1 + steps,
             at + 6,

@@ -264,6 +264,13 @@ extension Flut5MeshContours on Flut5ShapeMesh {
             !isTaken && !isFilled && !_strokeHidesItself && _canAddPixels;
         return isTaken;
       },
+      takeFacets: (facets, a, b, dx, dy) {
+        if (!isFilled && (a * a + b * b - 1).abs() > 1e-9) return false;
+        enter(a, b, dx, dy);
+        final isTaken = _addFacets(facets, paint);
+        leave();
+        return isTaken;
+      },
     );
   }
 
@@ -272,7 +279,11 @@ extension Flut5MeshContours on Flut5ShapeMesh {
   static Float64List _outer = Float64List(2 * 64);
   static Float64List _inner = Float64List(2 * 64);
 
-  bool _fillContour() {
+  /// Fills the contour. If it [keepsClear], one that comes closer than two device
+  /// pixels to itself is left to the canvas: at a corner the band along the edge
+  /// reaches in by up to one. Bands that lie over each other are darker than what
+  /// they are to show, and the triangles between them reach out of the shape.
+  bool _fillContour({bool keepsClear = false}) {
     final contour = _followed, fringe = 0.5 / _scale;
     if (!contour.measure(_apart / _scale) || contour.count < 3) {
       // A line or a dot has nothing inside.
@@ -286,6 +297,7 @@ extension Flut5MeshContours on Flut5ShapeMesh {
       if (_addArea(_lastFillColor)) return true;
     }
     if (!contour.windsOnce()) return false;
+    if (keepsClear && contour.comesBack(4 * fringe)) return false;
     final count = contour.count;
     if (2 * count > _outer.length) {
       _outer = Float64List(4 * count);

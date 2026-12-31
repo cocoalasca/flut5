@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart'
     show kIsWasm, kIsWeb, visibleForTesting;
 
+import 'flut5_facets.dart';
 import 'flut5_light.dart';
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_canvas.dart';
@@ -17,6 +18,7 @@ import 'flut5_soft_stamps.dart';
 import 'flut5_traced_path.dart';
 
 part 'flut5_shape_mesh_contours.dart';
+part 'flut5_shape_mesh_facets.dart';
 part 'flut5_shape_mesh_marks.dart';
 part 'flut5_shape_mesh_pixels.dart';
 part 'flut5_shape_mesh_tiny.dart';
@@ -232,6 +234,12 @@ class Flut5ShapeMesh({
   /// A line can't cover less than a pixel from side to side. One that is thinner
   /// has a fainter colour instead, as it does on a canvas.
   bool _takesStroke(Paint paint) {
+    _readStroke(paint);
+    return _lastStrokeIsPlain &&
+        takesMode(_lastStrokeMode, isLight: _lastStrokeIsLight);
+  }
+
+  void _readStroke(Paint paint) {
     if (!identical(paint, _lastStroke) || _scale != _lastStrokeScale) {
       _lastStroke = paint;
       _lastStrokeScale = _scale;
@@ -248,8 +256,6 @@ class Flut5ShapeMesh({
       _lastStrokeIsPlain = _isPlain(paint, isLight: light != null);
       _lastStrokeMode = paint.blendMode;
     }
-    return _lastStrokeIsPlain &&
-        takesMode(_lastStrokeMode, isLight: _lastStrokeIsLight);
   }
 
   static int _colorOf(Paint paint) =>
