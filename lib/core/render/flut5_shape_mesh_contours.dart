@@ -66,12 +66,111 @@ extension Flut5MeshContours on Flut5ShapeMesh {
       return false;
     }
     final x = rect.left + radiusX, y = rect.top + radiusY;
+    // With a thread of its own for drawing, hundreds of arcs are less work for
+    // the app one by one. As quick as this they would stay below the time from
+    // which Flut5MeshBalance finds that out.
+    if (!isFilled &&
+        !useCenter &&
+        Flut5MeshBalance.ofPage == null &&
+        paint.strokeCap == StrokeCap.round &&
+        (radiusX - radiusY).abs() * _scale < 1 / 256 &&
+        _addRoundArc(x, y, radiusX, start, sweep)) {
+      return true;
+    }
     final contour = _startContour(isFilled ? 0 : _lastStrokeWidth / 2);
     if (useCenter) contour.add(x, y);
     contour
       ..addArc(x, y, radiusX, radiusY, start, sweep)
       ..isClosed = useCenter || isFilled;
     return isFilled ? _fillContour() : _outlineContour(paint);
+  }
+
+  /// How far one piece of [_addRoundArc] turns at most. With more, its corners
+  /// would leave the cell.
+  static const double _mostTurn = math.pi / 4;
+
+  /// Adds a piece of the outline around a circle with this [radius]: large pieces
+  /// of what the shader knows as such an outline, and half a circle at each end.
+  bool _addRoundArc(
+    double x,
+    double y,
+    double radius,
+    double start,
+    double sweep,
+  ) {
+    final half = _lastStrokeWidth / 2, reach = half + 0.5 / _scale;
+    final outer = radius + half, inner = radius - half;
+    final turn = sweep.abs(), open = 2 * math.pi - turn;
+    if (turn < 0.01 ||
+        !(2 * half * _scale >= Flut5ShapeMesh._thinnest) ||
+        !(inner * _scale >= 2) ||
+        !(outer * _scale >= 3 && outer * _scale <= 62)) {
+      return false;
+    }
+    // Nearly closed, its ends lie over each other.
+    if (!_strokeHidesItself &&
+        open < math.pi &&
+        radius * math.sin(open / 2) < reach) {
+      return false;
+    }
+    if (!(2 * half * _scale <= Flut5ShapeMesh._widestRing &&
+            _startRing(outer, 2 * half)) &&
+        !_startWideRing(outer, inner)) {
+      return false;
+    }
+    final pieces = (turn / _mostTurn).ceil(), step = sweep / pieces;
+    // The outer side goes around the circle: it touches it at both ends, and has
+    // its corners in the middle of each piece.
+    final far = radius + reach, near = radius - reach;
+    final bent = far / math.cos(step / 2);
+    _turn(x, y, 1, 0);
+    _reserve(2 * pieces + 8 + 2 * 8);
+    void add(double away, double cos, double sin) => _roundCorner(
+      away * cos,
+      away * sin,
+      _cellX,
+      _cellY,
+      _units,
+      _lastStrokeColor,
+    );
+    final startCos = math.cos(start), startSin = math.sin(start);
+    final endCos = math.cos(start + sweep), endSin = math.sin(start + sweep);
+    _startStrip();
+    // An end has a corner in the middle of the line that it shares with the arc.
+    // Without one here as well, a pixel right on that line could stay empty.
+    add(radius, startCos, startSin);
+    add(far, startCos, startSin);
+    add(near, startCos, startSin);
+    for (var i = 0; i < pieces; i++) {
+      final angle = start + (i + 0.5) * step;
+      final cos = math.cos(angle), sin = math.sin(angle);
+      add(bent, cos, sin);
+      add(near, cos, sin);
+    }
+    add(far, endCos, endSin);
+    add(near, endCos, endSin);
+    add(radius, endCos, endSin);
+    _endStrip();
+    final way = sweep.sign;
+    _addRoundEnd(radius, startCos, startSin, -way);
+    _addRoundEnd(radius, endCos, endSin, way);
+    return true;
+  }
+
+  /// Adds half a circle at the end of an arc, on the side that [way] says.
+  void _addRoundEnd(double radius, double cos, double sin, double way) {
+    final half = _lastStrokeWidth / 2, reach = half + 0.5 / _scale;
+    _startDisc(half);
+    final units = reach * _units;
+    final outX = -way * sin * reach, outY = way * cos * reach;
+    _startStrip();
+    for (var side = -1; side <= 1; side++) {
+      final away = radius + side * reach, u = _cellX + side * units;
+      final x = away * cos, y = away * sin;
+      _corner(x, y, u, _cellY, _lastStrokeColor);
+      _corner(x + outX, y + outY, u, _cellY + units, _lastStrokeColor);
+    }
+    _endStrip();
   }
 
   /// Adds the outline of an ellipse whose ends bend more tightly than it is

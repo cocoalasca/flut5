@@ -9,6 +9,7 @@ import 'flut5_facets.dart';
 import 'flut5_light.dart';
 import 'flut5_mark_list.dart';
 import 'flut5_mesh_canvas.dart';
+import 'flut5_mesh_balance.dart';
 import 'flut5_mesh_contour.dart';
 import 'flut5_mesh_paints.dart';
 import 'flut5_pixel_coverage.dart';
@@ -798,6 +799,27 @@ class Flut5ShapeMesh({
     return true;
   }
 
+  // Wider ones are enlarged as ellipses are, so that their outer edge is where it
+  // belongs. The inner edge is up to a 64th of a pixel off.
+
+  static const double _wideRingCell = 164;
+  static const double _wideRingsStart = 48976;
+  static const int _holeSteps = 2048;
+
+  /// Finds the cell for outlines from [inner] to [outer].
+  bool _startWideRing(double outer, double inner) {
+    final pixels = outer * _scale;
+    if (!(pixels >= 2 && pixels <= _largestRing)) return false;
+    final hole = math.min(_holeSteps - 1, (inner / outer * _holeSteps).round());
+    final size = (math.log(pixels / 2) * _ovalCells / 2).round();
+    final column = (hole & 63) + 64 * (size % 6);
+    final row = (hole >> 6) + 32 * (13 - size ~/ 6);
+    _cellX = -(column + 0.5) * _wideRingCell;
+    _cellY = _wideRingsStart + (row + 0.5) * _wideRingCell;
+    _units = 64 / outer;
+    return true;
+  }
+
   bool _addDisc(double x, double y, double radius, int color) {
     if (_startDisc(radius)) {
       _addDiscQuad(x, y, radius, color);
@@ -828,6 +850,10 @@ class Flut5ShapeMesh({
     final outer = radius + width / 2, inner = radius - width / 2;
     if (inner * _scale < _smallestRadius) return false;
     if (pixels <= _widestRing && _startRing(outer, width)) {
+      _addDiscQuad(x, y, outer, color);
+      return true;
+    }
+    if (pixels > _widestRing && _startWideRing(outer, inner)) {
       _addDiscQuad(x, y, outer, color);
       return true;
     }

@@ -15,7 +15,9 @@
 //           covered. Below are the outlines around circles, at their own size:
 //           a column for each radius, and a row for each width. And where
 //           x < 0 there, filled ellipses, all as a circle of one size: a column
-//           for each radius from side to side, a row for each up and down.
+//           for each radius from side to side, a row for each up and down. Below
+//           those are wide outlines around circles, all at one size, with a
+//           cell for each radius and width.
 
 precision highp float;
 
@@ -24,6 +26,8 @@ const float kDiscsEnd = 3920.0;
 const float kRingCell = 136.0;
 const float kThinnestRing = 60.0;
 const float kOvalCell = 200.0;
+const float kOvalsEnd = 45056.0;
+const float kBandCell = 164.0;
 
 float covered(float distance_inside) {
   return clamp(distance_inside + 0.5, 0.0, 1.0);
@@ -59,6 +63,18 @@ float oval_coverage(vec2 coords) {
   return covered(0.5 * (1.0 - dot(place, place)) / steepness);
 }
 
+// A wide outline around a circle: the place in that circle, and in the cell its
+// radius and how much of that the hole takes.
+float band_coverage(vec2 coords) {
+  vec2 cell = floor(coords / kBandCell);
+  float away = length(coords - (cell + 0.5) * kBandCell) / 64.0;
+  vec2 coarse = floor(cell / vec2(64.0, 32.0));
+  vec2 fine = cell - coarse * vec2(64.0, 32.0);
+  float hole = (fine.x + 64.0 * fine.y) / 2048.0;
+  float radius = exp2((coarse.x + 6.0 * (13.0 - coarse.y)) / 16.0 + 1.0);
+  return covered((1.0 - away) * radius) - covered((hole - away) * radius);
+}
+
 float shape_coverage(vec2 coords) {
   float coverage;
   if (coords.y < 0.0) {
@@ -66,10 +82,13 @@ float shape_coverage(vec2 coords) {
   } else if (coords.y < kDiscsEnd) {
     coverage = disc_coverage(coords);
   } else {
-    if (coords.x < 0.0) {
-      coverage = oval_coverage(vec2(-coords.x, coords.y - kDiscsEnd));
+    coords.y -= kDiscsEnd;
+    if (coords.x >= 0.0) {
+      coverage = ring_coverage(coords);
+    } else if (coords.y < kOvalsEnd) {
+      coverage = oval_coverage(vec2(-coords.x, coords.y));
     } else {
-      coverage = ring_coverage(coords - vec2(0.0, kDiscsEnd));
+      coverage = band_coverage(vec2(-coords.x, coords.y - kOvalsEnd));
     }
   }
   return coverage;

@@ -823,6 +823,13 @@ void main() {
         false,
         outline(widths[i % 5])..strokeCap = StrokeCap.values[i % 3],
       ),
+      'pieces of a circle': (mesh, i, x, y) => mesh.addArc(
+        Rect.fromCircle(center: Offset(x, y), radius: 11 + i * 0.03),
+        i * 0.3,
+        (i.isEven ? 1 : -1) * (0.5 + i * 0.09),
+        false,
+        outline(widths[i % 5])..strokeCap = StrokeCap.round,
+      ),
       'stars': (mesh, i, x, y) =>
           mesh.addPolygon(_corners(10, i * 0.3, x, y, depth: 0.6), fill),
       'outlined stars': (mesh, i, x, y) => mesh.addPolygon(
