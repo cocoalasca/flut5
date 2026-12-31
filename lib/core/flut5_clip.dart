@@ -167,7 +167,10 @@ mixin Flut5Clip on Flut5Transform {
     bool invert = false,
     bool antiAlias = true,
   }) {
-    final rect = Rect.fromLTWH(x, y, w, h);
+    // A negative width or height goes the other way. The sides are sorted here,
+    // as not everything that clips does so: with `--wasm` a canvas draws nothing
+    // in a sharp rect with a negative side.
+    final rect = Rect.fromPoints(Offset(x, y), Offset(x + w, y + h));
     if (radius != null && radius > 0) {
       renderQueue.enqueue(
         ClipRenderItem.rounded(

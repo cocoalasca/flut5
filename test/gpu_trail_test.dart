@@ -169,6 +169,9 @@ class _FlutterSurface({
 class _TrailSketch({
   final int? imagesFrom,
   final int? clipAt,
+
+  /// Whether every frame has panels that cut off what is drawn in them.
+  final bool hasPanels = false,
   final int? opaqueAt,
 
   /// By default as many as it takes for a mesh without a surface as well.
@@ -228,13 +231,46 @@ class _TrailSketch({
     if (step >= (imagesFrom ?? 1000)) {
       image(pictures[step % 2], 20.0 + 9 * step, 50);
     }
+    if (hasPanels) _drawPanels(step);
     if (step == clipAt) {
       push();
-      clipRect(30, 20, 60, 50);
+      clipPath([
+        const Offset(30, 20),
+        const Offset(90, 20),
+        const Offset(60, 70),
+      ]);
       fill(const Color(0xFFFF2020));
       rect(20, 10, 60, 50);
       pop();
     }
+  }
+
+  /// Upright rects on whole pixels, which look the same however they are drawn.
+  void _drawPanels(int step) {
+    noStroke();
+    push();
+    translate(20, 10);
+    clipRect(0, 0, 50, 40, radius: 9);
+    fill(const Color(0xA0204060));
+    rect(-10, -10, 80, 80);
+    fill(const Color(0xFFFFD040));
+    rect(-10.0 + 6 * step, 20, 30, 40);
+    pop();
+    push();
+    clipRect(84, 20, 60, 50);
+    fill(const Color(0xFF2050A0));
+    rect(80, 10, 70, 70);
+    push();
+    clipRect(94, 0, 90, 40);
+    blendMode(SCREEN);
+    fill(const Color(0xC0A03010));
+    rect(80, 10.0 + 4 * step, 70, 20);
+    pop();
+    fill(const Color(0xFF60FF60));
+    rect(130, 60, 40, 40);
+    pop();
+    fill(const Color(0xFFFFFFFF));
+    rect(150, 90, 10, 10);
   }
 }
 
@@ -449,6 +485,17 @@ void main() {
       testWidgets('when a frame has something else in it', (tester) async {
         final surface = await expectSame(tester, () => _TrailSketch(clipAt: 4));
         expect(surface.frameCount, inInclusiveRange(3, 4));
+      });
+
+      testWidgets('with panels that cut off what is in them', (tester) async {
+        final surface = await expectSame(
+          tester,
+          () => _TrailSketch(
+            hasPanels: true,
+            setupColor: const Color(0xFF402010),
+          ),
+        );
+        expect(surface.frameCount, greaterThan(5));
       });
 
       testWidgets('when a frame covers the trail', (tester) async {

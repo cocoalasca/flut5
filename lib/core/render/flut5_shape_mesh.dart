@@ -80,6 +80,16 @@ class Flut5ShapeMesh({
 
   bool get isEmpty => _vertexCount == 0 && _partCount == 1;
 
+  /// What the shapes added from now on are cut off at, in a whole frame.
+  RRect? get clip => _clip;
+  RRect? _clip;
+  set clip(RRect? value) {
+    assert(_isFrame);
+    if (value == _clip) return;
+    _clip = value;
+    _openPart(_part.mode, isLight: _part.isLight);
+  }
+
   /// How many of its shapes have edges that come out a little different in
   /// canvas calls. Rects aren't among them, nor are images and text.
   int _ownEdges = 0;
@@ -111,6 +121,7 @@ class Flut5ShapeMesh({
     _vertexCount = 0;
     _spriteCount = 0;
     _partCount = 1;
+    _clip = null;
     _parts[0].start(0, BlendMode.srcOver);
   }
 
@@ -1732,7 +1743,8 @@ class Flut5ShapeMesh({
 
   Flut5MeshPart _openPart(BlendMode mode, {bool isLight = false}) {
     if (_partCount == _parts.length) _parts.add(Flut5MeshPart());
-    return _parts[_partCount++]..start(_vertexCount, mode, isLight: isLight);
+    return _parts[_partCount++]
+      ..start(_vertexCount, mode, isLight: isLight, clip: _clip);
   }
 
   // ── Whole frames ──────────────────────────────────────────────────────
@@ -1742,7 +1754,7 @@ class Flut5ShapeMesh({
     assert(_isFrame);
     _openPart(BlendMode.srcOver)
       ..fill = color
-      ..replaces = replaces;
+      ..replaces = replaces && _clip == null;
   }
 
   /// The parts in the order they are drawn, some of which may be empty.
@@ -1905,43 +1917,52 @@ class Flut5ShapeMesh({
   /// Draws everything in the mesh on [canvas].
   void drawParts(Canvas canvas) {
     for (var i = 0; i < _partCount; i++) {
-      final part = _parts[i];
-      if (part.fill case final color?) {
-        canvas.drawColor(
-          color,
-          part.replaces ? BlendMode.src : BlendMode.srcOver,
-        );
+      final clip = _parts[i].clip;
+      if (clip == null) {
+        _drawPart(canvas, i);
         continue;
       }
-      if (part.spriteCount > 0) {
-        _drawRun(canvas, part);
-        continue;
-      }
-      final vertexEnd = part.firstVertex + vertexCountOf(i);
-      if (vertexEnd == part.firstVertex) continue;
-      final vertices = Vertices.raw(
-        VertexMode.triangleStrip,
-        Float32List.sublistView(
-          _positions,
-          2 * part.firstVertex,
-          2 * vertexEnd,
-        ),
-        textureCoordinates: Float32List.sublistView(
-          _coordinates,
-          2 * part.firstVertex,
-          2 * vertexEnd,
-        ),
-        colors: Int32List.sublistView(_colors, part.firstVertex, vertexEnd),
-      );
-      canvas.drawVertices(
-        vertices,
-        BlendMode.modulate,
-        part.isLight
-            ? Flut5MeshPaints.ofLight
-            : (_paints.of(part.images)..blendMode = part.mode),
-      );
-      vertices.dispose();
+      canvas
+        ..save()
+        ..clipRRect(clip);
+      _drawPart(canvas, i);
+      canvas.restore();
     }
+  }
+
+  void _drawPart(Canvas canvas, int index) {
+    final part = _parts[index];
+    if (part.fill case final color?) {
+      canvas.drawColor(
+        color,
+        part.replaces ? BlendMode.src : BlendMode.srcOver,
+      );
+      return;
+    }
+    if (part.spriteCount > 0) {
+      _drawRun(canvas, part);
+      return;
+    }
+    final vertexEnd = part.firstVertex + vertexCountOf(index);
+    if (vertexEnd == part.firstVertex) return;
+    final vertices = Vertices.raw(
+      VertexMode.triangleStrip,
+      Float32List.sublistView(_positions, 2 * part.firstVertex, 2 * vertexEnd),
+      textureCoordinates: Float32List.sublistView(
+        _coordinates,
+        2 * part.firstVertex,
+        2 * vertexEnd,
+      ),
+      colors: Int32List.sublistView(_colors, part.firstVertex, vertexEnd),
+    );
+    canvas.drawVertices(
+      vertices,
+      BlendMode.modulate,
+      part.isLight
+          ? Flut5MeshPaints.ofLight
+          : (_paints.of(part.images)..blendMode = part.mode),
+    );
+    vertices.dispose();
   }
 
   void noteFrameEnded() => _paints.noteFrameEnded();
@@ -1991,6 +2012,9 @@ class Flut5MeshPart() {
   Color? fill;
   bool replaces = false;
 
+  /// What it is cut off at, on the canvas. All corners are equally round.
+  RRect? clip;
+
   /// A run of sprites, if there are any, and where it goes: their x axis points
   /// along the first two numbers of [axes], their y axis along the next two,
   /// and the last two are the origin.
@@ -2009,7 +2033,8 @@ class Flut5MeshPart() {
   /// Whether it takes no corners.
   bool get isClosed => fill != null || spriteCount > 0;
 
-  void start(int vertex, BlendMode mode, {bool isLight = false}) {
+  void start(int vertex, BlendMode mode, {bool isLight = false, RRect? clip}) {
+    this.clip = clip;
     firstVertex = vertex;
     this.mode = mode;
     this.isLight = isLight;

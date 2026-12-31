@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show Canvas, PictureRecorder;
+import 'dart:ui' show Canvas, PictureRecorder, RRect, Radius, Rect;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -11,6 +11,7 @@ import 'flut5_render_item.dart';
 import 'flut5_scope_passes.dart';
 import 'flut5_shape_mesh.dart';
 import 'items/flut5_background_render_item.dart';
+import 'items/flut5_clip_render_item.dart';
 import 'items/flut5_scope_marker_render_item.dart';
 import 'items/flut5_transform_render_item.dart';
 
@@ -314,10 +315,16 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
 
   bool _collectAll(List<Flut5RenderItem> items) {
     var isPlaced = false;
+    _savedClips.clear();
     for (final item in items) {
       if (item is TransformRenderItem) {
         _follow(item);
+        _followClip(item);
         isPlaced = false;
+      } else if (item is ClipRenderItem) {
+        final clip = _clipWithin(_mesh.clip, item);
+        if (clip == null) return false;
+        _mesh.clip = clip;
       } else if (item is BackgroundRenderItem) {
         final color = item.color;
         if (color == null) return false;
@@ -331,6 +338,45 @@ class Flut5MeshReplay([Flut5ScopePasses? passes]) {
       }
     }
     return true;
+  }
+
+  /// The clips that `push()` saved, in a frame that is collected.
+  final List<RRect?> _savedClips = [];
+
+  void _followClip(TransformRenderItem item) {
+    if (item.type == TransformType.push) {
+      _savedClips.add(_mesh.clip);
+    } else if (item.type == TransformType.pop && _savedClips.isNotEmpty) {
+      _mesh.clip = _savedClips.removeLast();
+    }
+  }
+
+  /// What [item] leaves of [outer], on the canvas, or `null` if that isn't an
+  /// upright rect whose corners are equally round.
+  RRect? _clipWithin(RRect? outer, ClipRenderItem item) {
+    final area = item.keepsWithin, place = _now;
+    final scale = place.xx;
+    final isUpright =
+        scale > 0 && place.yy == scale && place.xy == 0 && place.yx == 0;
+    if (area == null || !item.antiAlias || !isUpright || !area.isFinite) {
+      return null;
+    }
+    final radius = Radius.circular(area.tlRadiusX);
+    if (area != RRect.fromRectAndRadius(area.outerRect, radius)) return null;
+    final rect = Rect.fromLTRB(
+      area.left * scale + place.dx,
+      area.top * scale + place.dy,
+      area.right * scale + place.dx,
+      area.bottom * scale + place.dy,
+    );
+    if (outer == null) return RRect.fromRectAndRadius(rect, radius * scale);
+    // Two with sharp corners leave another one.
+    if (radius != Radius.zero || outer.tlRadius != Radius.zero) return null;
+    final shared = outer.outerRect.intersect(rect);
+    return RRect.fromRectAndRadius(
+      shared.width > 0 && shared.height > 0 ? shared : Rect.zero,
+      Radius.zero,
+    );
   }
 
   /// Draws the items from [start] on for as long as the mesh can take them, or

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:ui_web' as ui_web;
@@ -416,7 +417,7 @@ class _WebGlSurface._(
     for (var i = 0; i < frame.partCount; i++) {
       final part = frame.partAt(i);
       if (part.fill case final color?) {
-        _drawFill(color, replaces: part.replaces);
+        _drawFill(color, part.clip, size, replaces: part.replaces);
         continue;
       }
       if (part.spriteCount > 0) {
@@ -451,6 +452,7 @@ class _WebGlSurface._(
     while (last + 1 < frame.partCount) {
       final next = frame.partAt(last + 1);
       if (next.isClosed ||
+          next.clip != frame.partAt(last).clip ||
           next.isLight ||
           !next.images.startsWith(frame.partAt(last).images)) {
         break;
@@ -478,7 +480,35 @@ class _WebGlSurface._(
 
   static const int _mostImages = 12;
 
-  void _drawFill(ui.Color color, {required bool replaces}) {
+  /// Has the program that is in use, [program], cut off what it draws at [clip],
+  /// on a surface that is [size] in logical pixels.
+  void _clipTo(_Program program, ui.RRect? clip, ui.Size size) {
+    final radius = program.placeOf('u_clip_radius');
+    if (clip == null) {
+      _gl.uniform1f(radius, -1);
+      return;
+    }
+    final toX = _width / size.width, toY = _height / size.height;
+    _gl
+      ..uniform4f(
+        program.placeOf('u_clip'),
+        clip.center.dx * toX,
+        clip.center.dy * toY,
+        clip.width / 2 * toX,
+        clip.height / 2 * toY,
+      )
+      ..uniform1f(
+        radius,
+        math.min(clip.tlRadiusX, clip.shortestSide / 2) * toX,
+      );
+  }
+
+  void _drawFill(
+    ui.Color color,
+    ui.RRect? clip,
+    ui.Size size, {
+    required bool replaces,
+  }) {
     final alpha = color.a;
     final red = color.r * alpha, green = color.g * alpha;
     final blue = color.b * alpha;
@@ -490,6 +520,7 @@ class _WebGlSurface._(
     }
     _blend(ui.BlendMode.srcOver);
     _fill.use();
+    _clipTo(_fill, clip, size);
     _gl
       ..uniform4f(_fill.placeOf('u_color'), red, green, blue, alpha)
       ..bindVertexArray(_noCorners)
@@ -518,11 +549,12 @@ class _WebGlSurface._(
     // Made when first used, which binds something else.
     final corners = isMixed ? _mixedCorners : _corners;
     program.use();
+    _clipTo(program, part.clip, size);
     _gl
       ..uniform2f(program.placeOf('u_size'), size.width, size.height)
       ..bindVertexArray(corners)
       ..drawArrays(_Gl.TRIANGLE_STRIP, first, count);
-    if (!isMixed) _clampAfter(part.mode);
+    if (!isMixed) _clampAfter(part.mode, size);
   }
 
   void _drawRun(Flut5MeshPart part, ui.Size size) {
@@ -535,6 +567,7 @@ class _WebGlSurface._(
     _rects.feed(1, numbers: 4, first: first);
     _tints.feedColors(2, first: first);
     _run.use();
+    _clipTo(_run, part.clip, size);
     _gl
       ..uniform2f(_run.placeOf('u_size'), size.width, size.height)
       ..uniform2f(_run.placeOf('u_origin'), dx, dy)
@@ -544,7 +577,7 @@ class _WebGlSurface._(
         Float32List.fromList([xx, yx, xy, yy]).toJS,
       )
       ..drawArraysInstanced(_Gl.TRIANGLE_STRIP, 0, 4, part.spriteCount);
-    _clampAfter(part.mode);
+    _clampAfter(part.mode, size);
   }
 
   void _blend(ui.BlendMode mode, {bool isLight = false}) => switch (mode) {
@@ -567,9 +600,10 @@ class _WebGlSurface._(
 
   /// Colours that were added up end at white on a canvas, but go on in a
   /// texture of floats. They would take longer to fade then.
-  void _clampAfter(ui.BlendMode mode) {
+  void _clampAfter(ui.BlendMode mode, ui.Size size) {
     if (_format.endsAtWhite || mode != ui.BlendMode.plus) return;
     _fill.use();
+    _clipTo(_fill, null, size);
     _gl
       ..blendEquation(_Gl.MIN)
       ..uniform4f(_fill.placeOf('u_color'), 1, 1, 1, 1)

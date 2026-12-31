@@ -23,11 +23,10 @@ void main() {
 ''';
 
   /// One colour, premultiplied.
-  static const String fill = '''$_header
+  static final String fill = '''${_start(isMixed: false)}
 uniform vec4 u_color;
-out vec4 frag_color;
 void main() {
-  frag_color = u_color;
+  show(u_color);
 }
 ''';
 
@@ -97,17 +96,35 @@ void main() {
     BlendMode.multiply,
   ];
 
-  /// How the pixels of a program start, whose `show` gives one its colour. For
-  /// [mixedCorners] it [isMixed].
+  /// How the pixels of a program start whose `show` gives one its colour, as far
+  /// as the clip leaves it. For [mixedCorners] it [isMixed].
   static String _start({required bool isMixed}) => isMixed
       ? '$_version#extension GL_EXT_blend_func_extended : require\n'
-            '$_precision$_mixedOutput'
-      : '$_header$_plainOutput';
+            '$_precision$_clip$_mixedOutput'
+      : '$_header$_clip$_plainOutput';
+
+  /// The clip is an upright rect: its middle and half its size, in pixels, and
+  /// how round its corners are, or less than 0 if there is no clip. A pixel on
+  /// the edge takes as much of the colour as is covered.
+  static const String _clip = '''
+uniform vec4 u_clip;
+uniform float u_clip_radius;
+float clip_coverage() {
+  if (u_clip_radius < 0.0) return 1.0;
+  vec2 inside = u_clip.zw - abs(gl_FragCoord.xy - u_clip.xy);
+  float radius = u_clip_radius;
+  if (radius > 0.0 && inside.x < radius && inside.y < radius) {
+    inside = vec2(radius - length(radius - inside), 1.0);
+  }
+  vec2 covered = clamp(inside + 0.5, 0.0, 1.0);
+  return covered.x * covered.y;
+}
+''';
 
   static const String _plainOutput = '''
 out vec4 frag_color;
 void show(vec4 color) {
-  frag_color = color;
+  frag_color = color * clip_coverage();
 }
 ''';
 
@@ -120,6 +137,7 @@ in vec3 v_mode;
 layout(location = 0, index = 0) out vec4 frag_color;
 layout(location = 0, index = 1) out vec4 frag_taken;
 void show(vec4 color) {
+  color *= clip_coverage();
   frag_color = color * v_mode.x;
   frag_taken = color.a * v_mode.y + color * v_mode.z;
 }
@@ -198,13 +216,12 @@ void main() {
 }
 ''';
 
-  static const String runPixels = '''$_header
+  static final String runPixels = '''${_start(isMixed: false)}
 in vec2 v_place;
 in vec4 v_color;
 uniform sampler2D u_image;
-out vec4 frag_color;
 void main() {
-  frag_color = v_color * texture(u_image, v_place);
+  show(v_color * texture(u_image, v_place));
 }
 ''';
 }
