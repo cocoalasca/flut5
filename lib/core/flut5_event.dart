@@ -578,7 +578,10 @@ final class Flut5Event({
     if (character != null && character.isNotEmpty) return character;
     final label = event.logicalKey.keyLabel;
     if (label.isNotEmpty) return label;
-    return event.logicalKey.debugName ?? '';
+    // The words of Flutter's own debugName, which is empty in release builds:
+    // a sketch that looks for this key has to find it there, too.
+    final id = event.logicalKey.keyId.toRadixString(16).padLeft(11, '0');
+    return 'Key with ID 0x$id';
   }
 
   int _keyCodeFor(LogicalKeyboardKey logicalKey, String key) {

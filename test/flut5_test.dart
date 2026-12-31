@@ -2478,6 +2478,24 @@ void main() {
       events.dispose();
     });
 
+    test('a key without a character or a label is named by its ID', () async {
+      final events = Flut5Event();
+      final pressedFuture = events.keyPressedStream.first;
+
+      events.addKeyEvent(
+        const KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey(0x00070fff),
+          logicalKey: LogicalKeyboardKey(0x00100012345),
+          timeStamp: Duration.zero,
+        ),
+      );
+
+      // Written out, since Flutter only knows such a name in debug builds.
+      expect((await pressedFuture).key, 'Key with ID 0x00100012345');
+
+      events.dispose();
+    });
+
     test('non-printable keys do not emit typed events', () async {
       final events = Flut5Event();
       var typed = false;
