@@ -7,9 +7,16 @@ import 'package:material_ui/material_ui.dart';
 
 import 'calculation_scenarios.dart';
 import 'combined_scenarios.dart';
+import 'engine_scenarios.dart';
 import 'feature_scenarios.dart';
 import 'fidelity_scenarios.dart';
+import 'figure_scenarios.dart';
+import 'filter_scenarios.dart';
+import 'physics_scenarios.dart';
 import 'procedural_assets.dart';
+import 'surface_scenarios.dart';
+import 'text_scenarios.dart';
+import 'trail_scenarios.dart';
 import 'workload_scenarios.dart';
 
 /// Descriptor for one deterministic benchmark scenario.
@@ -218,9 +225,16 @@ final List<BenchScenarioSpec> benchScenarioCatalog = [
 BenchScenarioSpec? findBenchScenario(String id) {
   final catalog = benchScenarioCatalog
       .followedBy(featureScenarioCatalog)
+      .followedBy(filterScenarioCatalog)
       .followedBy(workloadScenarioCatalog)
+      .followedBy(textScenarioCatalog)
       .followedBy(combinedScenarioCatalog)
       .followedBy(calculationScenarioCatalog)
+      .followedBy(engineScenarioCatalog)
+      .followedBy(figureScenarioCatalog)
+      .followedBy(surfaceScenarioCatalog)
+      .followedBy(physicsScenarioCatalog)
+      .followedBy(trailScenarioCatalog)
       .followedBy(fidelityScenarioCatalog);
   for (final spec in catalog) {
     if (spec.id == id) return spec;

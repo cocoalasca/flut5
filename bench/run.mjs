@@ -62,6 +62,12 @@ const FEATURE_SCENARIOS = [
   'neon_tubes_640',
   'neon_signs_240',
   'neon_turned_300',
+  'dither_planets_24',
+  'pixel_noodles_24',
+  'neon_curves_30',
+  'glow_pulse_400',
+  'glow_lines_48',
+  'glow_outlines_60',
 ];
 
 // Sketches as they are commonly written: lines, points, recursion, polylines,
@@ -80,6 +86,15 @@ const WORKLOAD_SCENARIOS = [
   'tile_map_2560',
   'many_images_2000',
   'photo_wall_120',
+];
+
+// Text that grows and shrinks, fades, is measured, blended or has a gradient.
+const TEXT_SCENARIOS = [
+  'pulsing_words_300',
+  'rising_words_200',
+  'measured_labels_400',
+  'blended_words_300',
+  'gradient_words_100',
 ];
 
 // Sketches that draw each of their things whole before the next one, so that
@@ -104,6 +119,65 @@ const CALCULATION_SCENARIOS = [
   'flock_300',
   'ray_lights_5',
   'letter_contours_120',
+  'metaballs_24',
+  'text_pulse',
+  'flock_steering_300',
+  'quadtree_net_1500',
+];
+
+// What sketches do with the state of the engine: blend modes, mirrored and
+// stretched figures, next to nothing at all.
+const ENGINE_SCENARIOS = [
+  'glow_cores_2000',
+  'mirrored_walkers_800',
+  'squash_balls_1500',
+  'falling_leaves_2000',
+  'one_circle',
+];
+
+// Shapes of many corners: ridges, terrains, arcs, and figures that come back.
+const FIGURE_SCENARIOS = [
+  'ridge_lines_60',
+  'turning_figures_1200',
+  'motion_paths_300',
+  'terrain_strips_5000',
+  'terrain_quads_3000',
+  'arc_gauges_600',
+  'gears_400',
+];
+
+// Sprite sheets, flipped and turned images, clips and long lists.
+const SURFACE_SCENARIOS = [
+  'sheet_heroes_800',
+  'sheet_heroes_trail',
+  'sheet_heroes_unflipped',
+  'file_heroes_unflipped',
+  'sheet_spins_1500',
+  'file_spins_1500',
+  'round_portraits_240',
+  'long_list_800',
+  'fresh_gradients_400',
+];
+
+// Piles, fountains, soft bodies and stacked boxes.
+const PHYSICS_SCENARIOS = [
+  'physics_pile_1500',
+  'physics_fountain_1500',
+  'physics_soft_40',
+  'physics_boxes_240',
+];
+
+// Sketches with a trail and one thing in it that WebGL has trouble with.
+const TRAIL_SCENARIOS = [
+  'trail_guest_none',
+  'trail_guest_gradients',
+  'trail_guest_difference',
+  'trail_guest_clip',
+  'trail_guest_container',
+  'trail_guest_blur',
+  'trail_guest_neon',
+  'trail_guest_pixels',
+  'trail_guest_add',
 ];
 
 // Seeded random sketches, only ever compared pixel by pixel.
@@ -116,6 +190,8 @@ const FIDELITY_SCENARIOS = [
   'trail_ghosts',
   ...['shapes', 'text', 'images', 'everything', 'containers']
     .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`)),
+  'slow_glows_12',
+  'slow_sprites_180',
 ];
 
 function parseArgs(argv) {
@@ -919,7 +995,11 @@ function medianRun(runs) {
 
 function scenariosFor(opts) {
   if (opts.scenarios) return opts.scenarios;
-  const scenes = [...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS, ...COMBINED_SCENARIOS, ...CALCULATION_SCENARIOS];
+  const scenes = [
+    ...ALL_SCENARIOS, ...FEATURE_SCENARIOS, ...WORKLOAD_SCENARIOS, ...TEXT_SCENARIOS, ...COMBINED_SCENARIOS,
+    ...CALCULATION_SCENARIOS, ...ENGINE_SCENARIOS, ...FIGURE_SCENARIOS, ...SURFACE_SCENARIOS, ...PHYSICS_SCENARIOS,
+    ...TRAIL_SCENARIOS,
+  ];
   const comparesPixels = opts.action === 'reference' || opts.action === 'diff';
   return comparesPixels ? [...scenes, ...FIDELITY_SCENARIOS] : scenes;
 }

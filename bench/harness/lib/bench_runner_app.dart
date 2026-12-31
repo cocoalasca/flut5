@@ -57,6 +57,10 @@ class BenchConfig({
   /// to work out by itself.
   required final double busyMs,
 
+  /// How far the canvas is moved to the right, in logical pixels, as in a page
+  /// that centres it.
+  required final double offset,
+
   /// Frame rate to hold a benchmark at, or `0` to let it run as fast as it can.
   required final double frameRateCap,
 }) {
@@ -105,6 +109,7 @@ class BenchConfig({
       glyphShift: readInt('glyphShift', 0),
       oneIn: readInt('oneIn', 1),
       busyMs: readDouble('busy', 0),
+      offset: readDouble('offset', 0),
       frameRateCap: readDouble('cap', 0),
     );
   }
@@ -262,12 +267,19 @@ class _BenchRunnerAppState() extends State<BenchRunnerApp> {
         backgroundColor: Colors.transparent,
         body: isRef
             ? Center(
-                child: SizedBox.fromSize(
-                  size: _activeSketch.spec.referenceSize,
-                  child: canvas,
+                child: Padding(
+                  // Twice, as half of it goes to the other side.
+                  padding: EdgeInsets.only(left: 2 * widget.config.offset),
+                  child: SizedBox.fromSize(
+                    size: _activeSketch.spec.referenceSize,
+                    child: canvas,
+                  ),
                 ),
               )
-            : SizedBox.expand(child: canvas),
+            : Padding(
+                padding: EdgeInsets.only(left: widget.config.offset),
+                child: SizedBox.expand(child: canvas),
+              ),
       ),
     );
   }
@@ -426,7 +438,8 @@ class _BenchHostSketch({
       final origin = box.localToGlobal(Offset.zero);
       // ignore: avoid_print
       print(
-        'BENCH_CDP_SCREENSHOT:$name:${origin.dx}:${origin.dy}:'
+        // From a whole pixel on, or the browser scales the picture.
+        'BENCH_CDP_SCREENSHOT:$name:${origin.dx.floor()}:${origin.dy.floor()}:'
         '${box.size.width}:${box.size.height}',
       );
       await Future<void>.delayed(const Duration(milliseconds: 600));
