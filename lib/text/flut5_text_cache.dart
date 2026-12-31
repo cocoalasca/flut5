@@ -24,6 +24,7 @@ import '../core/render/flut5_skia_cache.dart';
 part 'flut5_glyph_atlas.dart';
 part 'flut5_glyph_blitter.dart';
 part 'flut5_glyph_font.dart';
+part 'flut5_letter_table.dart';
 part 'flut5_sized_text.dart';
 part 'flut5_text_dynamic_entry.dart';
 
@@ -48,8 +49,11 @@ class Flut5TextLine._(
   final bool hasChars,
   final Int32List? _spacingIndices,
   final int _spacingGaps,
-  final List<_MeasuredToken>? _sourceTokens,
-) {
+  final List<_MeasuredToken>? _sourceTokens, [
+
+  /// The whole line, if it is only ASCII.
+  final String? _asciiText,
+]) {
   // Source character positions include whitespace, unlike the drawable
   // glyph list. They let unwrapped text apply spacing without retaining a
   // different layout for every animation value.
@@ -67,7 +71,8 @@ class Flut5TextLine._(
 
   /// Which glyphs are emoji with colours of their own, which a fill must
   /// leave alone. `null` when none is.
-  final List<bool>? _colorEmoji = _glyphs.any(flut5HasColorEmoji)
+  final List<bool>? _colorEmoji =
+      _asciiText == null && _glyphs.any(flut5HasColorEmoji)
       ? [for (final glyph in _glyphs) flut5HasColorEmoji(glyph)]
       : null;
 
@@ -101,7 +106,7 @@ class Flut5TextLine._(
 
   String _readSourceText() {
     final tokens = _sourceTokens;
-    if (tokens == null) return glyphs.join();
+    if (tokens == null) return _asciiText ?? glyphs.join();
     final text = StringBuffer();
     for (final token in tokens) {
       text.writeAll(token.chars);
@@ -674,6 +679,11 @@ class Flut5TextCache._() {
   /// How many lines are kept to be drawn without glyph rasters.
   @visibleForTesting
   int get debugSizedLineCount => _sizedLines.length;
+
+  /// Whether new texts in [font] are put together from a table of its letters.
+  @visibleForTesting
+  static bool debugHasLetterTable(Flut5GlyphFont font) =>
+      (font._typeface._referenceFor('', font.size) ?? font)._letters != null;
 
   int _maxCacheSize = 1024;
 
@@ -1857,6 +1867,19 @@ class Flut5TextCache._() {
     return width;
   }
 
+  /// The width of [text] on a line of its own, as a sketch asks for it.
+  ///
+  /// A sketch that measures a value to put a box behind it often has a new one
+  /// in every frame. Its letters are known by then, as it draws the value too. So
+  /// their widths are added up, which is quick enough not to keep the result.
+  double lineWidthOf(Flut5GlyphFont font, String text) {
+    if (font._widthOf(text) == null) {
+      final width = _LetterTable.of(font, text)?.widthOf(font, text);
+      if (width != null) return width;
+    }
+    return widthOf(font, text);
+  }
+
   double? _rasterizedWidthOf(Flut5GlyphFont font, String text) {
     _lookupKey._set(
       text,
@@ -2297,6 +2320,10 @@ class Flut5TextCache._() {
     return _TokenizedText(segments, hasLigatures: foundLigature);
   }
 
+  /// How much a letter's width may differ next to another one before the two
+  /// are taken for one glyph.
+  static const double _joinTolerance = 0.02;
+
   /// [chars] with the runs the font shapes into one glyph, like an "fi"
   /// ligature or a combining diacritic, merged into one entry — they have to be
   /// rasterized together. When [allowLigatures] is `false`, optional `'liga'`
@@ -2312,7 +2339,7 @@ class Flut5TextCache._() {
     bool allowLigatures,
   ) {
     if (chars.length < 2) return (glyphs: chars, hasLigatures: false);
-    const widthTolerance = 0.02;
+    const widthTolerance = _joinTolerance;
     List<bool>? joinsNext;
     for (var i = 0; i + 1 < chars.length; i++) {
       final metrics = _pairMetrics(
@@ -2388,6 +2415,10 @@ class Flut5TextCache._() {
   /// the start of wrapped lines.
   Flut5TextLayout _computeLayout(_LayoutKey key) {
     final (:font, :text, :spacing, :maxWidth, :joinsLigatures) = key;
+    if (_isAsWritten(key) && joinsLigatures) {
+      final line = _LetterTable.of(font, text)?.lineOf(font, text);
+      if (line != null) return Flut5TextLayout([line]);
+    }
     // As written there is only one layout of it, so nobody asks for its tokens
     // again.
     final tokenized = _isAsWritten(key)

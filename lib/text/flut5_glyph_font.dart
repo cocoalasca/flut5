@@ -62,6 +62,10 @@ final class Flut5GlyphFont._(
     textDirection: TextDirection.ltr,
   );
 
+  /// What new texts in this font are put together from.
+  _LetterTable? _letters;
+  int _textsLaidOut = 0;
+
   /// The filled raster last used for each character and subpixel phase.
   List<Flut5CachedText?>? _characterRasters;
   int _rastersAskedFor = 0;
@@ -197,6 +201,7 @@ final class Flut5GlyphFont._(
     _widths = null;
     _pairs = null;
     _lineHeight = null;
+    _letters = null;
   }
 }
 

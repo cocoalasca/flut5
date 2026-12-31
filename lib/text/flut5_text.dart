@@ -1316,7 +1316,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     final font = _font;
 
     if (!content.contains('\n')) {
-      double w = _textCache.widthOf(font, content);
+      double w = _textCache.lineWidthOf(font, content);
       if (spacing != 0.0) {
         final n = content.runes.length;
         if (n > 1) w += spacing * (n - 1);
@@ -1327,7 +1327,7 @@ mixin Flut5Text on Flut5Fill, Flut5Stroke {
     double maxWidth = 0;
     for (final line in content.split('\n')) {
       if (line.isEmpty) continue;
-      double w = _textCache.widthOf(font, line);
+      double w = _textCache.lineWidthOf(font, line);
       if (spacing != 0.0) {
         final n = line.runes.length;
         if (n > 1) w += spacing * (n - 1);
