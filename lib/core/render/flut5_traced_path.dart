@@ -1236,4 +1236,11 @@ class Flut5TracedPath() implements Path {
   @override
   void extendWithPath(Path path, Offset offset, {Float64List? matrix4}) =>
       _untraced.extendWithPath(realOf(path), offset, matrix4: matrix4);
+
+  /// Lets the package compile with a later Flutter whose [Path] has more
+  /// members than the ones above. The library calls none of those. Whoever does
+  /// gets an error with the name of what is missing here, not a shape without
+  /// that step.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
