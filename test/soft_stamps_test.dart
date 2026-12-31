@@ -253,6 +253,53 @@ void main() {
     expect(hadStamp, isTrue);
   });
 
+  test('glows that breathe find their stamps again', () {
+    final sketch = _Sketch();
+    void draw(Flut5Engine e, int frame) {
+      for (var i = 0; i < 12; i++) {
+        final pulse = 10 + 6 * math.sin(frame * .07 + i * .5);
+        e
+          ..fill(Color(0xFF000000 | i * 0x102030))
+          ..shadow(0, 0, pulse, const Color(0xFFFF2000))
+          ..triangle(20, 16, 62, 10, 42, 60);
+      }
+    }
+
+    // It takes a few breaths until there is a stamp for every step.
+    for (var frame = 0; frame < 500; frame++) {
+      sketch.frame((e) => draw(e, frame)).dispose();
+    }
+    if (Flut5SoftFill.onImpeller) return;
+    final stamps = Flut5SoftStamps.debugCount;
+    var blurs = 0;
+    for (var frame = 500; frame < 600; frame++) {
+      final canvas = _BlurCounter();
+      sketch.drawOn(canvas, (e) => draw(e, frame));
+      blurs += canvas.blurs;
+    }
+    expect(blurs, 0);
+    expect(Flut5SoftStamps.debugCount, stamps);
+  });
+
+  test('a glow that grows slowly makes no larger steps than it may', () async {
+    final sketch = _Sketch();
+    Future<Uint8List> glow(int frame) => sketch.pixels(
+      (e) => e
+        ..fill(const Color(0xFFFFFFFF))
+        ..shadow(0, 0, 8 + frame * .04, const Color(0xFFFFFFFF))
+        ..triangle(40, 76, 82, 70, 62, 36),
+    );
+
+    var last = await glow(0), largest = 0;
+    for (var frame = 1; frame < 100; frame++) {
+      final next = await glow(frame);
+      largest = math.max(largest, _worst(last, next));
+      last = next;
+    }
+    // Of 255. Drawn by the engine alone it makes steps of 3.
+    expect(largest, isAsGoodAs(5));
+  });
+
   test('many alike share one within a frame, and it goes with them', () async {
     final sketch = _Sketch();
     void draw(Flut5Engine e, int frame) {

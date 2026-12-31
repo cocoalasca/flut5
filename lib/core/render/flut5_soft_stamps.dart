@@ -281,8 +281,9 @@ class _StampEntry() {
 ///
 /// Those that are nearly the same size share one, which is stretched to fit. So
 /// shapes that grow and shrink need no more than a few. The outline of each is
-/// where it belongs. Only its blur is up to 1.5 % too wide or too narrow, about
-/// one of 255 levels.
+/// where it belongs. Only its blur is up to 2.6 % too wide or too narrow. That is
+/// less than two of 255 levels at an edge, and up to 5 % of the light of a shape
+/// that is smaller than its blur.
 ///
 /// A shape that looks different in every frame is left to the engine.
 abstract final class Flut5SoftStamps() {
@@ -475,7 +476,7 @@ abstract final class Flut5SoftStamps() {
   /// A stamp one step from the one that is missing, with [look] stretched to fit
   /// it. A shape that grows slowly keeps the last one until the next is there:
   /// it would flicker if the engine drew it in between. The blur is off by up to
-  /// 3 % then, two of 255 levels.
+  /// 5 % then.
   static Flut5SoftStamp? _nearest(
     Flut5SoftLook look,
     double scale,
@@ -526,8 +527,11 @@ abstract final class Flut5SoftStamps() {
   /// Sizes that share a stamp are within 1 % of the one it was made for.
   static const double _sizesPerFold = 48;
 
-  /// The same for blurs: 0.5 %.
-  static const double _blursPerFold = 96;
+  /// The same for blurs: 1.6 %. The engines' own blurs grow in steps as large.
+  /// With finer ones, glows that breathe need so many stamps that they make new
+  /// sheets all the time: 400 of them took 20 ms a frame in place of 1.3, still
+  /// with 64 steps, and 5 with 48.
+  static const double _blursPerFold = 32;
 
   /// An image that lies between pixels is blurred by that, on average like this
   /// one, squared.
