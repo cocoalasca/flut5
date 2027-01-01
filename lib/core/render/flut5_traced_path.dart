@@ -216,6 +216,65 @@ class Flut5TracedPath() implements Path {
     );
   }
 
+  // ── As a figure ───────────────────────────────────────────────────────
+
+  /// Figures with more numbers than this take too long to compare.
+  static const int _mostFigureNumbers = 256;
+
+  /// How many numbers a [_group] has before those of its steps.
+  static const int _groupNumbers = 6;
+
+  /// Whether it is a single figure: numbers that may come back, and how all of
+  /// that is scaled, turned and moved.
+  bool get isFigure {
+    if (!_isTraceable || _stepCount == 0) return false;
+    if (_numberCount > _mostFigureNumbers) return false;
+    return !_isPlaced || 1 + _numbers[4].toInt() == _stepCount;
+  }
+
+  bool get _isPlaced => _steps[0] == _group;
+  int get _figureStep => _isPlaced ? 1 : 0;
+  int get _figureNumber => _isPlaced ? _groupNumbers : 0;
+
+  /// Where the x axis of the figure points, and where its origin is.
+  double get figureA => _isPlaced ? _numbers[0] : 1;
+  double get figureB => _isPlaced ? _numbers[1] : 0;
+  double get figureX => _isPlaced ? _numbers[2] : 0;
+  double get figureY => _isPlaced ? _numbers[3] : 0;
+
+  /// Its steps and their numbers in its own coordinates, for [hasFigure].
+  Uint8List get figureSteps => _steps.sublist(_figureStep, _stepCount);
+  Float64List get figureNumbers =>
+      _numbers.sublist(_figureNumber, _numberCount);
+
+  /// A number that is likely another one for another figure. [start] stands for
+  /// what else there is to tell apart.
+  double hashFigure(double start) {
+    final numbers = _numbers, end = _numberCount;
+    var hash = start + _stepCount;
+    for (var at = _figureNumber; at < end; at++) {
+      hash = hash * 1.0314159 + numbers[at];
+    }
+    return hash;
+  }
+
+  /// Whether its figure has these [steps] and [numbers].
+  bool hasFigure(Uint8List steps, Float64List numbers) {
+    final firstStep = _figureStep, firstNumber = _figureNumber;
+    if (steps.length != _stepCount - firstStep ||
+        numbers.length != _numberCount - firstNumber) {
+      return false;
+    }
+    final ownSteps = _steps, ownNumbers = _numbers;
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i] != ownSteps[firstStep + i]) return false;
+    }
+    for (var i = 0; i < numbers.length; i++) {
+      if (numbers[i] != ownNumbers[firstNumber + i]) return false;
+    }
+    return true;
+  }
+
   // ── The real path ─────────────────────────────────────────────────────
 
   Path? _real;

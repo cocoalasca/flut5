@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'flut5_figure_cache.dart';
 import 'flut5_image_sheet.dart';
 import 'flut5_mesh_paints.dart';
 import 'flut5_picture_images.dart';
@@ -242,7 +243,7 @@ class Flut5GpuTrail({
   int _delays = 0;
 
   Flut5ShapeMesh _emptyFrame() => _spare.isEmpty
-      ? Flut5ShapeMesh(isFrame: true, paints: _paints)
+      ? Flut5ShapeMesh(isFrame: true, paints: _paints, figures: _figures)
       : _spare.removeLast();
 
   bool _take(Flut5RenderQueue queue, Flut5ShapeMesh frame, {int? mostReads}) =>
@@ -293,6 +294,7 @@ class Flut5GpuTrail({
   }
 
   final Flut5MeshPaints _paints = Flut5MeshPaints();
+  final Flut5FigureCache _figures = Flut5FigureCache();
 
   /// Draws the frames that wait, if everything for them is there, and returns
   /// the newest picture that wasn't returned yet, if there is one. It is for the
@@ -511,6 +513,7 @@ class Flut5GpuTrail({
   void noteFrameEnded() {
     _frame++;
     _paints.noteFrameEnded();
+    _figures.noteFrameEnded();
     if (_sources.isNotEmpty) _disposeSources(_frame - _framesToKeepSources);
     if (_frame % 60 != 0) return;
     _images.removeWhere((image, fetched) {

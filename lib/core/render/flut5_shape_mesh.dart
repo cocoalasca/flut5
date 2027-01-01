@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
     show kIsWasm, kIsWeb, visibleForTesting;
 
 import 'flut5_facets.dart';
+import 'flut5_figure_cache.dart';
 import 'flut5_frame_sheet.dart';
 import 'flut5_light.dart';
 import 'flut5_mark_list.dart';
@@ -21,6 +22,7 @@ import 'flut5_traced_path.dart';
 
 part 'flut5_shape_mesh_contours.dart';
 part 'flut5_shape_mesh_facets.dart';
+part 'flut5_shape_mesh_figures.dart';
 part 'flut5_shape_mesh_marks.dart';
 part 'flut5_shape_mesh_pixels.dart';
 part 'flut5_shape_mesh_tiny.dart';
@@ -47,10 +49,14 @@ class Flut5ShapeMesh({
   /// and long runs of sprites, each a part of its own.
   final bool _isFrame = false,
 
-  /// The paints to draw it with, if it shares them with other meshes.
+  /// The paints to draw it with and the figures it knows, if it shares them
+  /// with other meshes.
   Flut5MeshPaints? paints,
+  Flut5FigureCache? figures,
 }) {
-  this : _paints = paints ?? Flut5MeshPaints();
+  this
+    : _paints = paints ?? Flut5MeshPaints(),
+      _figures = figures ?? Flut5FigureCache();
 
   /// Whether this platform draws meshes. Others are quick at canvas calls.
   static bool get isUsed => debugIsUsed ?? kIsWeb;
@@ -1929,6 +1935,7 @@ class Flut5ShapeMesh({
   // ── Drawing ───────────────────────────────────────────────────────────
 
   final Flut5MeshPaints _paints;
+  final Flut5FigureCache _figures;
 
   /// Whether the shader is there: it takes a moment to load.
   static bool get canDraw => Flut5Shaders.shapes != null;
@@ -2074,7 +2081,10 @@ class Flut5ShapeMesh({
     vertices.dispose();
   }
 
-  void noteFrameEnded() => _paints.noteFrameEnded();
+  void noteFrameEnded() {
+    _paints.noteFrameEnded();
+    _figures.noteFrameEnded();
+  }
 }
 
 /// Where shapes go, see [Flut5ShapeMesh.place].

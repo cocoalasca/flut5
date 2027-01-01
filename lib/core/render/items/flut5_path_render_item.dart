@@ -94,13 +94,17 @@ class PathRenderItem(
   @override
   bool addShapeTo(Flut5ShapeMesh mesh, Paint paint) {
     final corners = this.corners, path = this.path;
-    if (corners != null) return mesh.addPolygon(corners, paint);
-    if (path is! Flut5TracedPath) return false;
+    if (path is! Flut5TracedPath) {
+      return corners != null && mesh.addPolygon(corners, paint);
+    }
     // It is drawn as a whole: what is filled goes where the outline has to go.
     final stroke = strokePaint;
     if (path.hasFacets && stroke != null && mesh.refusesFacetLines(stroke)) {
       return false;
     }
-    return mesh.addPath(path, paint);
+    if (mesh.addKeptFigure(path, corners, paint)) return true;
+    return corners != null
+        ? mesh.addPolygon(corners, paint)
+        : mesh.addPath(path, paint);
   }
 }
