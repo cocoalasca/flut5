@@ -147,6 +147,10 @@ void main() {
         (e) => e.rect(20, 20, 100, 100),
         (e) => e.rect(160, 160, -100, -100),
       ],
+      'rounded rect with negative width': [
+        (e) => e.rect(20, 20, 100, 100),
+        (e) => e.rect(160, 60, -100, 100, 12),
+      ],
       'ellipse with negative width': [
         (e) => e.ellipse(70, 70, 100, 100),
         (e) => e.ellipse(110, 110, -100, 80),
@@ -281,10 +285,6 @@ void main() {
           e.endContour();
           e.endShape(close: true);
         },
-      ],
-      'a rounded rect with negative width': [
-        (e) => e.rect(20, 20, 100, 100),
-        (e) => e.rect(160, 60, -100, 100, 12),
       ],
     };
     for (final MapEntry(key: name, value: shapes) in mustSplit.entries) {

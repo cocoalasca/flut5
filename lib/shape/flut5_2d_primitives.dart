@@ -245,16 +245,7 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
   ]) {
     if (isBatching) {
       if (tl != null || tr != null || br != null || bl != null) {
-        Radius rad(double? r) => Radius.circular(r ?? 0.0);
-        batchPath!.addRRect(
-          RRect.fromRectAndCorners(
-            Rect.fromLTWH(x, y, w, h),
-            topLeft: rad(tl),
-            topRight: rad(tr ?? tl),
-            bottomRight: rad(br ?? tl),
-            bottomLeft: rad(bl ?? tl),
-          ),
-        );
+        batchPath!.addRRect(_roundedRect(x, y, w, h, tl, tr, br, bl));
       } else {
         recordBatchRect(x, y, w, h);
       }
@@ -298,18 +289,34 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
     final stroke = _queuedStrokeForBounds(bounds);
 
     if (tl != null || tr != null || br != null || bl != null) {
-      Radius rad(double? r) => Radius.circular(r ?? 0.0);
-      final rrect = RRect.fromRectAndCorners(
-        bounds,
-        topLeft: rad(tl),
-        topRight: rad(tr ?? tl),
-        bottomRight: rad(br ?? tl),
-        bottomLeft: rad(bl ?? tl),
-      );
+      final rrect = _roundedRect(x, y, w, h, tl, tr, br, bl);
       renderQueue.appendRect(Rect.zero, rrect, fill, stroke);
     } else {
       renderQueue.appendRect(bounds, null, fill, stroke);
     }
+  }
+
+  /// What [rect] draws with any radius. A negative width or height goes the other
+  /// way. The sides are sorted here, as a canvas does it: Flutter refuses to fit
+  /// the corners of others in debug mode.
+  static RRect _roundedRect(
+    double x,
+    double y,
+    double w,
+    double h,
+    double? tl,
+    double? tr,
+    double? br,
+    double? bl,
+  ) {
+    Radius rad(double? r) => Radius.circular(r ?? 0.0);
+    return RRect.fromRectAndCorners(
+      Rect.fromPoints(Offset(x, y), Offset(x + w, y + h)),
+      topLeft: rad(tl),
+      topRight: rad(tr ?? tl),
+      bottomRight: rad(br ?? tl),
+      bottomLeft: rad(bl ?? tl),
+    );
   }
 
   /// Draws a square with its top-left corner at ([x], [y]) and side length [s].

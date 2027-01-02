@@ -805,6 +805,35 @@ void main() {
       expect(_worst(await _drawn(draw), await _merged(draw)), 0);
     });
 
+    test('round corners with negative sizes', () async {
+      void drawCards(Flut5Engine e, {required bool isNegative}) {
+        void card(double x, double y, double w, double h, [double? right]) =>
+            isNegative
+            ? e.rect(x + w, y + h, -w, -h, 9, right)
+            : e.rect(x, y, w, h, 9, right);
+        card(40, 60, 70, 40);
+        card(150, 60, 70, 40, 2);
+        e
+          ..stroke(const Color(0xFFFFFFFF))
+          ..strokeWeight(3);
+        card(40, 130, 70, 40);
+        card(150, 130, 70, 40, 2);
+      }
+
+      // A small one may be drawn in another way, as on a usual screen here.
+      for (final ratio in [2.0, _fineScreen]) {
+        final negative = await _drawn(
+          (e) => drawCards(e, isNegative: true),
+          pixelRatio: ratio,
+        );
+        final positive = await _drawn(
+          (e) => drawCards(e, isNegative: false),
+          pixelRatio: ratio,
+        );
+        expect(_worst(negative, positive), lessThan(40));
+      }
+    });
+
     test('coordinates that are no place', () {
       for (final bad in [double.infinity, double.negativeInfinity, 1e300]) {
         final items = _items((e) {
