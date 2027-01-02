@@ -33,13 +33,14 @@ final class _LetterTable(final Flut5GlyphFont _font) {
   /// The table for [text] in [font], or `null` if there is none: its own, or
   /// that of the font it is measured in.
   ///
-  /// A font that doesn't scale evenly has none. It would need one for each size.
+  /// A font that doesn't scale evenly has none, nor has a text with letters that
+  /// may come from another font. They would need one for each size.
   static _LetterTable? of(Flut5GlyphFont font, String text) {
     final source = font._typeface._referenceFor(text, font.size) ?? font;
     final kept = source._letters;
     if (kept != null) return kept;
     if (++source._textsLaidOut < _fewTexts) return null;
-    if (!font._typeface._scalesAscii) return null;
+    if (!font._typeface._scales(text)) return null;
     return source._letters = _LetterTable(source);
   }
 

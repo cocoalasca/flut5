@@ -116,6 +116,17 @@ void main() {
     expect(cache.debugEntryCounts['widths'], widths! + 1);
   });
 
+  test('texts with other letters get no table in each size', () {
+    fontOf(14);
+    for (final size in [14.0, 15.0, 23.7]) {
+      for (var i = 0; i < 60; i++) {
+        lineOf('\u2192 $i', size);
+      }
+      final font = fontOf(size);
+      expect(Flut5TextCache.debugHasLetterTable(font, '\u2192'), isFalse);
+    }
+  });
+
   test('a font that does not scale evenly gets no table', () {
     Flut5TextCache.debugWidthFactor = (size) => size < 20 ? 1.01 : 1;
     for (final size in [14.0, 15.0]) {

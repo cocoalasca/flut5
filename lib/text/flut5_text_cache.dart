@@ -681,10 +681,11 @@ class Flut5TextCache._() {
   @visibleForTesting
   int get debugSizedLineCount => _sizedLines.length;
 
-  /// Whether new texts in [font] are put together from a table of its letters.
+  /// Whether new texts like [text] in [font] are put together from a table of
+  /// letters, or could be if their letters were in it.
   @visibleForTesting
-  static bool debugHasLetterTable(Flut5GlyphFont font) =>
-      (font._typeface._referenceFor('', font.size) ?? font)._letters != null;
+  static bool debugHasLetterTable(Flut5GlyphFont font, [String text = '']) =>
+      (font._typeface._referenceFor(text, font.size) ?? font)._letters != null;
 
   int _maxCacheSize = 1024;
 
