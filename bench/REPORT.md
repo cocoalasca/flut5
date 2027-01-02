@@ -116,7 +116,8 @@ them `hue_wheel_12000`, `outlined_circles_4000`, `physics_fountain_1500` and dem
 | `a678f58`, `fa62ddd`, `f17add2`, `b751053` | Upkeep: Flutter's `Path` may get new members, key names in release builds, one place that knows the renderer, a test for missing short forms | everywhere |
 
 The commits from `b9cec4b` to `3339329` repair what the reviews and checks of the branch
-found. None of it uses generated code or private parts of Flutter.
+found. `ba62469`, made after the timings, closes the WebGL context of a trail after a hot
+restart, in debug builds only. None of it uses generated code or private parts of Flutter.
 
 ## What looks different
 
@@ -151,11 +152,21 @@ is a pulsing word that sits one pixel of the screen lower. The 13 demo sketches 
 
 ## Hot restart in the browser
 
-Hot restart and hot reload work as before. Each hot restart leaves WebGL contexts of
-Flutter alive, and after about six quick ones Flutter can get into a storm of errors, also
-in an app without this library. In a few tests Chrome gave up after 5 to 9 quick restarts
-with the new version and after 10 to 16 with the old one. **That is open:** the runs were too
-few to be sure, and they were not repeated because they filled the memory of the Mac.
+A page may have about 16 WebGL contexts open. Every hot restart leaves two of Flutter's
+open, and left one of this library's as well if a sketch had its trail on the GPU. Past the
+limit the browser takes contexts away that are in use, and Flutter makes hundreds of new
+ones with "Shader compilation error" in the console. Reloading the page ends that.
+
+| Left open by each restart | before | this pass | with the repair |
+| --- | --- | --- | --- |
+| Canvas in the corner of the page | 3, limit at the 5th | 3, limit at the 5th | 2, limit at the 6th |
+| Canvas half a pixel off | 2, limit at the 7th | 3, limit at the 5th | 2, limit at the 6th |
+
+A trail half a pixel off didn't get onto the GPU before, so this pass had made the limit
+come sooner there. A new trail now closes the context from before the restart. What is left
+is Flutter's own. One small sketch with a trail in web debug, one to three rounds of 7 or 8
+restarts each, and the counts of a version were the same in every round up to the limit.
+There is no automated test for it, as it takes a hot restart in a real browser.
 
 Once, on an overloaded Mac, a test build stopped with "memory access out of bounds" in
 CanvasKit. It didn't come back in 18 runs of each version, and the cause wasn't found.
