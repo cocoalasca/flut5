@@ -38,25 +38,30 @@ extension Flut5MeshFacets on Flut5ShapeMesh {
     // that two triangles share comes twice, and looks stronger.
     final isThin = _lastStrokeWidth * _scale < Flut5ShapeMesh._thinnest + 1e-6;
     final isFan = facets.isFan;
+    final least = _shortestSide / _scale;
+    var first = 0.0;
     for (var point = 1; point < count; point++) {
-      if (point > 1) {
-        final length = _addFacetSide(
-          facets,
-          isFan ? point - 1 : point - 2,
-          point,
-        );
-        if (!(length < _longestSide)) return false;
-      }
+      final across = point == 1
+          ? 0.0
+          : _addFacetSide(facets, isFan ? point - 1 : point - 2, point);
       // The last side of a fan that goes all the way around is its first one.
-      if (facets.isRing && point == count - 1) break;
+      final isAround = facets.isRing && point == count - 1;
       final isShared = facets.isRing || (point > 1 && point < count - 1);
-      final length = _addFacetSide(
-        facets,
-        isFan ? 0 : point - 1,
-        point,
-        times: isThin && isShared ? 2 : 1,
-      );
-      if (!(length < _longestSide)) return false;
+      final length = isAround
+          ? first
+          : _addFacetSide(
+              facets,
+              isFan ? 0 : point - 1,
+              point,
+              times: isThin && isShared ? 2 : 1,
+            );
+      if (!(length < _longestSide && across < _longestSide)) return false;
+      if (point == 1) {
+        first = length;
+      } else if (length <= least && across <= least) {
+        // A triangle without any size is a dot, as lines have round ends.
+        return false;
+      }
     }
     if (isThin) return true;
     if (join == StrokeJoin.round) {

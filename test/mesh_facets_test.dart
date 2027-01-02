@@ -670,6 +670,34 @@ void main() {
     }
   });
 
+  test('A triangle without any size is a dot', () async {
+    const spot = Offset(120, 120);
+    final shapes = [
+      (false, [spot, spot, spot, spot]),
+      (true, [spot, spot, spot]),
+      (true, [spot, const Offset(60, 60), spot, spot]),
+      // The trail of something that stopped.
+      (false, [const Offset(40, 40), const Offset(70, 50), spot, spot, spot]),
+    ];
+    for (final (isFan, points) in shapes) {
+      for (final join in StrokeJoin.values) {
+        for (final cap in StrokeCap.values) {
+          void drawDot(Flut5Engine e) {
+            e
+              ..noFill()
+              ..stroke(const Color(0xFF221100))
+              ..strokeWeight(14)
+              ..strokeCap(cap)
+              ..strokeJoin(join);
+            _drawFacets(e, points, isFan: isFan);
+          }
+
+          await _expectSame(drawDot, mostOff: 6, paths: null);
+        }
+      }
+    }
+  });
+
   test('A strip with a see-through outline is not filled for nothing', () {
     Flut5ShapeMesh.debugIsUsed = true;
     final path = Flut5TracedPath()
