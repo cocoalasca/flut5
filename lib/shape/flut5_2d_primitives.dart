@@ -589,6 +589,8 @@ mixin Flut52DPrimitives on Flut5Stroke, Flut5Fill, Flut5Trigonometry {
     final radStart = toRadians(start);
     final radStop = toRadians(stop);
     final sweepAngle = radStop - radStart;
+    // Without a place, a size or an angle there is nothing to see.
+    if (!(x + y + w + h + sweepAngle).isFinite) return;
 
     if (batchPath != null) {
       switch (mode) {

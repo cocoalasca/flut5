@@ -91,8 +91,11 @@ class Flut5MeshContour() {
   /// [turn], which its outline has to follow as well.
   int _pieces(double least, double turn) {
     final forTurn = turn * math.sqrt(reach / (8 * tolerance));
-    final pieces = math.max(least, forTurn).ceil();
-    return pieces < 1 ? 1 : (pieces > mostPoints ? mostPoints : pieces);
+    final pieces = math.max(least, forTurn);
+    // It isn't a number if a point of the curve is none. The points in between
+    // aren't either then, and [measure] finds them.
+    if (!(pieces < mostPoints)) return mostPoints;
+    return pieces > 1 ? pieces.ceil() : 1;
   }
 
   static double _turnBetween(double ax, double ay, double bx, double by) {

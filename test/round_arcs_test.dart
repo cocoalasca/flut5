@@ -142,6 +142,56 @@ void main() {
     });
   });
 
+  test('Arcs and curves that are nowhere leave the rest as it is', () async {
+    void drawCircles(Flut5Engine e) {
+      for (var i = 0; i < 9; i++) {
+        e.circle(30.0 + i * 20, 200, 16);
+      }
+    }
+
+    for (final isFilled in [true, false]) {
+      void drawWith(Flut5Engine e, void Function(double nowhere)? drawBroken) {
+        e
+          ..stroke(const Color(0xFF221100))
+          ..strokeWeight(4);
+        isFilled ? e.fill(const Color(0xFF3377CC)) : e.noFill();
+        drawCircles(e);
+        drawBroken?.call(double.nan);
+        drawBroken?.call(double.infinity);
+        e.arc(120, 80, 60, 60, 0, 2);
+      }
+
+      final expected = await _draw((e) => drawWith(e, null), meshes: true);
+      final pixels = await _draw(
+        (e) => drawWith(e, (nowhere) {
+          for (final mode in ArcMode.values) {
+            e
+              ..arc(50, 50, 60, 60, nowhere, 1, mode)
+              ..arc(50, 50, 60, 60, 0, nowhere, mode)
+              ..arc(50, 50, nowhere, 60, 0, 1, mode)
+              ..arc(nowhere, 50, 60, 60, 0, 1, mode);
+          }
+          // Shapes of one look share a path, and none of it is drawn if a point
+          // is nowhere. With a width of its own this one goes alone.
+          e
+            ..strokeWeight(3)
+            ..beginShape()
+            ..vertex(20, 20)
+            ..bezierVertex(60, nowhere, 90, 20, 90, 90)
+            ..quadraticVertex(nowhere, 90, 20, 90)
+            ..endShape()
+            ..strokeWeight(4);
+        }),
+        meshes: true,
+      );
+      var off = 0;
+      for (var i = 0; i < pixels.length; i++) {
+        if ((pixels[i] - expected[i]).abs() > 60) off++;
+      }
+      expect(off, 0);
+    }
+  });
+
   test('An arc and a wide ring take few corners', () {
     final mesh = Flut5ShapeMesh()..place(1, 0, 0, 1, 0, 0, scale: 2);
     final paint = Paint()
