@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:ui_web' as ui_web;
 
-import 'package:flutter/foundation.dart' show kIsWasm;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWasm;
 
 import '../flut5_console.dart';
 import 'flut5_picture_keeper.dart';
@@ -30,6 +30,21 @@ Flut5TrailSurface? claimSurface() {
     return null;
   }
   return surface._claim() ? surface : null;
+}
+
+/// The context of the surface, kept by the page. A hot restart starts the app
+/// anew in the same page and leaves its contexts open. Browsers allow about 16:
+/// after a few restarts they would take away ones that are in use.
+@JS('flut5TrailContext')
+external _Gl? _contextOnPage;
+
+/// Closes the context from before a hot restart, and has the page keep [gl].
+/// Only debug builds can be restarted.
+void _replaceContextOnPage(_Gl gl) {
+  if (!kDebugMode) return;
+  final old = _contextOnPage?.getExtension('WEBGL_lose_context');
+  if (old != null) _LoseContext(old).loseContext();
+  _contextOnPage = gl;
 }
 
 /// A [Flut5TrailSurface] in a WebGL 2 context on a canvas of its own.
@@ -76,7 +91,9 @@ class _WebGlSurface._(
           failIfMajorPerformanceCaveat: true,
         ),
       );
-      return gl == null ? null : _WebGlSurface._(canvas, gl, shapeFunctions);
+      if (gl == null) return null;
+      _replaceContextOnPage(gl);
+      return _WebGlSurface._(canvas, gl, shapeFunctions);
     } catch (_) {
       return null;
     }
@@ -1054,6 +1071,11 @@ extension type _Sampler(JSObject _) implements JSObject;
 extension type _Shader(JSObject _) implements JSObject;
 extension type _GlProgram(JSObject _) implements JSObject;
 extension type _Place(JSObject _) implements JSObject;
+
+/// What `WEBGL_lose_context` gives.
+extension type _LoseContext(JSObject _) implements JSObject {
+  external void loseContext();
+}
 
 extension type _Gl(JSObject _) implements JSObject {
   // The names are WebGL's.

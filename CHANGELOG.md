@@ -61,6 +61,8 @@
 * Fix an arc or a curve with a position, size or angle that is not a number
   ending the frame with an error. It is left out now.
 * Fix keys without a label having an empty name in release builds.
+* A hot restart in the browser no longer leaves a WebGL context of a trail open.
+  Browsers allow about 16 in a page, and every restart took one of them.
 * Plain points, lines, rects, circles, ellipses and triangles, turned or with
   round corners, are only a few numbers in the browser until they are drawn.
   Sketches with thousands of them, each in a colour of its own, run about twice
