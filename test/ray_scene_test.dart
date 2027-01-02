@@ -464,6 +464,24 @@ void main() {
       }
     });
 
+    test('a ray away from a wall it is in line with goes on', () {
+      // The first wall is on a diagonal through the light, behind these rays.
+      final scene = Flut5RayScene([
+        Flut5LineSegment(500, 500, 250, 250),
+        Flut5LineSegment(0, 20, 30, 0),
+      ]);
+      const angle = -3 * math.pi / 4;
+      final x = math.cos(angle), y = math.sin(angle);
+      expect(
+        scene.castRayClosest(200, 200, x, y)!.distance,
+        closeTo(265.87, 0.01),
+      );
+      expect(
+        scene.castRay(200, 200, x, y).first.distance,
+        closeTo(265.87, 0.01),
+      );
+    });
+
     test('leaves out a wall without a place', () {
       final walls = _randomWalls(math.Random(9), 20, 80);
       final scene = Flut5RayScene([

@@ -11,6 +11,12 @@ import 'flut5_vector.dart';
 /// shared corners never slip through the seam between two walls.
 const double _raySceneParamTolerance = 1e-9;
 
+/// Whether a ray runs along the line of a wall that goes by [dx] and [dy], where
+/// [den] is the cross product of both. It meets the wall wherever rounding has it
+/// then, even behind its start.
+bool _isParallel(double den, double dx, double dy) =>
+    !(den * den > 1e-18 * (dx * dx + dy * dy));
+
 /// Small AABB inflation so BVH slab tests never reject a seam hit accepted by
 /// [_raySceneParamTolerance].
 const double _bvhBoundsPad = 1e-7;
@@ -414,7 +420,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
             t = tNum / negDen;
             u = uNum / negDen;
           }
-          if (!t.isFinite) continue;
+          if (!t.isFinite || _isParallel(den, dx, dy)) continue;
           hits.add(_buildHit(rayX, rayY, ndx, ndy, i, t, u));
         }
       } else {
@@ -818,7 +824,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
             if (tNum < -tolDen) continue;
             if (bestT.isFinite && tNum >= bestT * den) continue;
             final t = tNum / den;
-            if (t < bestT) {
+            if (t < bestT && !_isParallel(den, dx, dy)) {
               bestT = t;
               bestU = uNum / den;
               bestSlot = i;
@@ -832,7 +838,7 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
             if (tNum < -tolDen) continue;
             if (bestT.isFinite && tNum >= bestT * negDen) continue;
             final t = tNum / negDen;
-            if (t < bestT) {
+            if (t < bestT && !_isParallel(den, dx, dy)) {
               bestT = t;
               bestU = uNum / negDen;
               bestSlot = i;
