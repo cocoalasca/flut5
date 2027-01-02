@@ -25,6 +25,11 @@ final class _LetterTable(final Flut5GlyphFont _font) {
   final Float64List _kerns = Float64List(_count * _count)
     ..fillRange(0, _count * _count, _unknown);
 
+  /// The size from which on two of the letters measured so far are joined. What
+  /// an "fi" in one piece differs by from two letters may be too little to tell
+  /// in the size of the table, and enough in a larger one.
+  double _joinedFrom = double.infinity;
+
   /// The table for [text] in [font], or `null` if there is none: its own, or
   /// that of the font it is measured in.
   ///
@@ -50,8 +55,13 @@ final class _LetterTable(final Flut5GlyphFont _font) {
     );
     var alone = _widths[second];
     if (alone.isNaN) alone = _measureWidth(second);
-    final isJoined =
-        (metrics.secondWidth - alone).abs() > Flut5TextCache._joinTolerance;
+    final difference = (metrics.secondWidth - alone).abs();
+    final isJoined = difference > Flut5TextCache._joinTolerance;
+    if (!isJoined) {
+      final joinedFrom =
+          _font.size * Flut5TextCache._joinTolerance / difference;
+      _joinedFrom = math.min(_joinedFrom, joinedFrom);
+    }
     return _kerns[first * _count + second] = isJoined ? _joined : metrics.kern;
   }
 
@@ -68,7 +78,8 @@ final class _LetterTable(final Flut5GlyphFont _font) {
       width += _widths[letter];
       previous = letter;
     }
-    return width.isFinite ? width * (font.size / _font.size) : null;
+    if (!width.isFinite || font.size > _joinedFrom) return null;
+    return width * (font.size / _font.size);
   }
 
   /// [text] in [font] as a line, or `null` if something in it isn't a letter
@@ -107,6 +118,7 @@ final class _LetterTable(final Flut5GlyphFont _font) {
       pen += width;
       previous = letter;
     }
+    if (font.size > _joinedFrom) return null;
     return Flut5TextLine._(
       glyphs,
       offsets,
