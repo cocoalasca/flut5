@@ -83,8 +83,8 @@ that changes all its pixels (52).
 - **2,000 images from many files, CanvasKit:** the median is level, but one frame near the
   start takes about 10 ms longer. That is where the images are put on a common sheet.
 - **Figures from a sprite sheet over a trail, with `--wasm`:** one pause of about 0.19 s near
-  the start, where the longest frame was about 0.03 s. After it a frame takes 2 ms of work
-  instead of about 15.
+  the start, where the longest frame was about 0.03 s. It comes once: after the first 300
+  frames the longest of 3,000 took 18 ms, at 219 fps instead of 104.
 - **200 rigid bodies and 240 boxes, CanvasKit:** up to 0.1 ms per frame, at over 600 fps.
 - **Demo 7 at a pixel ratio of 1, CanvasKit:** 10,000 letters 3.1 → 3.3 ms, 16,000 letters
   5.1 → 5.3 ms. Measured on 1 January.
