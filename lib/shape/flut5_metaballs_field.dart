@@ -248,16 +248,6 @@ final class Flut5MetaballsField(
     return strength;
   }
 
-  double _distanceToNearestBall(double x, double y) {
-    var nearestSquared = double.infinity;
-    for (final ball in _plainBalls) {
-      final distanceX = x - ball.x, distanceY = y - ball.y;
-      final squared = distanceX * distanceX + distanceY * distanceY;
-      if (squared < nearestSquared) nearestSquared = squared;
-    }
-    return math.sqrt(nearestSquared);
-  }
-
   /// How many corners a tile has to either side: enough to skip many at once,
   /// and few enough that most tiles have no outline near them.
   static const int _tileSize = 4;
@@ -282,33 +272,59 @@ final class Flut5MetaballsField(
         final right = math.min(left + _tileSize, columns + 1);
         final middleX = (left + toMiddle) * size;
         final middleY = (top + toMiddle) * size;
-        final strength = _strengthAt(middleX, middleY);
-        final isFar = _isFarFromOutline(middleX, middleY, strength);
+        var strength = 0.0, nearestSquared = double.infinity;
+        for (final ball in _plainBalls) {
+          final distanceX = middleX - ball.x, distanceY = middleY - ball.y;
+          final squared = distanceX * distanceX + distanceY * distanceY;
+          strength += ball.reach / squared;
+          if (squared < nearestSquared) nearestSquared = squared;
+        }
+        final isFar = _isFarFromOutline(strength, math.sqrt(nearestSquared));
         for (var row = top; row < bottom; row++) {
-          final first = (row + 1) * _cornersPerRow + 1, y = row * size;
-          for (var column = left; column < right; column++) {
-            strengths[first + column] = isFar
-                ? strength
-                : _strengthAt(column * size, y);
-          }
+          final first = (row + 1) * _cornersPerRow + 1;
+          strengths.fillRange(
+            first + left,
+            first + right,
+            isFar ? strength : 0,
+          );
+        }
+        if (!isFar) _measureTile(left, top, right, bottom);
+      }
+    }
+  }
+
+  /// Adds up what the balls do to each corner of a tile. It goes ball by ball:
+  /// a sum over all balls for one corner has to wait for each of its divisions,
+  /// which takes a native app three times as long.
+  void _measureTile(int left, int top, int right, int bottom) {
+    final strengths = _strengths, size = resolution;
+    for (final ball in _plainBalls) {
+      final ballX = ball.x, ballY = ball.y, reach = ball.reach;
+      for (var row = top; row < bottom; row++) {
+        final first = (row + 1) * _cornersPerRow + 1;
+        final distanceY = row * size - ballY, squareY = distanceY * distanceY;
+        for (var column = left; column < right; column++) {
+          final distanceX = column * size - ballX;
+          strengths[first + column] +=
+              reach / (distanceX * distanceX + squareY);
         }
       }
     }
   }
 
-  /// Whether a tile with its middle at ([x], [y]), where the balls have this
-  /// [strength], lies on one side of the outline, and the corners right beside
-  /// it too. One with the outline next to it says where that runs, so it has to
-  /// be exact.
+  /// Whether a tile lies on one side of the outline, and the corners right
+  /// beside it too, if the balls have this [strength] in its middle and the
+  /// nearest one is that far from there. One with the outline next to it says
+  /// where that runs, so it has to be exact.
   ///
   /// A step as long as a share `s` of the way to the nearest ball changes the
   /// distance to no ball by more than that share. The strength then stays
   /// between `1 / (1 + s)²` and `1 / (1 - s)²` of what it was, so it can't get
   /// to 1 before `s` is `|1 - √strength|`.
-  bool _isFarFromOutline(double x, double y, double strength) =>
+  bool _isFarFromOutline(double strength, double distanceToNearest) =>
       // Endless on a ball, or as good as on it.
       strength.isFinite &&
-      (1 - math.sqrt(strength)).abs() * _distanceToNearestBall(x, y) >
+      (1 - math.sqrt(strength)).abs() * distanceToNearest >
           _tileReach * resolution;
 
   /// Whether the middle of the block whose top-left corner is [corner] lies in
