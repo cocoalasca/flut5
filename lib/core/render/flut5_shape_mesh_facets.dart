@@ -113,12 +113,16 @@ extension Flut5MeshFacets on Flut5ShapeMesh {
     return length;
   }
 
+  /// A canvas takes no notice of shorter lines than this, in device pixels.
+  static const double _shortestSide = 1 / 4096;
+
   /// Adds what the outline of a triangle has outside of its three corners.
   void _addFacetJoins(Flut5Facets facets, int facet, StrokeJoin join) {
     final turn = facets.turnOf(facet);
     if (turn == 0) return;
     // Its own way around, where a strip alternates.
     final way = facets.isFan || facet.isEven ? turn : -turn;
+    final least = _shortestSide / _scale;
     for (var index = 0; index < 3; index++) {
       final before = facets.cornerOf(facet, (index + 2) % 3);
       final at = facets.cornerOf(facet, index);
@@ -126,8 +130,12 @@ extension Flut5MeshFacets on Flut5ShapeMesh {
       final x = facets.xOf(at), y = facets.yOf(at);
       final fromX = x - facets.xOf(before), fromY = y - facets.yOf(before);
       final toX = facets.xOf(after) - x, toY = facets.yOf(after) - y;
-      final from = way / math.sqrt(fromX * fromX + fromY * fromY);
-      final to = way / math.sqrt(toX * toX + toY * toY);
+      final fromLength = math.sqrt(fromX * fromX + fromY * fromY);
+      final toLength = math.sqrt(toX * toX + toY * toY);
+      // A side that isn't there but for rounding has no direction. Without it
+      // the other two are one line, there and back.
+      if (fromLength < least || toLength < least) continue;
+      final from = way / fromLength, to = way / toLength;
       _addFacetJoin(
         x,
         y,

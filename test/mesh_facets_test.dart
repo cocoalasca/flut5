@@ -631,6 +631,45 @@ void main() {
     }
   });
 
+  test('Points that are the same but for rounding get no corner', () async {
+    final edge = 120 + 50 * math.sin(math.pi);
+    final shapes = {
+      'a fan of one slice': (
+        true,
+        [const Offset(40, 120), const Offset(140, 120), Offset(140, edge)],
+      ),
+      'a strip with two points at its start': (
+        false,
+        [Offset(40, edge), const Offset(40, 120), const Offset(160, 150)],
+      ),
+      'a leaf': (
+        false,
+        [
+          for (var i = 0; i <= 8; i++)
+            for (final side in [-20, 20])
+              Offset(30 + i * 22, 120 + side * math.sin(math.pi * i / 8)),
+        ],
+      ),
+    };
+    for (final (isFan, points) in shapes.values) {
+      for (final join in StrokeJoin.values) {
+        for (final isFilled in [true, false]) {
+          void drawTip(Flut5Engine e) {
+            e
+              ..fill(const Color(0xFF3377CC))
+              ..stroke(const Color(0xFF221100))
+              ..strokeWeight(9)
+              ..strokeJoin(join);
+            if (!isFilled) e.noFill();
+            _drawFacets(e, points, isFan: isFan);
+          }
+
+          await _expectSame(drawTip, mostOff: 20);
+        }
+      }
+    }
+  });
+
   test('A strip with a see-through outline is not filled for nothing', () {
     Flut5ShapeMesh.debugIsUsed = true;
     final path = Flut5TracedPath()
