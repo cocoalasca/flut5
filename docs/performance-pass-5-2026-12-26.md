@@ -1,7 +1,7 @@
 # Fifth performance pass, 26 December 2026
 
 On top of the memory round (`fb37f1d`, branch `perf/memory`), which itself is on top
-of the [fourth pass](../docs/performance-pass-4-2026-12-22.md) in `main`. Everything
+of the [fourth pass](performance-pass-4-2026-12-22.md) in `main`. Everything
 is on the branch `perf/fifth-pass`, one change per commit. Nothing is merged or
 pushed.
 
@@ -157,7 +157,7 @@ which it also differs by from itself). Demo 8 changes, see below.
   ghost of every arc stayed for good and the background stopped at (0, 33, 255),
   because 8 bit colours round off a little in every frame. The trail keeps 16 bits now.
 
-  ![Demo 8 after 640 frames, before and now](report/demo8.png)
+  ![Demo 8 after 640 frames, before and now](../bench/report/demo8.png)
 
 - **Small blurred shapes and soft shadows in the browser are a little crisper.** Up to
   64 pixels the browser blurred them about 15 % more than asked. They now have the
@@ -250,5 +250,5 @@ make the library harder to work with.
 
 ## How to repeat this
 
-See [README.md](README.md). `baseline.json` is `fb37f1d`, `after.json` is `4582176`, the
+See [README.md](../bench/README.md). `baseline.json` is `fb37f1d`, `after.json` is `4582176`, the
 state after the first part, both with all rounds. The random scenes and `contour_kinds` are only for pictures.

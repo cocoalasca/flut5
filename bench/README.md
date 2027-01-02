@@ -96,7 +96,7 @@ Chrome's DevTools open the `.cpuprofile` files.
 | --- | --- |
 | `baseline.json`, `after.json` | before and after the last pass |
 | `history/` | the same of earlier passes |
-| `REPORT.md`, `report/` | the report of the last pass and its picture |
+| `REPORT.md`, `report/` | the report of the last pass, and the pictures of all reports |
 | `macos_runner/` | what the macOS app needs besides the generated project |
 
 ## Add a scene
