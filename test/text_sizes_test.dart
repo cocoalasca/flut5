@@ -271,6 +271,20 @@ void main() {
       cache.finishFrame();
     }
     expect(cache.debugSizedLineCount, 0);
+
+    // With a shorter timeout that is over already.
+    engine
+      ..textSize(21.3)
+      ..text('one', 0, 0);
+    finishFrame(engine);
+    expect(cache.debugSizedLineCount, isNot(0));
+    for (var frame = 0; frame < 10; frame++) {
+      cache.finishFrame();
+    }
+    cache
+      ..timeoutFrames = 5
+      ..finishFrame();
+    expect(cache.debugSizedLineCount, 0);
     cache.timeoutFrames = 600;
   });
 

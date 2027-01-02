@@ -627,7 +627,7 @@ class Flut5TextCache._() {
     _followPixelRatio();
     if (_usesTextThisFrame) {
       _finishTextFrame();
-    } else if (_frame - _lastFrameWithText == _timeoutFrames) {
+    } else if (_frame - _lastFrameWithText >= _timeoutFrames) {
       _dropSizedLines();
     }
     _cache.expire(_timeoutFrames);
