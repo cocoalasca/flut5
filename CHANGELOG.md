@@ -28,6 +28,8 @@
   shapes in the browser. Their edges are closer to the exact ones than before.
   Points, lines and rects that change their colour all the time are much
   quicker to queue.
+* Emoji in `ADD` and `SCREEN` have their own colours now, if they have no shadow
+  and no outline. They were flat shapes in the fill colour.
 * Plain points, lines, rects, circles, ellipses and triangles, turned or with
   round corners, are only a few numbers in the browser until they are drawn.
   Sketches with thousands of them, each in a colour of its own, run about twice
