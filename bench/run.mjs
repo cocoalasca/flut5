@@ -188,6 +188,7 @@ const FIDELITY_SCENARIOS = [
   'still_shapes_trail',
   'drifting_shapes',
   'trail_ghosts',
+  'thin_clips_trail',
   ...['shapes', 'text', 'images', 'everything', 'containers']
     .flatMap((mix) => [1, 2, 3].map((seed) => `random_${mix}_${seed}`)),
   'slow_glows_12',

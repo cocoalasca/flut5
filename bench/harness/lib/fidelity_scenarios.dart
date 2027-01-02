@@ -60,7 +60,79 @@ final List<BenchScenarioSpec> fidelityScenarioCatalog = [
         referenceSize: const Size(900, 640),
         create: () => RandomSketchScenario(mix: mix, seed: seed),
       ),
+  BenchScenarioSpec(
+    id: 'thin_clips_trail',
+    title: 'Clips thinner than a pixel, and empty ones, with a trail',
+    category: 'fidelity',
+    seed: 0,
+    elementCount: 0,
+    isTrail: true,
+    captureSteps: const [30, 130],
+    create: () => ThinClipsScenario(),
+  ),
 ];
+
+/// White seen through clips of 0 to 1.5 pixels, upright and lying, with sharp
+/// and with round corners. Each of them lies in the middle of a pixel, across
+/// the border of two, and in between. The trail adds up what they let through,
+/// so that a small error shows. Nothing may be seen of the empty ones, the first
+/// three in each row. Below are wide clips with corners that are hardly round.
+class ThinClipsScenario({super.flut5}) extends BenchScenario {
+  /// In pixels of the screen, like all the numbers below.
+  static const List<double> _widths = [0, 0.1, 0.5, 0.9, 1.5];
+  static const List<double> _places = [0.5, 0, 0.3];
+  static const double _length = 60.4;
+  static const double _cell = 80;
+
+  @override
+  String get id => 'thin_clips_trail';
+
+  @override
+  int get seed => 0;
+
+  @override
+  int get elementCount => 0;
+
+  @override
+  bool get isTrail => true;
+
+  @override
+  void drawScenario(int step) {
+    background(const Color(0x1A0B1020));
+    noStroke();
+    fill(const Color(0xFFFFFFFF));
+    var column = 0;
+    for (final width in _widths) {
+      for (final place in _places) {
+        final x = 40 + column * _cell, y = 20.3;
+        final middle = x + place - width / 2;
+        _fillClip(middle, y, width, _length);
+        _fillClip(middle, y + _cell, width, _length, radius: 12);
+        final top = y.floor() + 2.5 * _cell + place - width / 2;
+        _fillClip(x + 0.3, top, _length, width);
+        _fillClip(x + 0.3, top + _cell / 2, _length, width, radius: 12);
+        _fillClip(x + place, y + 4 * _cell, 40, 40, radius: 0.1 + column * 0.1);
+        column++;
+      }
+    }
+    fill(const Color(0xFF17BEBB));
+    circle(20 + step * 3, height - 60, 30);
+  }
+
+  void _fillClip(double x, double y, double w, double h, {double? radius}) {
+    final pixel = 1 / flut5.devicePixelRatio;
+    push();
+    clipRect(
+      x * pixel,
+      y * pixel,
+      w * pixel,
+      h * pixel,
+      radius: radius == null ? null : radius * pixel,
+    );
+    rect(0, 0, width, height);
+    pop();
+  }
+}
 
 class RandomSketchScenario({
   required final RandomSketchMix mix,

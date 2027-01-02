@@ -104,20 +104,24 @@ void main() {
       : '$_header$_clip$_plainOutput';
 
   /// The clip is an upright rect: its middle and half its size, in pixels, and
-  /// how round its corners are, or less than 0 if there is no clip. A pixel on
-  /// the edge takes as much of the colour as is covered.
+  /// how round its corners are, or less than 0 if there is no clip. A pixel
+  /// takes as much of the colour as is covered: each way from the side of the
+  /// clip that is nearest, but never more than the clip is wide. At a round
+  /// corner the distance to the arc may leave less.
   static const String _clip = '''
 uniform vec4 u_clip;
 uniform float u_clip_radius;
 float clip_coverage() {
   if (u_clip_radius < 0.0) return 1.0;
   vec2 inside = u_clip.zw - abs(gl_FragCoord.xy - u_clip.xy);
+  vec2 covered = clamp(min(inside + 0.5, 2.0 * u_clip.zw), 0.0, 1.0);
+  float coverage = covered.x * covered.y;
   float radius = u_clip_radius;
   if (radius > 0.0 && inside.x < radius && inside.y < radius) {
-    inside = vec2(radius - length(radius - inside), 1.0);
+    float inside_arc = radius - length(radius - inside);
+    coverage = min(coverage, clamp(inside_arc + 0.5, 0.0, 1.0));
   }
-  vec2 covered = clamp(inside + 0.5, 0.0, 1.0);
-  return covered.x * covered.y;
+  return coverage;
 }
 ''';
 
