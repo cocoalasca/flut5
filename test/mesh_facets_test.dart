@@ -591,6 +591,46 @@ void main() {
     }
   });
 
+  test('A point that is nowhere takes no other shape along', () async {
+    const places = [
+      Offset(30, 40),
+      Offset(30, 160),
+      Offset(120, 40),
+      Offset(120, 160),
+      Offset(200, 90),
+    ];
+    for (final nowhere in [double.nan, double.infinity, -1e39]) {
+      for (final join in StrokeJoin.values) {
+        for (final isFan in [true, false]) {
+          for (final isFilled in [true, false]) {
+            for (final lost in [0, 2, 4]) {
+              void drawBroken(Flut5Engine e) {
+                e
+                  ..noStroke()
+                  ..fill(const Color(0xFF3377CC))
+                  ..circle(60, 200, 40)
+                  ..stroke(const Color(0xFF221100))
+                  ..strokeWeight(3)
+                  ..strokeJoin(join);
+                if (!isFilled) e.noFill();
+                _drawFacets(e, [
+                  for (var i = 0; i < places.length; i++)
+                    i == lost ? Offset(nowhere, 40) : places[i],
+                ], isFan: isFan);
+                e
+                  ..noStroke()
+                  ..fill(const Color(0xFF3377CC))
+                  ..circle(160, 200, 40);
+              }
+
+              await _expectSame(drawBroken, paths: null);
+            }
+          }
+        }
+      }
+    }
+  });
+
   test('A strip with a see-through outline is not filled for nothing', () {
     Flut5ShapeMesh.debugIsUsed = true;
     final path = Flut5TracedPath()

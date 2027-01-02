@@ -40,17 +40,23 @@ extension Flut5MeshFacets on Flut5ShapeMesh {
     final isFan = facets.isFan;
     for (var point = 1; point < count; point++) {
       if (point > 1) {
-        _addFacetSide(facets, isFan ? point - 1 : point - 2, point);
+        final length = _addFacetSide(
+          facets,
+          isFan ? point - 1 : point - 2,
+          point,
+        );
+        if (!(length < _longestSide)) return false;
       }
       // The last side of a fan that goes all the way around is its first one.
       if (facets.isRing && point == count - 1) break;
       final isShared = facets.isRing || (point > 1 && point < count - 1);
-      _addFacetSide(
+      final length = _addFacetSide(
         facets,
         isFan ? 0 : point - 1,
         point,
         times: isThin && isShared ? 2 : 1,
       );
+      if (!(length < _longestSide)) return false;
     }
     if (isThin) return true;
     if (join == StrokeJoin.round) {
@@ -79,12 +85,18 @@ extension Flut5MeshFacets on Flut5ShapeMesh {
   void _outlineInside(double x, double y, double deep) =>
       _corner(x, y, deep, _noSay, _lastStrokeColor);
 
+  /// A side isn't as long as this unless one of its ends is nowhere, for example
+  /// because of a division by zero. That would take everything in the same mesh
+  /// along with it.
+  static const double _longestSide = 1e30;
+
   /// Adds a line from the point [from] to the point [to], that many [times].
-  void _addFacetSide(Flut5Facets facets, int from, int to, {int times = 1}) {
+  /// Returns how long it is.
+  double _addFacetSide(Flut5Facets facets, int from, int to, {int times = 1}) {
     final x1 = facets.xOf(from), y1 = facets.yOf(from);
     final x2 = facets.xOf(to), y2 = facets.yOf(to);
     final length = Flut5ShapeMesh._distance(x1, y1, x2, y2);
-    if (!(length > 0)) return;
+    if (!(length > 0 && length < _longestSide)) return length;
     final half = _lastStrokeWidth / 2, reach = half + 0.5 / _scale;
     final outX = (y2 - y1) / length * reach, outY = (x1 - x2) / length * reach;
     _reserve(8 * times);
@@ -98,6 +110,7 @@ extension Flut5MeshFacets on Flut5ShapeMesh {
       _outlineRim(x2 - outX, y2 - outY);
       _endStrip();
     }
+    return length;
   }
 
   /// Adds what the outline of a triangle has outside of its three corners.
