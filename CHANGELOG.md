@@ -60,6 +60,13 @@
   with `--wasm`.
 * Fix an arc or a curve with a position, size or angle that is not a number
   ending the frame with an error. It is left out now.
+* Fix `rect()` and `square()` with round corners and a negative size stopping with
+  an assertion in debug mode when they have a `shadow()` or a `blur()`.
+* Fix a single shape with a position or a `strokeWeight()` that is not a number,
+  or endless, ending the frame or hiding other shapes in the browser.
+* Fix rays of a `Flut5RayScene` that now and then ended right at their start,
+  where that is in line with a wall behind it.
+* Text drawn before its font was loaded is measured again once the font is there.
 * Fix keys without a label having an empty name in release builds.
 * A hot restart in the browser no longer leaves a WebGL context of a trail open.
   Browsers allow about 16 in a page, and every restart took one of them.
