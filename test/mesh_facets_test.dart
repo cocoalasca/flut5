@@ -632,7 +632,8 @@ void main() {
   });
 
   test('Points that are the same but for rounding get no corner', () async {
-    final edge = 120 + 50 * math.sin(math.pi);
+    const edge = 120 + 3e-14;
+    expect(edge, isNot(120.0));
     final shapes = {
       'a fan of one slice': (
         true,
@@ -647,7 +648,12 @@ void main() {
         [
           for (var i = 0; i <= 8; i++)
             for (final side in [-20, 20])
-              Offset(30 + i * 22, 120 + side * math.sin(math.pi * i / 8)),
+              Offset(
+                30 + i * 22,
+                i == 8 && side > 0
+                    ? edge
+                    : 120 + side * math.sin(math.pi * i / 8),
+              ),
         ],
       ),
     };
