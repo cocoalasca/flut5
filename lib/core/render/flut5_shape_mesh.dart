@@ -261,7 +261,10 @@ class Flut5ShapeMesh({
         _lastStrokeColor = alpha << 24 | _lastStrokeColor & 0xFFFFFF;
         _lastStrokeWidth = _thinnest / _scale * (1 + 1e-12);
       }
-      _lastStrokeIsPlain = _isPlain(paint, isLight: light != null);
+      // One that is as wide as no number is nothing to draw with triangles.
+      _lastStrokeIsPlain =
+          _lastStrokeWidth < double.infinity &&
+          _isPlain(paint, isLight: light != null);
       _lastStrokeMode = paint.blendMode;
     }
   }
@@ -828,6 +831,9 @@ class Flut5ShapeMesh({
   }
 
   bool _addDisc(double x, double y, double radius, int color) {
+    // The corners of a mesh are 32-bit numbers, and one that isn't there takes
+    // all shapes along.
+    if (!(x < 1e30 && x > -1e30 && y < 1e30 && y > -1e30)) return false;
     if (_startDisc(radius)) {
       _addDiscQuad(x, y, radius, color);
       return true;

@@ -250,7 +250,8 @@ class Flut5MeshContour() {
       if (kept > 0) {
         final dx = x - points[2 * kept - 2], dy = y - points[2 * kept - 1];
         final far = dx * dx + dy * dy;
-        if (!(far < double.infinity)) return false;
+        // A mesh has 32-bit numbers, which end at 1e38. This one is squared.
+        if (!(far < 1e60)) return false;
         if (far < least) continue;
       }
       points[2 * kept] = x;
