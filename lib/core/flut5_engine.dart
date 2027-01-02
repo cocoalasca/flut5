@@ -696,11 +696,11 @@ final class Flut5Engine()
   /// can get. [frameSnapshotMaxPixels] is the memory limit. Both apply and
   /// the tighter one wins, along with [frameSnapshotResolutionFactor].
   ///
-  /// Defaults to `3600`. As long as both limits are the default ones, a canvas
-  /// of up to 4096 pixels and 9.5 MP, as on a 4K screen, has its trail stored
-  /// in all of them all the same. A trail that is as sharp as its screen is
-  /// also the fastest one: it stays in WebGL in browsers, and elsewhere a frame
-  /// is stored and shown in one drawing instead of two.
+  /// Defaults to `3600`. As long as neither limit is set below its default, a
+  /// canvas of up to 4096 pixels and 9.5 MP, as on a 4K screen, has its trail
+  /// stored in all of them all the same. A trail that is as sharp as its screen
+  /// is also the fastest one: it stays in WebGL in browsers, and elsewhere a
+  /// frame is stored and shown in one drawing instead of two.
   ///
   /// Displayed frame rate is guarded independently by the async capture
   /// and, when [adaptiveSnapshotThrottle] is enabled, by the throttle: an
@@ -741,8 +741,8 @@ final class Flut5Engine()
   /// working set. It sits just above the 16:9 shape of the default edge cap,
   /// which is deliberate: on wide canvases the edge cap binds first and
   /// governs sharpness, and this only takes over on square-ish ones where the
-  /// edge cap would otherwise let memory run. Up to 4K the defaults make an
-  /// exception, see [frameSnapshotMaxResolution].
+  /// edge cap would otherwise let memory run. Up to 4K there is an exception,
+  /// unless a limit is set below its default, see [frameSnapshotMaxResolution].
   ///
   /// Set to `null` to remove the budget. Changing it drops the existing
   /// snapshot so the next frame recaptures at the new resolution.

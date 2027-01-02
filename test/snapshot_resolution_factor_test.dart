@@ -145,7 +145,52 @@ void main() {
       }
     });
 
-    test('a limit that a sketch sets holds on a 4K screen too', () {
+    test('no limit, or a higher one, leaves a 4K screen all its pixels', () {
+      const size = Size(1920, 1080);
+      for (final maxSide in [null, 0, -1, 3600, 3601, 5000]) {
+        for (final maxPixels in [null, 8000000, 8000001, 16000000]) {
+          final e = sized(size, 2)
+            ..frameSnapshotMaxResolution = maxSide
+            ..frameSnapshotMaxPixels = maxPixels;
+          final pixels = Flut5SnapshotSize.best(e, size);
+          final limits = 'limits $maxSide and $maxPixels';
+          expect((pixels.width, pixels.height), (3840, 2160), reason: limits);
+          expect(pixels.isInPixelsOf(2), isTrue, reason: limits);
+          expect(e.frameSnapshotCapBinding, isNull, reason: limits);
+        }
+      }
+    });
+
+    test('a higher limit never makes a trail coarser', () {
+      const sides = [1000, 3599, 3600, 3601, 4096, 8000, null];
+      const areas = [2000000, 7999999, 8000000, 8000001, 20000000, null];
+      for (final size in const [
+        Size(600, 400),
+        Size(1920, 1080),
+        Size(1920, 1280),
+        Size(2048, 1152),
+        Size(2560, 1440),
+        Size(2000, 2000),
+      ]) {
+        double scaleWith(int? maxSide, int? maxPixels) {
+          final e = sized(size, 2)
+            ..frameSnapshotMaxResolution = maxSide
+            ..frameSnapshotMaxPixels = maxPixels;
+          return Flut5SnapshotSize.scaleFor(e, size, 1);
+        }
+
+        for (final maxPixels in areas) {
+          final scales = [for (final side in sides) scaleWith(side, maxPixels)];
+          expect(scales, orderedEquals([...scales]..sort()), reason: '$size');
+        }
+        for (final maxSide in sides) {
+          final scales = [for (final area in areas) scaleWith(maxSide, area)];
+          expect(scales, orderedEquals([...scales]..sort()), reason: '$size');
+        }
+      }
+    });
+
+    test('a limit below its default holds on a 4K screen too', () {
       const size = Size(1920, 1080);
       final e = sized(size, 2)..frameSnapshotMaxPixels = 7000000;
       expect(e.effectiveFrameSnapshotResolutionFactor, lessThan(0.93));
@@ -156,6 +201,12 @@ void main() {
       final other = sized(size, 2)..frameSnapshotMaxResolution = 3000;
       expect(Flut5SnapshotSize.best(other, size).width, 3000);
       expect(other.frameSnapshotCapBinding, 'edge');
+
+      // Also if the other one is gone.
+      other.frameSnapshotMaxPixels = null;
+      expect(Flut5SnapshotSize.best(other, size).width, 3000);
+      e.frameSnapshotMaxResolution = null;
+      expect(e.frameSnapshotCapBinding, 'px');
     });
 
     test('the edge cap binds first on a wide canvas', () {

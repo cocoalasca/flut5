@@ -108,7 +108,8 @@ class const Flut5SnapshotSize._({
   static const int defaultMostPixels = 8000000;
 
   /// The largest canvas that is stored in every pixel of the screen although
-  /// that is more than the default limits: one that fills a 4K screen.
+  /// that is more than the default limits: one that fills a 4K screen. Only a
+  /// limit below its default keeps it from that.
   static const int _longestFullSide = 4096;
   static const int _mostFullPixels = 9500000;
 
@@ -125,16 +126,19 @@ class const Flut5SnapshotSize._({
     var scale = pixelRatio * factor;
     final maxSide = engine.frameSnapshotMaxResolution;
     final maxPixels = engine.frameSnapshotMaxPixels;
+    final hasMaxSide = maxSide != null && maxSide > 0;
+    final isLowered =
+        (hasMaxSide && maxSide < defaultLongestSide) ||
+        (maxPixels != null && maxPixels < defaultMostPixels);
     // A trail in the pixels of the screen is by far the fastest, which is worth
     // the memory. Larger screens can't have that within any sensible limit, and
     // on the slower way each pixel more takes time.
-    if (maxSide == defaultLongestSide &&
-        maxPixels == defaultMostPixels &&
+    if (!isLowered &&
         longestSide * pixelRatio <= _longestFullSide &&
         area * pixelRatio * pixelRatio <= _mostFullPixels) {
       return scale;
     }
-    if (maxSide != null && maxSide > 0) {
+    if (hasMaxSide) {
       scale = math.min(scale, maxSide / longestSide);
     }
     if (maxPixels != null) {
