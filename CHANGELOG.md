@@ -30,6 +30,37 @@
   quicker to queue.
 * Emoji in `ADD` and `SCREEN` have their own colours now, if they have no shadow
   and no outline. They were flat shapes in the fill colour.
+* Much faster in the browser, with the same picture: strips and fans of
+  triangles, turned, mirrored and stretched shapes, arcs with round ends, wide
+  circle outlines, figures from sprite sheets, long runs of turned sprites, and
+  curved figures that come back in every frame (not with `--wasm`). They share
+  drawing calls with their neighbours now.
+* Thousands of letters with shadows that lie over one another take about half
+  the time in the browser, where a trail is on the GPU: letters that later ones
+  cover are not painted.
+* Words that change their size all the time are laid out once instead of in
+  every frame, on every platform. Counters, labels measured with `textWidth()`
+  and texts in `SCREEN` and `ADD` take less time too.
+* Glows that grow and shrink, soft shadows of long lines and of many cards, and
+  many `beginDithering()` or palette groups in a frame are faster.
+* `separation()`, `cohesion()`, `alignment()`, `visibilityPolygon()`,
+  `Flut5Quadtree` and `Flut5MetaballsField` do the same with less work.
+* Trails on a screen 4K wide are stored in every pixel of the screen, so they
+  are sharp and keep the fast way. That takes about 320 MB more memory of the
+  graphics card there. A lower `frameSnapshotMaxResolution` or
+  `frameSnapshotMaxPixels` turns it off.
+* A `clipRect()` in a sketch with a trail no longer sends the whole trail the
+  slow way in the browser.
+* A canvas that begins between two pixels of the screen, as in a centred layout
+  or with Windows at 125 %, is as sharp and as fast as one that fills the page.
+  It moves to the nearest whole pixel for that, half a pixel at most.
+* A browser that can't draw a trail with WebGL falls back to Flutter and says so
+  in the console, instead of failing in the middle of a frame.
+* Fix `clipRect()` with a negative width or height, which let nothing through
+  with `--wasm`.
+* Fix an arc or a curve with a position, size or angle that is not a number
+  ending the frame with an error. It is left out now.
+* Fix keys without a label having an empty name in release builds.
 * Plain points, lines, rects, circles, ellipses and triangles, turned or with
   round corners, are only a few numbers in the browser until they are drawn.
   Sketches with thousands of them, each in a colour of its own, run about twice
