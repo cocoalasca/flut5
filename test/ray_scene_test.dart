@@ -73,7 +73,8 @@ List<Offset> _plainVisibility(
       final wallY = wall.end.y - wall.start.y;
       final startX = wall.start.x - x, startY = wall.start.y - y;
       final crossing = rayX * wallY - rayY * wallX;
-      if (crossing == 0) continue;
+      // Along the line of a wall only rounding says where they meet.
+      if (crossing.abs() < 1e-9 * Offset(wallX, wallY).distance) continue;
       final distance = (startX * wallY - startY * wallX) / crossing;
       final along = (startX * rayY - startY * rayX) / crossing;
       if (along < -1e-9 || along > 1 + 1e-9 || distance < -1e-9) continue;
@@ -392,6 +393,52 @@ void main() {
                 reason: reason,
               );
             }
+          }
+        }
+      }
+    });
+
+    test('has no dark wedge where a light is in line with a wall', () {
+      double distanceTo(Flut5LineSegment wall, double x, double y) {
+        final start = Offset(wall.start.x - x, wall.start.y - y);
+        final along = Offset(wall.end.x - x, wall.end.y - y) - start;
+        final share =
+            -(start.dx * along.dx + start.dy * along.dy) /
+            along.distanceSquared;
+        return (start + along * share.clamp(0.0, 1.0)).distance;
+      }
+
+      void expectLit(List<Flut5LineSegment> walls, double x, double y) {
+        final nearest = walls
+            .map((wall) => distanceTo(wall, x, y))
+            .reduce(math.min);
+        final polygon = Flut5RayScene(walls)
+            .visibilityPolygon(x, y, maxRadius: 300);
+        for (final corner in polygon) {
+          expect(
+            Offset(corner.x - x, corner.y - y).distance,
+            greaterThan(math.min(nearest, 300) - 1e-3),
+            reason: 'from ($x, $y) towards (${corner.x}, ${corner.y})',
+          );
+        }
+      }
+
+      expectLit([Flut5LineSegment(500, 500, 250, 250)], 200, 200);
+      // In line with the sides of a diamond, on all four of them.
+      for (var size = 7.0; size < 40; size += 3) {
+        final walls = [
+          for (final (x, y) in [(1, 0), (0, 1), (-1, 0), (0, -1)])
+            Flut5LineSegment(
+              300 + size * x,
+              300 + size * y,
+              300 - size * y,
+              300 + size * x,
+            ),
+        ];
+        for (var away = 5.0; away < 200; away += 7) {
+          for (final (sideX, sideY) in [(1, 1), (1, -1), (-1, 1), (-1, -1)]) {
+            expectLit(walls, 300 + (size + away) * sideX, 300 + away * sideY);
+            expectLit(walls, 300 + away * sideX, 300 + (size + away) * sideY);
           }
         }
       }

@@ -621,8 +621,12 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
       // The angles from one end of the wall to the other.
       var from = -math.pi, to = math.pi;
       final distance = startX * dy - startY * dx;
+      final squared = dx * dx + dy * dy;
+      // A ray that runs along the line of a wall, even away from it, meets it
+      // wherever rounding has it. The rays beside it tell.
+      final parallel = 1e-18 * squared;
       // Right at the wall, or in line with it, they say little: all rays then.
-      if (distance.abs() > 0.01 * (dx * dx + dy * dy)) {
+      if (distance.abs() > 0.01 * squared) {
         final startAngle = math.atan2(startY, startX);
         final endAngle = math.atan2(endY, endX);
         from = math.min(startAngle, endAngle) - slack;
@@ -653,7 +657,8 @@ final class Flut5RayScene(Iterable<Flut5LineSegment> walls) {
         if (u >= -_raySceneParamTolerance &&
             u <= 1.0 + _raySceneParamTolerance &&
             t >= -_raySceneParamTolerance &&
-            t < reach[ray]) {
+            t < reach[ray] &&
+            den * den > parallel) {
           reach[ray] = t;
         }
       }
